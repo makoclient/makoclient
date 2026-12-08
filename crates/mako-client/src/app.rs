@@ -9188,6 +9188,10 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         // Here and not in `redraw`, which stops while a minimized window draws nothing.
         crate::telemetry::heartbeat(self.in_game);
+        crate::presence::update(crate::presence::Mode::of(
+            self.in_game,
+            self.server.is_some(),
+        ));
         if self.options.smoke {
             self.redraw(event_loop);
             return;

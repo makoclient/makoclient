@@ -93,6 +93,7 @@ mod peakstone_mods;
 mod perfrec;
 mod pickup;
 mod plugin_channels;
+mod presence;
 mod profile_chip;
 mod projectiles;
 mod safe_mode;
@@ -188,6 +189,9 @@ fn main() -> Result<()> {
         crash_reports: !has("--no-crash-reports"),
         daily_count: has("--daily-count"),
     });
+    if !has("--no-discord-presence") && !has("--smoke") {
+        presence::start();
+    }
     if has("--safe-mode") {
         safe_mode::enter();
     }

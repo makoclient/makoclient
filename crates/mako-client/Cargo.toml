@@ -49,6 +49,7 @@ socket2 = "0.6"
 wgpu.workspace = true
 winit.workspace = true
 arboard.workspace = true
+discord-rich-presence = "1.1.0"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { workspace = true, features = ["wayland-data-control"] }
