@@ -9,9 +9,10 @@ use mako_render::first_person::{HandPose, HandStyle, HandUse};
 use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell};
 use mako_render::player_model::first_person_display_matrix;
 use mako_render::{
-    ARMOUR_SLOTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, Dimension, FrameContent,
-    HandArm, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance, MobKind, MobLook,
-    PlayerInstance, PlayerPose, Renderer, SkyState, StandInstance, WeatherState, mesh_sections,
+    ARMOUR_SLOTS, CAPE_SEGMENTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, Dimension,
+    FrameContent, HandArm, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance, MobKind,
+    MobLook, PlayerInstance, PlayerPose, Renderer, SkyState, StandInstance, WeatherState,
+    mesh_sections,
 };
 
 use crate::app::{
@@ -1542,7 +1543,7 @@ fn interaction_particles(
 
 const SKIN_SLOT: u16 = 0;
 const CAPE_SLOT: u16 = 1;
-const FLOAT_SLOT_BASE: u16 = 2;
+const PREVIEW_CAPE_SLOT: u16 = 2;
 
 fn load_custom(renderer: &mut Renderer, scene: &Scene) -> Result<(Option<u16>, Option<u16>)> {
     let mut slots = (None, None);
@@ -1628,7 +1629,7 @@ fn snapshot_player(
         skin,
         cape: cape.map(|slot| Cape {
             slot,
-            swing: CapeSwing::new([0.0, 0.0, 0.0], body_yaw, 0.0, 0.0, false),
+            shape: [CapeSwing::REST; CAPE_SEGMENTS],
         }),
         layers: SKIN_PARTS_ALL,
         local: false,
@@ -1993,6 +1994,52 @@ fn push_players(renderer: &mut Renderer, scene: &Scene, textured: bool) -> Resul
         custom,
         textured,
     ));
+    Ok(())
+}
+
+fn cape_scene(renderer: &mut Renderer, textured: bool) -> Result<()> {
+    let cape = crate::cosmetics::CapeChoice::MAKO_BETA
+        .texture()
+        .context("no built-in cape")?;
+    let image = mako_assets::player_cape(&cape.1)?;
+    let slot = renderer
+        .set_skin_slot(CAPE_SLOT, &image)
+        .then_some(CAPE_SLOT);
+    let (x, y, z) = (SPAWN.0 as f32, SPAWN.1 as f32, SPAWN.2 as f32);
+    let mesh = renderer.entities_mut();
+    mesh.clear();
+    for (dx, yaw, step, ticks) in [
+        (2.6, 90.0, [0.0, 0.0], 20),
+        (1.3, 90.0, [0.216, 0.0], 40),
+        (0.0, 90.0, [0.28, 0.0], 40),
+        (-1.3, 90.0, [0.28, -0.5], 5),
+        (-2.6, 0.0, [0.0, 0.0], 4),
+    ] {
+        let mut feet = [0.0_f64; 3];
+        let turning = step == [0.0, 0.0] && yaw == 0.0;
+        let mut cloth = crate::cape_cloth::CapeCloth::new(feet, yaw);
+        for tick in 0..ticks {
+            feet[0] -= f64::from(step[0]);
+            feet[1] += f64::from(step[1]);
+            let turn = if turning {
+                18.0 * (3 - tick) as f32
+            } else {
+                0.0
+            };
+            cloth.tick(feet, yaw + turn, false);
+        }
+        let mut player = snapshot_player(
+            Vec3::new(x + dx, y, z + 4.0),
+            yaw,
+            SkinModel::Classic,
+            (None, slot),
+            textured,
+        );
+        if let Some(cape) = &mut player.cape {
+            cape.shape = cloth.sample(1.0, ticks as f32);
+        }
+        mesh.player(&player);
+    }
     Ok(())
 }
 
@@ -3741,6 +3788,9 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         }
         hud.border_warning = 0.8;
     }
+    if scene.name == Some("players-cape") {
+        cape_scene(&mut renderer, textured)?;
+    }
     if scene.name == Some("players-armour") {
         armour_scene(&mut renderer, &icons, textured);
     }
@@ -4063,7 +4113,6 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     let mut health_preview = None;
     let mut locker_preview = None;
     let mut sky_preview = None;
-    let mut floating_capes = Vec::new();
     let mut floating_hats = Vec::new();
     let mut preview_hat: Option<String> = None;
     if let Some((mods, menu)) = &mut mod_scene {
@@ -4080,7 +4129,6 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
             health_preview = menu.draw(ui, view, mods, &frame);
             locker_preview = menu.locker_preview();
             sky_preview = menu.sky_preview();
-            floating_capes = menu.floating_capes().to_vec();
             floating_hats = menu.floating_hats().to_vec();
             preview_hat = menu.preview_hat().map(str::to_owned);
         }
@@ -4217,23 +4265,6 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
             textured,
         );
     }
-    let mut float_slots: Vec<(crate::cosmetics::CapeChoice, u16)> = Vec::new();
-    for floating in &floating_capes {
-        let choice = floating.choice();
-        let known = float_slots.iter().find(|(c, _)| *c == choice).map(|e| e.1);
-        let hd = crate::cosmetics::hd_slot(choice);
-        let slot = hd.or(known).or_else(|| {
-            let slot = FLOAT_SLOT_BASE + float_slots.len() as u16;
-            let (_, png) = choice.texture()?;
-            let image = mako_assets::player_cape(&png).ok()?;
-            let placed = renderer.set_skin_slot(slot, &image);
-            placed.then(|| float_slots.push((choice, slot)))?;
-            Some(slot)
-        });
-        if let Some(slot) = slot {
-            floating.draw(renderer.gui_entities_mut(), slot);
-        }
-    }
     for _ in 0..4 {
         for hat in &floating_hats {
             let _ = crate::model_cosmetics::worn(hat.item());
@@ -4251,10 +4282,11 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     if let Some(preview) = locker_preview {
         crate::model_cosmetics::wear(renderer.gui_entities_mut(), preview_hat.as_deref());
         let worn = crate::cosmetics::hd_slot(preview.cape()).or_else(|| {
-            float_slots
-                .iter()
-                .find(|(choice, _)| *choice == preview.cape())
-                .map(|entry| entry.1)
+            let (_, png) = preview.cape().texture()?;
+            let image = mako_assets::player_cape(&png).ok()?;
+            renderer
+                .set_skin_slot(PREVIEW_CAPE_SLOT, &image)
+                .then_some(PREVIEW_CAPE_SLOT)
         });
         preview.draw(
             renderer.gui_entities_mut(),

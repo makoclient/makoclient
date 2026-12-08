@@ -589,8 +589,7 @@ pub const CAPE_BOX: SkinBox = skin_box(
 );
 const CAPE_BACK_OFFSET: f32 = 0.125;
 const CAPE_SNEAK_PIVOT: f32 = 2.0;
-const CAPE_REST_LIFT: f32 = 6.0;
-const CAPE_SNEAK_LIFT: f32 = 25.0;
+pub const CAPE_SEGMENTS: usize = 8;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct CapeSwing {
@@ -599,32 +598,38 @@ pub struct CapeSwing {
 }
 
 impl CapeSwing {
-    pub fn new(chase: [f64; 3], body_yaw: f32, walked: f32, bob: f32, sneaking: bool) -> Self {
-        let yaw = body_yaw.to_radians();
-        let (sin, cos) = (f64::from(yaw.sin()), f64::from(-yaw.cos()));
-        let [dx, dy, dz] = chase;
-        let mut rise = (dy as f32 * 10.0).clamp(-6.0, 32.0);
-        let back = ((dx * sin + dz * cos) as f32 * 100.0).max(0.0);
-        let side = (dx * cos - dz * sin) as f32 * 100.0;
-        rise += (walked * 6.0).sin() * 32.0 * bob;
-        if sneaking {
-            rise += CAPE_SNEAK_LIFT;
-        }
-        Self {
-            lift: CAPE_REST_LIFT + back / 2.0 + rise,
-            side: side / 2.0,
-        }
+    pub const REST: Self = Self {
+        lift: 6.0,
+        side: 0.0,
+    };
+
+    fn bend(self) -> Mat4 {
+        Mat4::from_rotation_x(self.lift.to_radians())
+            * Mat4::from_rotation_z(self.side.to_radians())
+            * Mat4::from_rotation_y((-self.side).to_radians())
     }
 }
 
-pub fn cape_matrix(root: Mat4, swing: CapeSwing, sneaking: bool) -> Mat4 {
+pub type CapeShape = [CapeSwing; CAPE_SEGMENTS];
+
+pub fn cape_rows(root: Mat4, shape: &CapeShape, sneaking: bool) -> [Mat4; CAPE_SEGMENTS + 1] {
     let pivot = if sneaking { CAPE_SNEAK_PIVOT } else { 0.0 };
-    root * Mat4::from_translation(Vec3::new(0.0, 0.0, CAPE_BACK_OFFSET))
-        * Mat4::from_rotation_x(swing.lift.to_radians())
-        * Mat4::from_rotation_z(swing.side.to_radians())
-        * Mat4::from_rotation_y((-swing.side).to_radians())
-        * Mat4::from_rotation_y(PI)
-        * Mat4::from_translation(Vec3::new(0.0, pivot * PIXEL, 0.0))
+    let step = Vec3::new(0.0, CAPE_BOX.size.y / CAPE_SEGMENTS as f32 * PIXEL, 0.0);
+    let mut at = Vec3::new(0.0, 0.0, CAPE_BACK_OFFSET)
+        + shape[0]
+            .bend()
+            .transform_vector3(Vec3::new(0.0, pivot * PIXEL, 0.0));
+    std::array::from_fn(|row| {
+        let above = shape[row.saturating_sub(1)];
+        let below = shape[row.min(CAPE_SEGMENTS - 1)];
+        let joint = CapeSwing {
+            lift: (above.lift + below.lift) / 2.0,
+            side: (above.side + below.side) / 2.0,
+        };
+        let m = root * Mat4::from_translation(at) * joint.bend() * Mat4::from_rotation_y(PI);
+        at += below.bend().transform_vector3(step);
+        m
+    })
 }
 
 pub const INVENTORY_MODEL_SCALE: f32 = 30.0;
@@ -890,58 +895,29 @@ mod tests {
     #[test]
     fn a_resting_cape_hangs_down_behind_the_back() {
         let root = root_matrix(Vec3::ZERO, 0.0, false);
-        let swing = CapeSwing::new([0.0; 3], 0.0, 0.0, 0.0, false);
-        assert_eq!(
-            swing,
-            CapeSwing {
-                lift: 6.0,
-                side: 0.0
-            }
-        );
-        let m = cape_matrix(root, swing, false);
-        let top = m.transform_point3(Vec3::ZERO);
-        let bottom = m.transform_point3(Vec3::new(0.0, 16.0, 0.0) * PIXEL);
+        let rows = cape_rows(root, &[CapeSwing::REST; CAPE_SEGMENTS], false);
+        let top = rows[0].transform_point3(Vec3::ZERO);
+        let bottom = rows[CAPE_SEGMENTS].transform_point3(Vec3::ZERO);
         assert!(top.z < 0.0 && bottom.z < top.z, "{top} {bottom}");
         assert!(bottom.y < top.y - 0.8, "{top} {bottom}");
     }
 
     #[test]
-    fn capes_lift_when_running_and_sneaking() {
-        let north = CapeSwing::new([0.0, 0.0, 0.5], 180.0, 0.0, 0.0, false);
-        assert!((north.lift - (6.0 + 25.0)).abs() < 1e-3, "{north:?}");
-        assert!(north.side.abs() < 1e-3);
-        let backwards = CapeSwing::new([0.0, 0.0, -0.5], 180.0, 0.0, 0.0, false);
-        assert_eq!(backwards.lift, 6.0);
-        let falling = CapeSwing::new([0.0, -10.0, 0.0], 0.0, 0.0, 0.0, false);
-        assert_eq!(falling.lift, 0.0);
-        let sneaking = CapeSwing::new([0.0; 3], 0.0, 0.0, 0.0, true);
-        assert_eq!(sneaking.lift, 31.0);
-        let strafing = CapeSwing::new([0.1, 0.0, 0.0], 0.0, 0.0, 0.0, false);
-        assert!((strafing.side.abs() - 5.0).abs() < 1e-3, "{strafing:?}");
-        let bobbing = CapeSwing::new([0.0; 3], 0.0, 0.25, 0.1, false);
-        assert!((bobbing.lift - (6.0 + 1.5f32.sin() * 3.2)).abs() < 1e-4);
-    }
-
-    #[test]
-    fn cape_swing_stays_in_range_for_fast_movement() {
-        let steps = [-2.0, -0.5, 0.0, 0.5, 2.0];
-        for &dx in &steps {
-            for &dy in &[-3.0, 0.0, 3.0] {
-                for &dz in &steps {
-                    for yaw in [0.0, 90.0, 180.0, 270.0, -45.0] {
-                        for bob in [0.0, 0.5, 1.0] {
-                            for sneaking in [false, true] {
-                                let swing =
-                                    CapeSwing::new([dx, dy, dz], yaw, 1234.5, bob, sneaking);
-                                assert!(swing.lift.is_finite() && swing.side.is_finite());
-                                assert!((-33.0..=237.0).contains(&swing.lift), "{swing:?}");
-                                assert!(swing.side.abs() <= 142.0, "{swing:?}");
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    fn a_bent_cape_keeps_its_length() {
+        let shape: CapeShape = std::array::from_fn(|i| CapeSwing {
+            lift: 10.0 * i as f32,
+            side: 4.0 * i as f32,
+        });
+        let rows = cape_rows(Mat4::IDENTITY, &shape, false);
+        let length: f32 = rows
+            .windows(2)
+            .map(|pair| {
+                pair[0]
+                    .transform_point3(Vec3::ZERO)
+                    .distance(pair[1].transform_point3(Vec3::ZERO))
+            })
+            .sum();
+        assert!((length - 16.0 * PIXEL).abs() < 1e-4, "{length}");
     }
 
     #[test]

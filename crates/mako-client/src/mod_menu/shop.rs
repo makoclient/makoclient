@@ -122,7 +122,7 @@ fn matches_chip(entry: &Entry, chip: usize) -> bool {
 
 pub(super) const SLIDE_SECONDS: f32 = 5.0;
 const OK: u32 = 0x3fcf8e;
-const HERO_H: f32 = 80.0;
+const HERO_H: f32 = 112.0;
 const CAT_H: f32 = 52.0;
 const CHIPS: [&str; 6] = ["All", "Capes", "Hats", "Animated", "HD", "Limited"];
 const BAR_H: f32 = 14.0;
@@ -366,7 +366,7 @@ impl ModMenu {
         let mut y = view.y - offset;
         let w = view.w - 4.0;
         self.set_clip(ui, Some(view));
-        self.draw_store_hero(ui, Rect::new(view.x, y, w, HERO_H), view, items, gui_scale);
+        self.draw_store_hero(ui, Rect::new(view.x, y, w, HERO_H), view, items);
         y += HERO_H + 4.0;
         let search = Rect::new((view.x + w - 130.0).max(view.x), y, 130.0, 12.0);
         self.draw_search_box(ui, search);
@@ -403,14 +403,7 @@ impl ModMenu {
         );
     }
 
-    fn draw_store_hero(
-        &mut self,
-        ui: &mut Ui,
-        hero: Rect,
-        view: Rect,
-        items: &[Item],
-        gui_scale: f32,
-    ) {
+    fn draw_store_hero(&mut self, ui: &mut Ui, hero: Rect, view: Rect, items: &[Item]) {
         if hero.y + hero.h <= view.y || hero.y >= view.y + view.h {
             return;
         }
@@ -439,7 +432,7 @@ impl ModMenu {
         let eyebrow = if slide == 0 { "NEW" } else { "FEATURED" };
         let meta = item.cape.and_then(|cape| cape.meta());
         let by = meta.as_ref().and_then(creator_name);
-        let mut y = hero.y + 9.0;
+        let mut y = hero.y + 14.0;
         ui.text(
             hero.x + pad,
             y,
@@ -466,7 +459,7 @@ impl ModMenu {
         ui.rect(button.x, button.y, button.w, button.h, fill, 6.0);
         centered_text(ui, button, "View", 5.2, Weight::SemiBold, rgb(TEXT));
         self.push(button, hit);
-        let h = hero.h - 2.0;
+        let h = hero.h - 8.0;
         let rect = Rect::new(
             hero.x + hero.w * 0.74 - h * 0.4,
             hero.y + (hero.h - h) / 2.0,
@@ -474,7 +467,7 @@ impl ModMenu {
             h,
         );
         if let Some(cape) = item.cape {
-            self.cape_thumb(ui, cape, rect, view, 0.6, gui_scale, true);
+            self.cape_thumb(ui, cape, rect);
         }
         let progress = (self.store_slide_time / SLIDE_SECONDS).clamp(0.0, 1.0);
         for n in 0..capes {
@@ -521,7 +514,7 @@ impl ModMenu {
             let dim = alpha(self.palette.muted, 0.45);
             if n == 0 {
                 if let Some(cape) = cape {
-                    self.cape_thumb(ui, cape, pic, view, 1.3, gui_scale, true);
+                    self.cape_thumb(ui, cape, pic);
                 }
             } else if n == 1 {
                 if let Some(hat) = hats.first() {
@@ -581,7 +574,7 @@ impl ModMenu {
         let x = strip.x + 30.0;
         ui.text(
             x,
-            strip.y + 5.0,
+            strip.y + 6.0,
             "Free coins",
             6.2,
             Weight::SemiBold,
@@ -590,7 +583,7 @@ impl ModMenu {
         let muted = self.palette.muted;
         for (n, label) in ["Daily reward", "Played today"].into_iter().enumerate() {
             let bx = x + n as f32 * 84.0;
-            ui.text(bx, strip.y + 15.0, label, 4.2, Weight::Regular, muted);
+            ui.text(bx, strip.y + 16.0, label, 4.2, Weight::Regular, muted);
             ui.rect(bx, strip.y + 24.0, 74.0, 2.0, rgba(0xffffff, 0.08), 1.0);
         }
         let button = Rect::new(strip.x + strip.w - 54.0, cy - 6.0, 46.0, 12.0);
@@ -1212,7 +1205,7 @@ impl ModMenu {
             if let Some(hat) = &entry.hat {
                 self.hat_thumb(ui, hat, cell, view, (phase, false), gui_scale);
             } else if let Some(cape) = entry.cape {
-                self.cape_thumb(ui, cape, cell, view, phase, gui_scale, true);
+                self.cape_thumb(ui, cape, cell);
             }
             self.push(zone, hit);
             shown += 1;

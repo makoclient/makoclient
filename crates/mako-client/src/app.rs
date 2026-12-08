@@ -28,11 +28,11 @@ use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell, wobble_degrees
 use mako_render::player_model::first_person_display_matrix;
 use mako_render::screen_overlay::{FIRE_ALPHA, FireView, OverlayView, PortalView, portal_alpha};
 use mako_render::{
-    Boxes, Camera, Cape, CapeSwing, CartTilt, CloudSettings, DayClock, Dimension, EntityMesh,
-    FrameContent, Frustum, HandArm, INVENTORY_MODEL_SCALE, LabelStyle, Lighting, MapCard,
-    MapCardIcon, MeshQueue, MobInstance, MobKind, MobLook, PlayerInstance, PlayerPose, Renderer,
-    Shadows, SkyState, StandInstance, TerrainSettings, WeatherState, checker_atlas, mesh_sections,
-    name_tag_anchor, rgb, rgba,
+    Boxes, Camera, Cape, CartTilt, CloudSettings, DayClock, Dimension, EntityMesh, FrameContent,
+    Frustum, HandArm, INVENTORY_MODEL_SCALE, LabelStyle, Lighting, MapCard, MapCardIcon, MeshQueue,
+    MobInstance, MobKind, MobLook, PlayerInstance, PlayerPose, Renderer, Shadows, SkyState,
+    StandInstance, TerrainSettings, WeatherState, checker_atlas, mesh_sections, name_tag_anchor,
+    rgb, rgba,
 };
 use mako_world::blocks::{RenderKind, block_def};
 use mako_world::entities::META_ALWAYS_NAME;
@@ -6593,13 +6593,7 @@ impl App {
                     .filter(|_| info.is_some() && entity.skin_parts & SKIN_PART_CAPE != 0)
                     .map(|slot| Cape {
                         slot,
-                        swing: CapeSwing::new(
-                            sample.chase,
-                            sample.body_yaw,
-                            sample.walked,
-                            sample.bob,
-                            sneaking,
-                        ),
+                        shape: sample.cape,
                     });
                 let held_item = entity.equipment[SLOT_HELD].as_ref();
                 let held = held_item.and_then(|worn| match self.use_draw.get(id) {
@@ -6955,13 +6949,7 @@ impl App {
                 .filter(|_| self.game_options.skin_parts_byte() & SKIN_PART_CAPE != 0)
                 .map(|slot| Cape {
                     slot,
-                    swing: CapeSwing::new(
-                        sample.chase,
-                        sample.body_yaw,
-                        sample.walked,
-                        sample.bob,
-                        player.sneaking,
-                    ),
+                    shape: sample.cape,
                 }),
             layers: self.game_options.skin_parts_byte(),
             local: true,
@@ -8416,7 +8404,6 @@ impl App {
                 self.skins_loaded,
             );
         } else if self.mod_menu.locker_preview().is_some()
-            || !self.mod_menu.floating_capes().is_empty()
             || !self.mod_menu.floating_hats().is_empty()
         {
             gui_models.clear();
@@ -8429,11 +8416,6 @@ impl App {
             for floating in self.mod_menu.floating_hats() {
                 if let Some(worn) = crate::model_cosmetics::worn(floating.item()) {
                     floating.draw(&mut gui_models, &worn);
-                }
-            }
-            for floating in self.mod_menu.floating_capes() {
-                if let Some(slot) = self.cosmetic_cape(floating.choice()) {
-                    floating.draw(&mut gui_models, slot);
                 }
             }
         } else {

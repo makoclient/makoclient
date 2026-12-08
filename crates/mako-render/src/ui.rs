@@ -87,6 +87,7 @@ struct Dirty {
 }
 
 pub const LINE_HEIGHT: f32 = 1.5;
+const CAP_HEIGHT: f32 = 0.7;
 
 pub struct Ui {
     regular: fontdue::Font,
@@ -685,23 +686,15 @@ impl Ui {
         width / self.scale
     }
 
-    fn baseline(&self, y: f32, size: f32, weight: Weight) -> f32 {
-        let px = self.pixel_size(size);
-        let font = match weight {
-            Weight::Regular => &self.regular,
-            Weight::SemiBold => &self.semibold,
-            Weight::Brand => &self.brand,
-        };
-        let ascent = font
-            .horizontal_line_metrics(f32::from(px))
-            .map_or(f32::from(px) * 0.8, |m| m.ascent);
+    fn baseline(&self, y: f32, size: f32) -> f32 {
+        let cap = f32::from(self.pixel_size(size)) * CAP_HEIGHT;
         let line = self.line_height(size) * self.scale;
-        (y * self.scale + (line - f32::from(px)) / 2.0 + ascent).round()
+        (y * self.scale + (line + cap) / 2.0).round()
     }
 
     pub fn cap_middle(&mut self, y: f32, size: f32, weight: Weight) -> f32 {
         let px = self.pixel_size(size);
-        let baseline = self.baseline(y, size, weight);
+        let baseline = self.baseline(y, size);
         match self.glyph(weight, px, 'H') {
             Some(cap) => (baseline - cap.ymin - cap.height / 2.0) / self.scale,
             None => y + self.line_height(size) / 2.0,
@@ -718,7 +711,7 @@ impl Ui {
         color: Color,
     ) -> f32 {
         let px = self.pixel_size(size);
-        let baseline = self.baseline(y, size, weight);
+        let baseline = self.baseline(y, size);
         let mut pen = (x * self.scale).round();
         for ch in text.chars() {
             let Some(glyph) = self.glyph(weight, px, ch) else {

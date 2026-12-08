@@ -52,6 +52,12 @@ Right Shift opens the HUD editor and moves the cursor to the middle of the windo
 - **Mod settings.** The page lists Options (the mod's own settings) and Style. It scrolls with the wheel when it is longer than the window. Every HUD mod has the same Style rows: Background, Blur behind, Background color, Text color, Border, Border color, Match theme and Scale (50 to 300 %, the same value the HUD editor changes). Match theme draws the labels (for example "FPS", "ms", "X") and the border in the accent colour. Colours are saved as `#rrggbbaa` strings. The preview and the Reset and Edit position buttons are on the right.
 - **Free keybinds.** Freelook and Zoom keys are chips. Click the chip, then press any key or mouse button; holding one key and pressing a second makes a two-key combo (for example Left Ctrl + C, the second key triggers while the first is held). Esc cancels, Backspace or Delete clears the bind, Right Shift cannot be bound. Binds are saved as one or two LWJGL key codes (mouse buttons as -100 + button); the old names ("Left Alt", "C", "V", "Mouse 4", "Mouse 5") still load.
 
+## Capes and text boxes (2026-12-08)
+
+- **Store and Locker.** Cape pictures are flat and still: the back face of the cape, no turning, bobbing or waving. Animated HD capes show their first frame in these menus. The Locker stage keeps the turning player. The Store banner is 112 units tall (was 80), so the cape on it is bigger.
+- **Capes in the world.** The cape is a cloth of 8 pieces (`crates/mako-client/src/cape_cloth.rs`). Each piece follows the one above it with a spring, so a wave runs down the cape. It lifts with forward speed, more when falling, swings to the side when you strafe or turn, never goes into the back and hangs still when you stand. It is stepped at 20 Hz for players only and changes no physics or packets. Snapshot: `--scene players-cape` (standing, walking, sprinting, falling, turning).
+- **Text in boxes.** The UI font is placed so that capital letters sit in the middle of their line box (`Ui::baseline`). Centre a label or an input by centring its line box in the box; do not add per-widget offsets.
+
 ## Screenshot panel (2026-11-16)
 
 - **What it does.** F2 saves the screenshot as before (same file name, same `screenshots` folder, same chat line) and shows a small dark glass panel at the top right, under the place of the achievement toast: the title, the file name and two buttons, Copy and Open. A thin accent line at the bottom runs down while the panel waits. It is built for issue #188.

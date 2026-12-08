@@ -63,7 +63,7 @@ pub use clouds::{CloudSettings, Weather};
 pub use cosmetic_model::{Attach, CosmeticModel, ModelError};
 pub use daylight::{DayClock, Dimension, Lighting, SkyState, TorchFlicker, WeatherView};
 pub use entities::{
-    Armour, COSMETIC_TEXTURE_SIZE, COSMETIC_TEXTURES, Cape, EntityMesh, FloatingCape, FrameContent,
+    Armour, COSMETIC_TEXTURE_SIZE, COSMETIC_TEXTURES, Cape, EntityMesh, FrameContent,
     HD_CAPE_FRONT, HD_CAPE_HEIGHT, HD_CAPE_SCALE, HD_CAPE_WIDTH, HD_CAPES, HandArm, HeadItem,
     HealthLabel, HeldItem, LEATHER_DEFAULT, LabelLine, LabelStyle, MAP_PIXELS, MAP_SLOTS, MapCard,
     MapCardIcon, PlayerInstance, SKIN_SLOTS, WornModel, hd_cape_slot, skull_gui_uv_shift,
@@ -88,7 +88,8 @@ pub use objects::{
 pub use occlusion::Connectivity;
 pub use particles::{BlockTiles, MAX_PARTICLES, ParticleBatch, ParticleInstance, item_icon_uv};
 pub use player_model::{
-    ARMOUR_SLOTS, ArmPose, CapeSwing, INVENTORY_MODEL_SCALE, PlayerPose, name_tag_anchor,
+    ARMOUR_SLOTS, ArmPose, CAPE_SEGMENTS, CapeShape, CapeSwing, INVENTORY_MODEL_SCALE, PlayerPose,
+    name_tag_anchor,
 };
 pub use shadows::{ShadowCaster, ShadowRenderer, Shadows};
 pub use tile_mesh::{StaticMesh, TileBuilder, TileVertex};
