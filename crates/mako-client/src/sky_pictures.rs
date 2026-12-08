@@ -48,9 +48,7 @@ pub fn scan(dir: &Path) -> Vec<String> {
 fn read_limited(path: &Path) -> Option<Vec<u8>> {
     let file = std::fs::File::open(path).ok()?;
     let mut bytes = Vec::new();
-    file.take(MAX_FILE_BYTES + 1)
-        .read_to_end(&mut bytes)
-        .ok()?;
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= MAX_FILE_BYTES).then_some(bytes)
 }
 
@@ -67,7 +65,9 @@ fn decode_jpeg(bytes: &[u8]) -> Option<Image> {
     let mut decoder = JpegDecoder::new_with_options(ZCursor::new(bytes), options);
     decoder.decode_headers().ok()?;
     let (width, height) = decoder.dimensions()?;
-    if width == 0 || height == 0 || (width as u64) * (height as u64) > custom_sky::MAX_PICTURE_TEXELS
+    if width == 0
+        || height == 0
+        || (width as u64) * (height as u64) > custom_sky::MAX_PICTURE_TEXELS
     {
         return None;
     }

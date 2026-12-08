@@ -1070,7 +1070,12 @@ mod tests {
         let x = (face % 3) * edge + local(s);
         let y = (face / 3) * edge + local(t);
         let i = (y as usize * cube.width as usize + x as usize) * 4;
-        [cube.rgba[i], cube.rgba[i + 1], cube.rgba[i + 2], cube.rgba[i + 3]]
+        [
+            cube.rgba[i],
+            cube.rgba[i + 1],
+            cube.rgba[i + 2],
+            cube.rgba[i + 3],
+        ]
     }
 
     #[test]

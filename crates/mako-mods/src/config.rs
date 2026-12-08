@@ -18,7 +18,7 @@ fn clean_sky_picture(name: &str) -> String {
         && name.chars().count() <= MAX_SKY_PICTURE_CHARS
         && name != "."
         && name != ".."
-        && !name.contains(['/', '\', ':'])
+        && !name.contains(['/', '\\', ':'])
         && !name.chars().any(char::is_control);
     if valid {
         name.to_string()
@@ -1002,8 +1002,9 @@ mod tests {
         assert_eq!(config.sky_picture(), "aurora.png");
         let loaded = ModConfig::from_json(&config.to_json()).unwrap();
         assert_eq!(loaded.sky_picture(), "aurora.png");
-        for bad in ["../x.png", "a/b.png", "a\b.png", "C:x.png", "..", "", "a
-b.png"] {
+        for bad in [
+            "../x.png", "a/b.png", "a\\b.png", "C:x.png", "..", "", "a\nb.png",
+        ] {
             config.set_sky_picture(bad);
             assert_eq!(config.sky_picture(), "", "{bad}");
         }

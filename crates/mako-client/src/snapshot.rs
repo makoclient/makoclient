@@ -672,7 +672,7 @@ fn demo_sky_picture() -> mako_assets::Image {
                 + 14.0 * (turn * 3.0).sin()
                 + 9.0 * (turn * 7.0 + 1.3).sin()
                 + 5.0 * (turn * 13.0 + 0.4).sin();
-            let color = if horizon - y as f32 < ridge {
+            let color = if horizon - (y as f32) < ridge {
                 let depth = ((y as f32 - horizon + ridge) / (ridge + horizon)).clamp(0.0, 1.0);
                 mix([0.07, 0.09, 0.14], [0.02, 0.03, 0.05], depth)
             } else {
@@ -1036,13 +1036,11 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
         "mods-custom-sky"
         | "mods-custom-sky-sunset"
         | "mods-custom-sky-pack"
-        | "mods-custom-sky-picture" => {
-            Some(ModPage::Mod(
-                mako_mods::BUILTIN
-                    .iter()
-                    .position(|info| info.id == mako_mods::CUSTOM_SKY)?,
-            ))
-        }
+        | "mods-custom-sky-picture" => Some(ModPage::Mod(
+            mako_mods::BUILTIN
+                .iter()
+                .position(|info| info.id == mako_mods::CUSTOM_SKY)?,
+        )),
         "mods-style" | "mods-picker" => Some(ModPage::Mod(
             mako_mods::BUILTIN
                 .iter()
@@ -4295,9 +4293,8 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     }
     renderer.set_sky_preview(sky_preview);
     if scene.name == Some("mods-custom-sky-picture") {
-        renderer.set_sky_picture(
-            mako_render::custom_sky::picture_cube(&demo_sky_picture()).as_ref(),
-        );
+        renderer
+            .set_sky_picture(mako_render::custom_sky::picture_cube(&demo_sky_picture()).as_ref());
     }
     if let Some((preview, (mods, _))) = health_preview.zip(mod_scene.as_ref()) {
         preview.draw(

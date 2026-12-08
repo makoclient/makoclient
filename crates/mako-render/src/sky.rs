@@ -955,10 +955,10 @@ impl SkyRenderer {
             SkySource::Builtin(_) | SkySource::Picture => {
                 if self.art_group(look.source, true) {
                     let turn = (seconds / BUILTIN_TURN_SECONDS * look.speed).fract() * TAU;
-                layers[0] = layer_uniform(
-                    Mat4::from_rotation_y(turn).transpose(),
-                    1.0,
-                    Blend::Alpha,
+                    layers[0] = layer_uniform(
+                        Mat4::from_rotation_y(turn).transpose(),
+                        1.0,
+                        Blend::Alpha,
                         look.brightness,
                     );
                     draw.draws[0] = (BUILTIN, Blend::Alpha);

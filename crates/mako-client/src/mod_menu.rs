@@ -6129,9 +6129,7 @@ impl ModMenu {
     fn item_height(item: Item) -> f32 {
         match item {
             Item::Section(_) => SECTION_H,
-            Item::Setting(_) | Item::Scale | Item::NickText | Item::SkyPicture => {
-                ROW_H + ROW_GAP
-            }
+            Item::Setting(_) | Item::Scale | Item::NickText | Item::SkyPicture => ROW_H + ROW_GAP,
         }
     }
 
@@ -6418,9 +6416,7 @@ impl ModMenu {
     }
 
     fn sky_picture_row(&mut self, ui: &mut Ui, row: Rect, mods: &Mods) {
-        let fresh = self
-            .sky_scanned
-            .is_some_and(|at| at.elapsed() < SKY_RESCAN);
+        let fresh = self.sky_scanned.is_some_and(|at| at.elapsed() < SKY_RESCAN);
         if !fresh {
             self.sky_files = sky_pictures::skies_dir(mods)
                 .map(|dir| sky_pictures::scan(&dir))
