@@ -1998,7 +1998,8 @@ fn push_players(renderer: &mut Renderer, scene: &Scene, textured: bool) -> Resul
 }
 
 fn cape_scene(renderer: &mut Renderer, textured: bool) -> Result<()> {
-    let cape = crate::cosmetics::CapeChoice::MAKO_BETA
+    let cape = crate::cosmetics::CapeChoice::from_item("mako_beta")
+        .unwrap_or_default()
         .texture()
         .context("no built-in cape")?;
     let image = mako_assets::player_cape(&cape.1)?;
@@ -2019,8 +2020,8 @@ fn cape_scene(renderer: &mut Renderer, textured: bool) -> Result<()> {
         let turning = step == [0.0, 0.0] && yaw == 0.0;
         let mut cloth = crate::cape_cloth::CapeCloth::new(feet, yaw);
         for tick in 0..ticks {
-            feet[0] -= f64::from(step[0]);
-            feet[1] += f64::from(step[1]);
+            feet[0] -= step[0];
+            feet[1] += step[1];
             let turn = if turning {
                 18.0 * (3 - tick) as f32
             } else {
