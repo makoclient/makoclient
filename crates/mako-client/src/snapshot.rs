@@ -987,11 +987,13 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
                 .position(|info| info.id == mako_mods::CUSTOM_CROSSHAIR)?,
         )),
         "mods-settings" => Some(ModPage::Mod(0)),
-        "mods-custom-sky" => Some(ModPage::Mod(
-            mako_mods::BUILTIN
-                .iter()
-                .position(|info| info.id == mako_mods::CUSTOM_SKY)?,
-        )),
+        "mods-custom-sky" | "mods-custom-sky-sunset" | "mods-custom-sky-pack" => {
+            Some(ModPage::Mod(
+                mako_mods::BUILTIN
+                    .iter()
+                    .position(|info| info.id == mako_mods::CUSTOM_SKY)?,
+            ))
+        }
         "mods-style" | "mods-picker" => Some(ModPage::Mod(
             mako_mods::BUILTIN
                 .iter()
@@ -1118,8 +1120,23 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
     if name == "crosshair-settings" {
         config.set_enabled(mako_mods::CUSTOM_CROSSHAIR, true);
     }
-    if name == "mods-custom-sky" {
+    if name.starts_with("mods-custom-sky") {
         config.set_enabled(mako_mods::CUSTOM_SKY, true);
+        let sky = match name {
+            "mods-custom-sky-sunset" => 1,
+            "mods-custom-sky-pack" => 3,
+            _ => 0,
+        };
+        config.set_value(
+            mako_mods::CUSTOM_SKY,
+            "sky",
+            mako_mods::SettingValue::Choice(sky),
+        );
+        config.set_value(
+            mako_mods::CUSTOM_SKY,
+            "stars",
+            mako_mods::SettingValue::Bool(true),
+        );
     }
     if name == "crosshair-editor" {
         config.set_enabled(mako_mods::CUSTOM_CROSSHAIR, true);

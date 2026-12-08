@@ -529,6 +529,17 @@ fn clean(dir: Vec3) -> Vec3 {
     )
 }
 
+pub fn builtin_color(sky: BuiltinSky, dir: Vec3, cell: [i32; 3]) -> [f32; 4] {
+    let dir = dir.normalize_or(Vec3::Y);
+    let star = hash(cell[0], cell[1], cell[2], 77);
+    let color = match sky {
+        BuiltinSky::Nebula => nebula(dir, star),
+        BuiltinSky::Sunset => sunset(dir, star),
+        BuiltinSky::Clean => clean(dir),
+    };
+    [color.x, color.y, color.z, smoothstep(-0.12, 0.02, dir.y)]
+}
+
 pub fn builtin_image(sky: BuiltinSky, edge: u32) -> Image {
     let edge = edge.clamp(1, MAX_BUILTIN_EDGE);
     let (width, height) = (edge * 3, edge * 2);
@@ -540,21 +551,10 @@ pub fn builtin_image(sky: BuiltinSky, edge: u32) -> Image {
             for x in 0..edge {
                 let u = (x as f32 + 0.5) / edge as f32;
                 let v = (y as f32 + 0.5) / edge as f32;
-                let dir = face_dir(face, u, v).normalize();
-                let star = hash(x as i32, y as i32, face as i32, 77);
-                let color = match sky {
-                    BuiltinSky::Nebula => nebula(dir, star),
-                    BuiltinSky::Sunset => sunset(dir, star),
-                    BuiltinSky::Clean => clean(dir),
-                };
-                let alpha = smoothstep(-0.12, 0.02, dir.y);
+                let [r, g, b, a] =
+                    builtin_color(sky, face_dir(face, u, v), [x as i32, y as i32, face as i32]);
                 let i = ((top + y) as usize * width as usize + (left + x) as usize) * 4;
-                rgba[i..i + 4].copy_from_slice(&[
-                    byte(color.x),
-                    byte(color.y),
-                    byte(color.z),
-                    byte(alpha),
-                ]);
+                rgba[i..i + 4].copy_from_slice(&[byte(r), byte(g), byte(b), byte(a)]);
             }
         }
     }
