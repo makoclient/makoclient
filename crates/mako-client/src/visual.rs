@@ -164,7 +164,7 @@ impl Visual {
     }
 }
 
-fn custom_sky(config: &ModConfig) -> CustomSkyLook {
+pub(crate) fn custom_sky(config: &ModConfig) -> CustomSkyLook {
     let percent = |key, fallback: f32, max: f32| {
         let value = number(config, CUSTOM_SKY, key, fallback);
         if value.is_finite() {

@@ -8466,6 +8466,7 @@ impl App {
         }
         let Some(gfx) = &mut self.gfx else { return };
         *gfx.renderer.gui_entities_mut() = gui_models;
+        gfx.renderer.set_sky_preview(self.mod_menu.sky_preview());
         let skins = &self.skins;
         self.hud
             .server_ui

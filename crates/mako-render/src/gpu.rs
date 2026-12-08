@@ -163,6 +163,7 @@ pub struct Renderer {
     water_overlay: WaterOverlay,
     screen_overlay: ScreenOverlay,
     sky_state: SkyState,
+    sky_preview: Option<crate::custom_sky::SkyPreview>,
     weather: WeatherView,
     weather_renderer: WeatherRenderer,
     clouds: CloudRenderer,
@@ -985,6 +986,7 @@ impl Renderer {
             water_overlay,
             screen_overlay,
             sky_state: SkyState::default(),
+            sky_preview: None,
             weather: WeatherView::default(),
             weather_renderer,
             clouds,
@@ -1351,6 +1353,10 @@ impl Renderer {
 
     pub fn set_custom_sky(&mut self, look: Option<crate::custom_sky::CustomSkyLook>) {
         self.sky.set_custom(look);
+    }
+
+    pub fn set_sky_preview(&mut self, preview: Option<crate::custom_sky::SkyPreview>) {
+        self.sky_preview = preview;
     }
 
     pub fn set_water_overlay_texture(&mut self, image: &Image) -> bool {
@@ -1886,6 +1892,12 @@ impl Renderer {
             self.sky_state.time,
             self.started.elapsed().as_secs_f32(),
         );
+        self.sky.prepare_preview(
+            self.sky_preview,
+            self.sky_state.time,
+            self.started.elapsed().as_secs_f32(),
+            (self.config.width, self.config.height),
+        );
         self.clouds.prepare(
             &mut self.frame_uniforms,
             &view_proj,
@@ -1994,10 +2006,12 @@ impl Renderer {
                 * hand_bob_correction(self.view_bobbing, self.view_bob)),
             &self.hand_entities,
         );
+        let gui_layer = self.entity_renderer.has_gui() || self.sky.has_preview();
+        let preview_target = (self.config.width, self.config.height);
         let merge_overlay = blur.is_none()
             && motion.is_none()
             && scaled.is_none()
-            && !(self.panorama_active && self.entity_renderer.has_gui());
+            && !(self.panorama_active && gui_layer);
         self.ui_renderer.prepare(
             &self.queue,
             &mut self.frame_uniforms,
@@ -2130,8 +2144,9 @@ impl Renderer {
                 self.water_overlay.draw(&mut pass);
                 self.screen_overlay.draw(&mut pass);
                 timer.mark(&mut pass, Section::Hand);
-                if self.entity_renderer.has_gui() {
+                if gui_layer {
                     self.ui_renderer.draw_before_models_in_depth_pass(&mut pass);
+                    self.sky.draw_preview(&mut pass, preview_target);
                     self.entity_renderer.reset_depth(&mut pass);
                     self.entity_renderer.draw_gui(&mut pass);
                     self.ui_renderer.draw_after_models_in_depth_pass(&mut pass);
@@ -2214,14 +2229,14 @@ impl Renderer {
                 timestamp_writes: timer.pass_writes(Section::Hud),
                 ..Default::default()
             });
-            if self.entity_renderer.has_gui() {
+            if gui_layer {
                 self.ui_renderer.draw_before_models(&mut pass);
             } else {
                 self.ui_renderer.draw(&mut pass);
             }
             timer.mark(&mut pass, Section::Hud);
         }
-        if self.entity_renderer.has_gui() {
+        if gui_layer {
             {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("gui models"),
@@ -2245,6 +2260,7 @@ impl Renderer {
                     timestamp_writes: timer.pass_writes(Section::Hud),
                     ..Default::default()
                 });
+                self.sky.draw_preview(&mut pass, preview_target);
                 self.entity_renderer.draw_gui(&mut pass);
                 timer.mark(&mut pass, Section::Hud);
             }

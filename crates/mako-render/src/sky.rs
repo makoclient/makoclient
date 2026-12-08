@@ -6,9 +6,12 @@ use glam::{Mat4, Vec3};
 use mako_assets::Image;
 
 use crate::custom_sky::{
-    self, Blend, BuiltinSky, CustomSkyLook, LayerProps, MAX_LAYERS, PackLayer, SkySource,
+    self, Blend, BuiltinSky, CustomSkyLook, LayerProps, MAX_LAYERS, PackLayer, SkyPreview,
+    SkySource,
 };
-use crate::daylight::{Dimension, Environment, Glow, horizon_glow, moon_phase, star_brightness};
+use crate::daylight::{
+    Dimension, Environment, Glow, SkyState, horizon_glow, moon_phase, star_brightness,
+};
 use crate::frame_uniforms::{FrameUniforms, Slot, slot_binding};
 use crate::queue_gate::GatedQueue;
 
@@ -31,12 +34,20 @@ const SUN_START: usize = STAR_START + STAR_VERTICES;
 const MOON_START: usize = SUN_START + 6;
 const GLOW_START: usize = MOON_START + 6;
 const GLOW_VERTICES: usize = GLOW_SEGMENTS * 3;
-const TOTAL_VERTICES: usize = GLOW_START + GLOW_VERTICES;
+const PREVIEW_GLOW_START: usize = GLOW_START + GLOW_VERTICES;
+const PREVIEW_MOON_START: usize = PREVIEW_GLOW_START + GLOW_VERTICES;
+const TOTAL_VERTICES: usize = PREVIEW_MOON_START + 6;
 const LAYER_STRIDE: u64 = 256;
 const LAYER_SIZE: u64 = 80;
 const BUILTIN: usize = usize::MAX;
 const BUILTIN_EDGE: u32 = 256;
 const BUILTIN_TURN_SECONDS: f32 = 1200.0;
+const PREVIEW_SLOT: usize = MAX_LAYERS;
+const PREVIEW_CHUNKS: u32 = 12;
+const PREVIEW_PITCH_DEGREES: f32 = 28.0;
+const PREVIEW_FOV_DEGREES: f32 = 70.0;
+const PREVIEW_NEAR: f32 = 0.1;
+const PREVIEW_FAR: f32 = 4000.0;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -79,6 +90,75 @@ fn layer_uniform(rotation: Mat4, fade: f32, blend: Blend, brightness: f32) -> La
 struct SkyLayer {
     props: LayerProps,
     group: wgpu::BindGroup,
+    preview: wgpu::BindGroup,
+}
+
+struct PreviewDraw {
+    rect: [u32; 4],
+    draws: [(usize, Blend); MAX_LAYERS],
+    draw_count: usize,
+    has_glow: bool,
+    has_stars: bool,
+    show_sun: bool,
+    show_moon: bool,
+}
+
+fn sky_uniform(view_proj: &Mat4, env: &Environment, stars: f32) -> SkyUniform {
+    SkyUniform {
+        view_proj: view_proj.to_cols_array_2d(),
+        inverse_view_proj: view_proj.inverse().to_cols_array_2d(),
+        celestial: Mat4::from_rotation_z(TAU * env.angle).to_cols_array_2d(),
+        sky: [env.sky[0], env.sky[1], env.sky[2], 1.0],
+        fog: [env.fog[0], env.fog[1], env.fog[2], 1.0],
+        void_color: [
+            env.sky[0] * 0.2 + 0.04,
+            env.sky[1] * 0.2 + 0.04,
+            env.sky[2] * 0.6 + 0.1,
+            1.0,
+        ],
+        params: [stars, env.far, env.body_alpha(), 0.0],
+    }
+}
+
+fn preview_ticks(sky: BuiltinSky) -> f64 {
+    match sky {
+        BuiltinSky::Nebula => 16_080.0,
+        BuiltinSky::Sunset => 12_480.0,
+        BuiltinSky::Clean => 9_960.0,
+    }
+}
+
+fn preview_forward(angle: f32) -> Vec3 {
+    let (sin, cos) = (TAU * angle).sin_cos();
+    let side = if cos > 0.0 { -sin } else { sin };
+    let east = if side > 0.0 { 1.0 } else { -1.0 };
+    let pitch = PREVIEW_PITCH_DEGREES.to_radians();
+    Vec3::new(east * pitch.cos(), pitch.sin(), 0.0)
+}
+
+fn preview_view_proj(angle: f32, aspect: f32) -> Mat4 {
+    Mat4::perspective_rh(
+        PREVIEW_FOV_DEGREES.to_radians(),
+        aspect.max(0.1),
+        PREVIEW_NEAR,
+        PREVIEW_FAR,
+    ) * Mat4::look_to_rh(Vec3::ZERO, preview_forward(angle), Vec3::Y)
+}
+
+fn clamp_rect([x, y, w, h]: [u32; 4], (width, height): (u32, u32)) -> Option<[u32; 4]> {
+    if x >= width || y >= height {
+        return None;
+    }
+    let (w, h) = (w.min(width - x), h.min(height - y));
+    (w > 0 && h > 0).then_some([x, y, w, h])
+}
+
+fn builtin_slot(sky: BuiltinSky) -> usize {
+    match sky {
+        BuiltinSky::Nebula => 0,
+        BuiltinSky::Sunset => 1,
+        BuiltinSky::Clean => 2,
+    }
 }
 
 const BLANK: SkyVertex = SkyVertex {
@@ -273,6 +353,9 @@ pub struct SkyRenderer {
     vertices: wgpu::Buffer,
     sun_group: wgpu::BindGroup,
     moon_group: wgpu::BindGroup,
+    preview_uniform: wgpu::Buffer,
+    preview_sun_group: wgpu::BindGroup,
+    preview_moon_group: wgpu::BindGroup,
     always: Pipelines,
     behind: Pipelines,
     has_bodies: bool,
@@ -284,7 +367,11 @@ pub struct SkyRenderer {
     layer_uniforms: wgpu::Buffer,
     layer_groups: Vec<wgpu::BindGroup>,
     pack: Vec<SkyLayer>,
+    builtin_views: [Option<wgpu::TextureView>; 3],
     builtin: Option<(BuiltinSky, wgpu::BindGroup)>,
+    preview_builtin: Option<(BuiltinSky, wgpu::BindGroup)>,
+    preview: Option<PreviewDraw>,
+    preview_moon_phase: Option<u32>,
     look: Option<CustomSkyLook>,
     shown: [f32; MAX_LAYERS],
     draws: [(usize, Blend); MAX_LAYERS],
@@ -368,20 +455,19 @@ impl SkyRenderer {
             height: 1,
             rgba: vec![0; 4],
         };
-        let sun_group = Self::group(
-            device,
-            &layout,
-            &uniform,
-            &sampler,
-            &body_texture(device, queue, "sun", &blank),
-        );
-        let moon_group = Self::group(
-            device,
-            &layout,
-            &uniform,
-            &sampler,
-            &body_texture(device, queue, "moon", &blank),
-        );
+        let preview_uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("sky preview"),
+            size: std::mem::size_of::<SkyUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let blank_view = body_texture(device, queue, "sky body", &blank);
+        let sun_group = Self::group(device, &layout, &uniform, &sampler, &blank_view);
+        let moon_group = Self::group(device, &layout, &uniform, &sampler, &blank_view);
+        let preview_sun_group =
+            Self::preview_group(device, &layout, &preview_uniform, &sampler, &blank_view);
+        let preview_moon_group =
+            Self::preview_group(device, &layout, &preview_uniform, &sampler, &blank_view);
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sky"),
             bind_group_layouts: &[Some(&layout)],
@@ -408,11 +494,11 @@ impl SkyRenderer {
             });
         let layer_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sky layers"),
-            size: MAX_LAYERS as u64 * LAYER_STRIDE,
+            size: 2 * MAX_LAYERS as u64 * LAYER_STRIDE,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let layer_groups = (0..MAX_LAYERS as u64)
+        let layer_groups = (0..2 * MAX_LAYERS as u64)
             .map(|slot| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("sky layer"),
@@ -544,6 +630,9 @@ impl SkyRenderer {
             vertices,
             sun_group,
             moon_group,
+            preview_uniform,
+            preview_sun_group,
+            preview_moon_group,
             has_bodies: false,
             moon_phase_uploaded: None,
             active: false,
@@ -553,7 +642,11 @@ impl SkyRenderer {
             layer_uniforms,
             layer_groups,
             pack: Vec::new(),
+            builtin_views: [None, None, None],
             builtin: None,
+            preview_builtin: None,
+            preview: None,
+            preview_moon_phase: None,
             look: None,
             shown: [0.0; MAX_LAYERS],
             draws: [(0, Blend::Add); MAX_LAYERS],
@@ -571,17 +664,39 @@ impl SkyRenderer {
         sampler: &wgpu::Sampler,
         view: &wgpu::TextureView,
     ) -> wgpu::BindGroup {
+        Self::group_with(
+            device,
+            layout,
+            slot_binding(uniform, Slot::Sky, std::mem::size_of::<SkyUniform>() as u64),
+            sampler,
+            view,
+        )
+    }
+
+    fn preview_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniform: &wgpu::Buffer,
+        sampler: &wgpu::Sampler,
+        view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        Self::group_with(device, layout, uniform.as_entire_binding(), sampler, view)
+    }
+
+    fn group_with(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniform: wgpu::BindingResource<'_>,
+        sampler: &wgpu::Sampler,
+        view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("sky"),
             layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: slot_binding(
-                        uniform,
-                        Slot::Sky,
-                        std::mem::size_of::<SkyUniform>() as u64,
-                    ),
+                    resource: uniform,
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -615,8 +730,23 @@ impl SkyRenderer {
             &self.sampler,
             &moon_view,
         );
+        self.preview_sun_group = Self::preview_group(
+            &self.device,
+            &self.layout,
+            &self.preview_uniform,
+            &self.sampler,
+            &sun_view,
+        );
+        self.preview_moon_group = Self::preview_group(
+            &self.device,
+            &self.layout,
+            &self.preview_uniform,
+            &self.sampler,
+            &moon_view,
+        );
         self.has_bodies = true;
         self.moon_phase_uploaded = None;
+        self.preview_moon_phase = None;
         true
     }
 
@@ -647,6 +777,13 @@ impl SkyRenderer {
                     &self.linear,
                     &view,
                 ),
+                preview: Self::preview_group(
+                    &self.device,
+                    &self.layout,
+                    &self.preview_uniform,
+                    &self.linear,
+                    &view,
+                ),
             });
         }
         self.pack = pack;
@@ -660,8 +797,7 @@ impl SkyRenderer {
         }) = look
             && self.builtin.as_ref().is_none_or(|(have, _)| *have != kind)
         {
-            let image = custom_sky::builtin_image(kind, BUILTIN_EDGE);
-            let view = body_texture(&self.device, &self.queue, "built-in sky", &image);
+            let view = self.builtin_view(kind);
             let group = Self::group(
                 &self.device,
                 &self.layout,
@@ -675,6 +811,189 @@ impl SkyRenderer {
             self.last_seconds = None;
         }
         self.look = look;
+    }
+
+    fn builtin_view(&mut self, kind: BuiltinSky) -> wgpu::TextureView {
+        let (device, queue) = (&self.device, &self.queue);
+        self.builtin_views[builtin_slot(kind)]
+            .get_or_insert_with(|| {
+                let image = custom_sky::builtin_image(kind, BUILTIN_EDGE);
+                body_texture(device, queue, "built-in sky", &image)
+            })
+            .clone()
+    }
+
+    pub fn has_preview(&self) -> bool {
+        self.preview.is_some()
+    }
+
+    pub fn prepare_preview(
+        &mut self,
+        preview: Option<SkyPreview>,
+        world_time: f64,
+        seconds: f32,
+        target: (u32, u32),
+    ) {
+        self.preview = None;
+        let Some(SkyPreview { rect, look }) = preview else {
+            return;
+        };
+        let Some(rect) = clamp_rect(rect, target) else {
+            return;
+        };
+        let time = match look.source {
+            SkySource::Builtin(kind) => preview_ticks(kind),
+            SkySource::Pack => world_time,
+        };
+        let env = Environment::new(
+            SkyState {
+                time,
+                ..SkyState::default()
+            },
+            Some(PREVIEW_CHUNKS),
+        );
+        let view_proj = preview_view_proj(env.angle, rect[2] as f32 / rect[3] as f32);
+        let stars = star_brightness(env.angle);
+        self.queue.write_buffer(
+            &self.preview_uniform,
+            0,
+            bytemuck::bytes_of(&sky_uniform(&view_proj, &env, stars)),
+        );
+        let glow = horizon_glow(env.angle).filter(|glow| glow.alpha > 0.0);
+        if let Some(glow) = glow {
+            self.queue.write_buffer(
+                &self.vertices,
+                PREVIEW_GLOW_START as u64 * VERTEX_SIZE,
+                bytemuck::cast_slice(&glow_vertices(glow.color, glow.alpha, glow.east)),
+            );
+        }
+        let phase = moon_phase(time);
+        if self.preview_moon_phase != Some(phase) {
+            self.preview_moon_phase = Some(phase);
+            self.queue.write_buffer(
+                &self.vertices,
+                PREVIEW_MOON_START as u64 * VERTEX_SIZE,
+                bytemuck::cast_slice(&body_quad(-BODY_DISTANCE, MOON_HALF, moon_rect(phase))),
+            );
+        }
+        let mut draw = PreviewDraw {
+            rect,
+            draws: [(0, Blend::Add); MAX_LAYERS],
+            draw_count: 0,
+            has_glow: glow.is_some(),
+            has_stars: stars > 0.0 && look.stars,
+            show_sun: look.sun,
+            show_moon: look.moon,
+        };
+        let mut layers = [LayerUniform::zeroed(); MAX_LAYERS];
+        match look.source {
+            SkySource::Builtin(kind) => {
+                if self
+                    .preview_builtin
+                    .as_ref()
+                    .is_none_or(|(have, _)| *have != kind)
+                {
+                    let view = self.builtin_view(kind);
+                    let group = Self::preview_group(
+                        &self.device,
+                        &self.layout,
+                        &self.preview_uniform,
+                        &self.linear,
+                        &view,
+                    );
+                    self.preview_builtin = Some((kind, group));
+                }
+                let turn = (seconds / BUILTIN_TURN_SECONDS * look.speed).fract() * TAU;
+                layers[0] = layer_uniform(
+                    Mat4::from_rotation_y(turn).transpose(),
+                    1.0,
+                    Blend::Alpha,
+                    look.brightness,
+                );
+                draw.draws[0] = (BUILTIN, Blend::Alpha);
+                draw.draw_count = 1;
+            }
+            SkySource::Pack => {
+                for (index, layer) in self.pack.iter().enumerate() {
+                    let props = &layer.props;
+                    let shown = props.fade.map_or(1.0, |fade| fade.at(time));
+                    if shown <= 0.0 {
+                        continue;
+                    }
+                    let rotation = if props.rotate {
+                        Mat4::from_axis_angle(
+                            Vec3::from(props.axis),
+                            TAU * env.angle * props.speed * look.speed,
+                        )
+                    } else {
+                        Mat4::IDENTITY
+                    };
+                    layers[draw.draw_count] =
+                        layer_uniform(rotation.transpose(), shown, props.blend, look.brightness);
+                    draw.draws[draw.draw_count] = (index, props.blend);
+                    draw.draw_count += 1;
+                }
+            }
+        }
+        if draw.draw_count > 0 {
+            self.queue.write_buffer(
+                &self.layer_uniforms,
+                PREVIEW_SLOT as u64 * LAYER_STRIDE,
+                bytemuck::cast_slice(&layers[..draw.draw_count]),
+            );
+        }
+        self.preview = Some(draw);
+    }
+
+    pub fn draw_preview(&self, pass: &mut wgpu::RenderPass<'_>, (width, height): (u32, u32)) {
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let Some([x, y, w, h]) = clamp_rect(preview.rect, (width, height)) else {
+            return;
+        };
+        let pipelines = &self.always;
+        pass.set_viewport(x as f32, y as f32, w as f32, h as f32, 0.0, 1.0);
+        pass.set_scissor_rect(x, y, w, h);
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.set_bind_group(0, &self.preview_sun_group, &[]);
+        pass.set_pipeline(&pipelines.plane);
+        pass.draw(Self::range(PLANE_START, PLANE_VERTICES), 0..1);
+        if preview.has_glow {
+            pass.set_pipeline(&pipelines.glow);
+            pass.draw(Self::range(PREVIEW_GLOW_START, GLOW_VERTICES), 0..1);
+        }
+        for (slot, &(index, blend)) in preview.draws[..preview.draw_count].iter().enumerate() {
+            let group = if index == BUILTIN {
+                self.preview_builtin.as_ref().map(|(_, group)| group)
+            } else {
+                self.pack.get(index).map(|layer| &layer.preview)
+            };
+            let Some(group) = group else {
+                continue;
+            };
+            pass.set_pipeline(&pipelines.layers[blend.index()]);
+            pass.set_bind_group(0, group, &[]);
+            pass.set_bind_group(1, &self.layer_groups[PREVIEW_SLOT + slot], &[]);
+            pass.draw(Self::range(PLANE_START, PLANE_VERTICES), 0..1);
+        }
+        pass.set_bind_group(0, &self.preview_sun_group, &[]);
+        if preview.has_stars {
+            pass.set_pipeline(&pipelines.stars);
+            pass.draw(Self::range(STAR_START, STAR_VERTICES), 0..1);
+        }
+        if self.has_bodies {
+            pass.set_pipeline(&pipelines.body);
+            if preview.show_sun {
+                pass.draw(Self::range(SUN_START, 6), 0..1);
+            }
+            if preview.show_moon {
+                pass.set_bind_group(0, &self.preview_moon_group, &[]);
+                pass.draw(Self::range(PREVIEW_MOON_START, 6), 0..1);
+            }
+        }
+        pass.set_viewport(0.0, 0.0, width as f32, height as f32, 0.0, 1.0);
+        pass.set_scissor_rect(0, 0, width, height);
     }
 
     fn prepare_layers(&mut self, env: &Environment, time: f64, seconds: f32) {
@@ -754,20 +1073,7 @@ impl SkyRenderer {
             return;
         }
         let stars = star_brightness(env.angle);
-        let uniform = SkyUniform {
-            view_proj: sky_view_proj.to_cols_array_2d(),
-            inverse_view_proj: sky_view_proj.inverse().to_cols_array_2d(),
-            celestial: Mat4::from_rotation_z(TAU * env.angle).to_cols_array_2d(),
-            sky: [env.sky[0], env.sky[1], env.sky[2], 1.0],
-            fog: [env.fog[0], env.fog[1], env.fog[2], 1.0],
-            void_color: [
-                env.sky[0] * 0.2 + 0.04,
-                env.sky[1] * 0.2 + 0.04,
-                env.sky[2] * 0.6 + 0.1,
-                1.0,
-            ],
-            params: [stars, env.far, env.body_alpha(), 0.0],
-        };
+        let uniform = sky_uniform(sky_view_proj, env, stars);
         uniforms.set(Slot::Sky, bytemuck::bytes_of(&uniform));
         self.has_stars = stars > 0.0;
         let glow = horizon_glow(env.angle).map(|glow| Glow {
@@ -1001,5 +1307,37 @@ mod tests {
         assert!(!valid_image(&image(130, 64, 130 * 64 * 4), 4, 2));
         assert!(!valid_image(&image(32, 32, 10), 1, 1));
         assert!(!valid_image(&image(0, 0, 0), 1, 1));
+    }
+
+    #[test]
+    fn the_preview_faces_the_body_above_the_horizon() {
+        for sky in [BuiltinSky::Nebula, BuiltinSky::Sunset, BuiltinSky::Clean] {
+            let angle = crate::daylight::celestial_angle(preview_ticks(sky));
+            let celestial = Mat4::from_rotation_z(TAU * angle);
+            let sun = celestial.transform_vector3(Vec3::Y);
+            let body = if sun.y > 0.0 { sun } else { -sun };
+            let clip = preview_view_proj(angle, 1.6) * (body * BODY_DISTANCE).extend(1.0);
+            assert!(clip.w > 0.0, "{sky:?}");
+            let ndc = clip.truncate() / clip.w;
+            assert!(ndc.x.abs() < 0.9 && ndc.y.abs() < 0.9, "{sky:?} {ndc}");
+        }
+        let night = crate::daylight::celestial_angle(preview_ticks(BuiltinSky::Nebula));
+        let day = crate::daylight::celestial_angle(preview_ticks(BuiltinSky::Clean));
+        assert!(star_brightness(night) > 0.0);
+        assert_eq!(star_brightness(day), 0.0);
+    }
+
+    #[test]
+    fn preview_rects_stay_inside_the_target() {
+        assert_eq!(
+            clamp_rect([10, 20, 30, 40], (100, 100)),
+            Some([10, 20, 30, 40])
+        );
+        assert_eq!(
+            clamp_rect([90, 90, 30, 40], (100, 100)),
+            Some([90, 90, 10, 10])
+        );
+        assert_eq!(clamp_rect([100, 0, 30, 40], (100, 100)), None);
+        assert_eq!(clamp_rect([0, 0, 0, 40], (100, 100)), None);
     }
 }

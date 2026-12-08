@@ -413,6 +413,12 @@ pub struct CustomSkyLook {
     pub stars: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyPreview {
+    pub rect: [u32; 4],
+    pub look: CustomSkyLook,
+}
+
 fn hash(x: i32, y: i32, z: i32, seed: u32) -> f32 {
     let mut h = (x as u32).wrapping_mul(0x8DA6_B343)
         ^ (y as u32).wrapping_mul(0xD816_3841)
@@ -529,7 +535,7 @@ fn clean(dir: Vec3) -> Vec3 {
     )
 }
 
-pub fn builtin_color(sky: BuiltinSky, dir: Vec3, cell: [i32; 3]) -> [f32; 4] {
+fn builtin_color(sky: BuiltinSky, dir: Vec3, cell: [i32; 3]) -> [f32; 4] {
     let dir = dir.normalize_or(Vec3::Y);
     let star = hash(cell[0], cell[1], cell[2], 77);
     let color = match sky {

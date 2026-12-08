@@ -1,10 +1,5 @@
-use std::f32::consts::TAU;
-use std::sync::OnceLock;
-use std::time::Instant;
-
 use glam::Vec3;
 use mako_mods::{HEALTH_INDICATOR, SettingValue};
-use mako_render::custom_sky::{self, BuiltinSky};
 use mako_render::hearts::HeartColor;
 use mako_render::objects::{tnt_flash, tnt_swell};
 use mako_render::{
@@ -39,29 +34,6 @@ const WHITE: u32 = 0xffffff;
 const PRESET_TICKS: [f32; 4] = [1000.0, 6000.0, 11_500.0, 18_000.0];
 const TIME_NAMES: [&str; 6] = ["Server", "Morning", "Noon", "Sunset", "Night", "Custom"];
 const WEATHER_NAMES: [&str; 4] = ["Server", "Clear", "Rain", "Thunder"];
-const SKY_W: usize = 96;
-const SKY_ROWS: usize = 46;
-const SKY_HORIZON: f32 = 40.0;
-const SKY_TOP_DEGREES: f32 = 48.0;
-const SKY_PANORAMA: usize = 346;
-const SKY_TURN_SECONDS: f32 = 90.0;
-const SKY_NAMES: [&str; 4] = ["Nebula", "Sunset", "Clean", "Resource pack"];
-const SKY_STARS: [(f32, f32); 14] = [
-    (8.0, 6.0),
-    (19.0, 15.0),
-    (27.0, 4.0),
-    (36.0, 21.0),
-    (41.0, 9.0),
-    (53.0, 3.0),
-    (58.0, 17.0),
-    (66.0, 26.0),
-    (79.0, 5.0),
-    (84.0, 19.0),
-    (90.0, 11.0),
-    (13.0, 27.0),
-    (47.0, 29.0),
-    (73.0, 13.0),
-];
 const FLAME: u32 = 0xe8761a;
 const FLAME_CORE: u32 = 0xf6c744;
 const FLAME_HEIGHTS: [f32; 12] = [
@@ -94,7 +66,6 @@ pub fn size(id: &str) -> Option<(f32, f32)> {
         mako_mods::HITBOX => (96.0, 44.0),
         mako_mods::FOV_CHANGER => (112.0, 54.0),
         mako_mods::ENVIRONMENT => (116.0, 54.0),
-        mako_mods::CUSTOM_SKY => (96.0, 70.0),
         mako_mods::NAMETAG => (96.0, 64.0),
         mako_mods::TITLES => (128.0, 80.0),
         mako_mods::BOSS_BAR => (140.0, 76.0),
@@ -123,7 +94,6 @@ pub fn paint(ui: &mut Ui, id: &str, mods: &Mods, frame: &HudFrame, (ox, oy): (f3
         mako_mods::HITBOX => hitbox(&mut p, mods),
         mako_mods::FOV_CHANGER => fov_changer(&mut p, mods),
         mako_mods::ENVIRONMENT => environment(&mut p, mods),
-        mako_mods::CUSTOM_SKY => custom_sky_scene(&mut p, mods),
         mako_mods::NAMETAG => nametag(&mut p, mods),
         mako_mods::TITLES => titles(&mut p, mods),
         mako_mods::BOSS_BAR => boss_bar(&mut p, mods),
@@ -718,167 +688,6 @@ fn sky_colour(ticks: f32) -> u32 {
     mix(day, DUSK, (1.0 - height.abs() / 0.25) * 0.5)
 }
 
-fn sky_panorama(sky: BuiltinSky) -> &'static [[f32; 4]] {
-    static CACHE: [OnceLock<Vec<[f32; 4]>>; 3] = [const { OnceLock::new() }; 3];
-    let slot = match sky {
-        BuiltinSky::Nebula => 0,
-        BuiltinSky::Sunset => 1,
-        BuiltinSky::Clean => 2,
-    };
-    CACHE[slot].get_or_init(|| {
-        let mut cells = Vec::with_capacity(SKY_PANORAMA * SKY_ROWS);
-        for row in 0..SKY_ROWS {
-            let pitch =
-                ((SKY_HORIZON - row as f32 - 0.5) / SKY_HORIZON * SKY_TOP_DEGREES).to_radians();
-            for col in 0..SKY_PANORAMA {
-                let yaw = col as f32 / SKY_PANORAMA as f32 * TAU;
-                let dir = Vec3::new(
-                    -pitch.cos() * yaw.cos(),
-                    pitch.sin(),
-                    -pitch.cos() * yaw.sin(),
-                );
-                cells.push(custom_sky::builtin_color(
-                    sky,
-                    dir,
-                    [col as i32, row as i32, 9],
-                ));
-            }
-        }
-        cells
-    })
-}
-
-fn preview_seconds() -> f32 {
-    static START: OnceLock<Instant> = OnceLock::new();
-    START.get_or_init(Instant::now).elapsed().as_secs_f32()
-}
-
-fn ground_height(x: usize, far: bool) -> f32 {
-    let x = (x / 2 * 2) as f32;
-    if far {
-        (39.0 + (x * 0.05 + 2.0).sin() * 2.0 + (x * 0.17).sin()).round()
-    } else {
-        (49.0 + (x * 0.09).sin() * 3.0 + (x * 0.23 + 1.0).sin() * 2.0).round()
-    }
-}
-
-fn shade(color: u32, k: f32) -> Color {
-    let [r, g, b, a] = rgb(color);
-    [r * k, g * k, b * k, a]
-}
-
-fn custom_sky_scene(p: &mut Painter, mods: &Mods) {
-    let id = mako_mods::CUSTOM_SKY;
-    let choice = mods.config.choice(id, "sky").min(SKY_NAMES.len() - 1);
-    let (w, h) = (SKY_W as f32, 60.0);
-    let sky = match choice {
-        0 => BuiltinSky::Nebula,
-        1 => BuiltinSky::Sunset,
-        2 => BuiltinSky::Clean,
-        _ => {
-            pack_sky_scene(p, w, h);
-            p.label(w / 2.0, h + 3.0, SKY_NAMES[choice]);
-            return;
-        }
-    };
-    let brightness = (number(mods, id, "brightness", 100.0) / 100.0).clamp(0.1, 1.5);
-    let speed = (number(mods, id, "speed", 100.0) / 100.0).clamp(0.0, 3.0);
-    let turn = (preview_seconds() * speed / SKY_TURN_SECONDS).fract();
-    let shift = (turn * SKY_PANORAMA as f32) as usize;
-    let (fog, land): ([f32; 3], f32) = match sky {
-        BuiltinSky::Nebula => ([0.04, 0.04, 0.09], 0.32),
-        BuiltinSky::Sunset => ([1.0, 0.74, 0.40], 0.7),
-        BuiltinSky::Clean => ([0.80, 0.89, 0.97], 1.0),
-    };
-    let cells = sky_panorama(sky);
-    for row in 0..SKY_ROWS {
-        for col in 0..SKY_W {
-            let index = (col + shift + SKY_PANORAMA - SKY_W / 2) % SKY_PANORAMA;
-            let [r, g, b, a] = cells[row * SKY_PANORAMA + index];
-            let mix = |c: f32, f: f32| (f + (c - f) * a) * brightness;
-            let color = [mix(r, fog[0]), mix(g, fog[1]), mix(b, fog[2]), 1.0];
-            p.rect(col as f32, row as f32, 1.0, 1.0, color);
-        }
-    }
-    let stars = match sky {
-        BuiltinSky::Nebula => 0.9,
-        BuiltinSky::Sunset => 0.3,
-        BuiltinSky::Clean => 0.0,
-    };
-    if stars > 0.0 && mods.config.flag(id, "stars") {
-        for (x, y) in SKY_STARS {
-            p.rect(x, y, 1.0, 1.0, rgba(WHITE, stars));
-        }
-    }
-    if mods.config.flag(id, "sun") {
-        match sky {
-            BuiltinSky::Sunset => {
-                p.rect(41.0, 31.0, 14.0, 14.0, rgba(0xffc070, 0.25));
-                p.rect(44.0, 34.0, 8.0, 8.0, rgb(0xfff3c8));
-            }
-            BuiltinSky::Clean => {
-                p.rect(69.0, 5.0, 12.0, 12.0, rgba(WHITE, 0.25));
-                p.rect(71.0, 7.0, 8.0, 8.0, rgb(0xfffbe6));
-            }
-            BuiltinSky::Nebula => {}
-        }
-    }
-    if mods.config.flag(id, "moon") {
-        let (x, y, alpha) = match sky {
-            BuiltinSky::Nebula => (70.0, 8.0, 1.0),
-            BuiltinSky::Sunset => (14.0, 7.0, 0.45),
-            BuiltinSky::Clean => (14.0, 9.0, 0.3),
-        };
-        p.rect(x, y, 6.0, 6.0, rgba(0xe6e8f2, alpha));
-        p.rect(x + 1.0, y + 1.0, 2.0, 2.0, rgba(0xb8bccb, alpha));
-        p.rect(x + 3.0, y + 3.0, 2.0, 1.0, rgba(0xb8bccb, alpha));
-    }
-    let far = [
-        fog[0] * 0.5 + 0.12,
-        fog[1] * 0.5 + 0.16,
-        fog[2] * 0.5 + 0.12,
-    ];
-    for x in 0..SKY_W {
-        let top = ground_height(x, true);
-        p.rect(
-            x as f32,
-            top,
-            1.0,
-            h - top,
-            [far[0] * land, far[1] * land, far[2] * land, 1.0],
-        );
-    }
-    for x in 0..SKY_W {
-        let top = ground_height(x, false);
-        p.rect(x as f32, top, 1.0, 2.0, shade(GRASS, land));
-        p.rect(x as f32, top + 2.0, 1.0, h - top - 2.0, shade(DIRT, land));
-    }
-    p.label(w / 2.0, h + 3.0, SKY_NAMES[choice]);
-}
-
-fn pack_sky_scene(p: &mut Painter, w: f32, h: f32) {
-    p.rect(0.0, 0.0, w, h, rgb(0x10151f));
-    let (tile, gap) = (20.0, 2.0);
-    let left = (w - tile * 3.0 - gap * 2.0) / 2.0;
-    let top = (h - tile * 2.0 - gap) / 2.0;
-    for face in 0..6 {
-        let x = left + (face % 3) as f32 * (tile + gap);
-        let y = top + (face / 3) as f32 * (tile + gap);
-        let (from, to) = match face {
-            0 => (0x1b2433, 0x1b2433),
-            1 => (0x2c4a85, 0x2c4a85),
-            _ => (0x2c4a85, 0x8fb6ff),
-        };
-        for band in 0..5 {
-            let color = mix(from, to, band as f32 / 4.0);
-            p.rect(x, y + band as f32 * 4.0, tile, 4.0, rgb(color));
-        }
-        if face >= 2 {
-            p.rect(x, y + 14.0, tile, 6.0, rgb(0x3b5a2c));
-        }
-    }
-}
-
 fn environment(p: &mut Painter, mods: &Mods) {
     let id = mako_mods::ENVIRONMENT;
     let time = mods.config.choice(id, "time").min(TIME_NAMES.len() - 1);
@@ -1261,19 +1070,6 @@ mod tests {
     }
 
     #[test]
-    fn sky_previews_cache_one_panorama_per_sky() {
-        for sky in [BuiltinSky::Nebula, BuiltinSky::Sunset, BuiltinSky::Clean] {
-            let cells = sky_panorama(sky);
-            assert_eq!(cells.len(), SKY_PANORAMA * SKY_ROWS);
-            assert!(cells.iter().flatten().all(|c| c.is_finite()));
-            assert!(std::ptr::eq(cells, sky_panorama(sky)));
-        }
-        let top = |sky| sky_panorama(sky)[0][2];
-        assert!(top(BuiltinSky::Nebula) < top(BuiltinSky::Clean));
-        assert!(ground_height(10, true) < ground_height(10, false));
-    }
-
-    #[test]
     fn every_scene_mod_exists_and_has_no_hud_element() {
         for info in mako_mods::BUILTIN {
             if size(info.id).is_some() {
@@ -1295,7 +1091,6 @@ mod tests {
             mako_mods::HITBOX,
             mako_mods::FOV_CHANGER,
             mako_mods::ENVIRONMENT,
-            mako_mods::CUSTOM_SKY,
             mako_mods::NAMETAG,
             mako_mods::TITLES,
             mako_mods::BOSS_BAR,

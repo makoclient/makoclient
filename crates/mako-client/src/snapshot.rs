@@ -4062,6 +4062,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     }
     let mut health_preview = None;
     let mut locker_preview = None;
+    let mut sky_preview = None;
     let mut floating_capes = Vec::new();
     let mut floating_hats = Vec::new();
     let mut preview_hat: Option<String> = None;
@@ -4078,6 +4079,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         if let Some(menu) = menu {
             health_preview = menu.draw(ui, view, mods, &frame);
             locker_preview = menu.locker_preview();
+            sky_preview = menu.sky_preview();
             floating_capes = menu.floating_capes().to_vec();
             floating_hats = menu.floating_hats().to_vec();
             preview_hat = menu.preview_hat().map(str::to_owned);
@@ -4201,6 +4203,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         );
         title.pump_icons(&renderer);
     }
+    renderer.set_sky_preview(sky_preview);
     if let Some((preview, (mods, _))) = health_preview.zip(mod_scene.as_ref()) {
         preview.draw(
             renderer.gui_entities_mut(),

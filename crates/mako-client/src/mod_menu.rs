@@ -9,6 +9,7 @@ use mako_mods::{
     KeyBind, KeyCapture, MAX_NICK_CHARS, MenuTheme, ModInfo, NICK_HIDER, Placement, STYLE_KEYS,
     SettingKind, SettingValue, Wallpaper, codes_to_ampersand,
 };
+use mako_render::custom_sky::SkyPreview;
 use mako_render::{Color, Renderer, Ui, Weight, rgb, rgba};
 use winit::event::{MouseButton, MouseScrollDelta};
 use winit::keyboard::KeyCode;
@@ -1111,6 +1112,7 @@ pub struct ModMenu {
     locker_pick: CapeChoice,
     locker_tab: usize,
     locker_preview: Option<LockerPreview>,
+    sky_preview: Option<SkyPreview>,
     float_capes: Vec<FloatCape>,
     float_hats: Vec<FloatHat>,
     locker_hat: Option<Arc<str>>,
@@ -2289,6 +2291,7 @@ impl ModMenu {
             locker_pick: CapeChoice::NONE,
             locker_tab: 0,
             locker_preview: None,
+            sky_preview: None,
             float_capes: Vec::new(),
             float_hats: Vec::new(),
             locker_hat: None,
@@ -2399,6 +2402,10 @@ impl ModMenu {
 
     pub fn locker_preview(&self) -> Option<LockerPreview> {
         self.locker_preview
+    }
+
+    pub fn sky_preview(&self) -> Option<SkyPreview> {
+        self.sky_preview
     }
 
     pub fn take_cursor_request(&mut self, view: Viewport) -> Option<(f32, f32)> {
@@ -4162,6 +4169,7 @@ impl ModMenu {
         frame: &HudFrame,
     ) -> Option<HealthPreview> {
         self.locker_preview = None;
+        self.sky_preview = None;
         self.float_capes.clear();
         self.float_hats.clear();
         self.preview_hat = None;
@@ -6309,6 +6317,22 @@ impl ModMenu {
             zoom_controls(ui, well, mods, self.palette);
             return None;
         }
+        if info.id == mako_mods::CUSTOM_SKY {
+            ui.split_for_models();
+            self.sky_preview = Some(SkyPreview {
+                rect: sky_rect(ui.scale(), well),
+                look: crate::visual::custom_sky(&mods.config),
+            });
+            ui.text(
+                well.x + 7.0,
+                well.y + 4.0,
+                "Preview",
+                4.6,
+                Weight::Regular,
+                self.palette.muted,
+            );
+            return None;
+        }
         let health = if info.id == mako_mods::HEALTH_INDICATOR {
             ui.split_for_models();
             Some(fitted(ui, well, HealthPreview::SIZE, 4.0, |ui, origin| {
@@ -6757,6 +6781,18 @@ fn zoom_controls(ui: &mut Ui, well: Rect, mods: &Mods, palette: Palette) {
         }
         y += 5.0;
     }
+}
+
+fn sky_rect(scale: f32, well: Rect) -> [u32; 4] {
+    let px = |v: f32| (v * scale).round().max(0.0) as u32;
+    let (left, top) = (px(well.x + 5.0), px(well.y + 14.0));
+    let (right, bottom) = (px(well.x + well.w - 5.0), px(well.y + well.h - 5.0));
+    [
+        left,
+        top,
+        right.saturating_sub(left),
+        bottom.saturating_sub(top),
+    ]
 }
 
 fn preview(ui: &mut Ui, well: Rect, info: &ModInfo, mods: &Mods, frame: &HudFrame, muted: Color) {
