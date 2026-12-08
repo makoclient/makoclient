@@ -1355,6 +1355,10 @@ impl Renderer {
         self.sky.set_custom(look);
     }
 
+    pub fn set_sky_picture(&mut self, cube: Option<&mako_assets::Image>) {
+        self.sky.set_picture(cube);
+    }
+
     pub fn set_sky_preview(&mut self, preview: Option<crate::custom_sky::SkyPreview>) {
         self.sky_preview = preview;
     }

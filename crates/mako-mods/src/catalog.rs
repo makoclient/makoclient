@@ -1907,7 +1907,7 @@ pub const BUILTIN: &[ModInfo] = &[
     ModInfo {
         id: crate::CUSTOM_SKY,
         name: "Custom sky",
-        description: "Draws a new sky: a built-in one or the sky from your resource pack. Only you see it.",
+        description: "Draws a new sky: a built-in one, your own picture or the sky from your resource pack. Only you see it.",
         category: Category::Visual,
         new: true,
         hud: None,
@@ -1915,8 +1915,8 @@ pub const BUILTIN: &[ModInfo] = &[
             choice(
                 "sky",
                 "Sky",
-                "Which sky to draw. Resource pack uses the sky files of your active pack.",
-                &["Nebula", "Sunset", "Clean", "Resource pack"],
+                "Pick a sky. My picture uses the skies folder. Resource pack uses your pack.",
+                &["Nebula", "Sunset", "Clean", "Resource pack", "My picture"],
             ),
             range(
                 "brightness",

@@ -651,6 +651,52 @@ fn sky_scene(name: Option<&str>) -> Option<(f64, f32, f32)> {
     }
 }
 
+fn demo_sky_picture() -> mako_assets::Image {
+    use std::f32::consts::TAU;
+    let (width, height) = (1024u32, 512u32);
+    let horizon = height as f32 / 2.0;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    let mix = |a: [f32; 3], b: [f32; 3], t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let turn = x as f32 / width as f32 * TAU;
+            let up = (horizon - y as f32) / horizon;
+            let ridge = 18.0
+                + 14.0 * (turn * 3.0).sin()
+                + 9.0 * (turn * 7.0 + 1.3).sin()
+                + 5.0 * (turn * 13.0 + 0.4).sin();
+            let color = if horizon - y as f32 < ridge {
+                let depth = ((y as f32 - horizon + ridge) / (ridge + horizon)).clamp(0.0, 1.0);
+                mix([0.07, 0.09, 0.14], [0.02, 0.03, 0.05], depth)
+            } else {
+                let base = mix(
+                    mix([0.95, 0.55, 0.30], [0.16, 0.30, 0.46], up * 3.0),
+                    [0.03, 0.04, 0.12],
+                    up * 1.4 - 0.3,
+                );
+                let wave = 0.55 + 0.12 * (turn * 2.0).sin() + 0.05 * (turn * 9.0).sin();
+                let band = (1.0 - ((up - wave).abs() / 0.09)).max(0.0);
+                let glow = band * band * (0.6 + 0.4 * (turn * 5.0).sin().abs());
+                mix(base, [0.25, 0.95, 0.60], glow * 0.8)
+            };
+            let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            rgba.extend_from_slice(&[byte(color[0]), byte(color[1]), byte(color[2]), 255]);
+        }
+    }
+    mako_assets::Image {
+        width,
+        height,
+        rgba,
+    }
+}
+
 fn custom_sky_scene(name: Option<&str>) -> Option<mako_render::custom_sky::CustomSkyLook> {
     use mako_render::custom_sky::{BuiltinSky, CustomSkyLook, SkySource};
     let sky = match name? {
@@ -987,7 +1033,10 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
                 .position(|info| info.id == mako_mods::CUSTOM_CROSSHAIR)?,
         )),
         "mods-settings" => Some(ModPage::Mod(0)),
-        "mods-custom-sky" | "mods-custom-sky-sunset" | "mods-custom-sky-pack" => {
+        "mods-custom-sky"
+        | "mods-custom-sky-sunset"
+        | "mods-custom-sky-pack"
+        | "mods-custom-sky-picture" => {
             Some(ModPage::Mod(
                 mako_mods::BUILTIN
                     .iter()
@@ -1125,8 +1174,12 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
         let sky = match name {
             "mods-custom-sky-sunset" => 1,
             "mods-custom-sky-pack" => 3,
+            "mods-custom-sky-picture" => crate::sky_pictures::PICTURE_CHOICE,
             _ => 0,
         };
+        if name == "mods-custom-sky-picture" {
+            config.set_sky_picture("aurora.png");
+        }
         config.set_value(
             mako_mods::CUSTOM_SKY,
             "sky",
@@ -4241,6 +4294,11 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         title.pump_icons(&renderer);
     }
     renderer.set_sky_preview(sky_preview);
+    if scene.name == Some("mods-custom-sky-picture") {
+        renderer.set_sky_picture(
+            mako_render::custom_sky::picture_cube(&demo_sky_picture()).as_ref(),
+        );
+    }
     if let Some((preview, (mods, _))) = health_preview.zip(mod_scene.as_ref()) {
         preview.draw(
             renderer.gui_entities_mut(),

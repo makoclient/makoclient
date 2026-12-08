@@ -178,6 +178,7 @@ pub(crate) fn custom_sky(config: &ModConfig) -> CustomSkyLook {
             1 => SkySource::Builtin(BuiltinSky::Sunset),
             2 => SkySource::Builtin(BuiltinSky::Clean),
             3 => SkySource::Pack,
+            crate::sky_pictures::PICTURE_CHOICE => SkySource::Picture,
             _ => SkySource::Builtin(BuiltinSky::Nebula),
         },
         brightness: percent("brightness", 100.0, 150.0),

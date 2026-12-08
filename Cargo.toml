@@ -40,6 +40,7 @@ flate2 = "1"
 fontdue = "0.9.5"
 glam = { version = "0.30", features = ["bytemuck"] }
 image-webp = "0.2"
+zune-jpeg = "0.5"
 jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 log = "0.4"
 lewton = "0.10"

@@ -1,6 +1,6 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use mako_import::HintState;
 use mako_inventory::text_edit::{Clipboard, EditKey, TextEdit};
@@ -25,6 +25,7 @@ use crate::menu_theme::Palette;
 use crate::mod_preview::{self, FloatCape, FloatHat, HealthPreview, LockerPreview};
 use crate::mods::Mods;
 use crate::peakstone_mods::{self, Area};
+use crate::sky_pictures;
 use crate::smooth_scroll::{SmoothScroll, wheel_lines};
 use crate::widgets::{Field, Rect};
 
@@ -39,6 +40,7 @@ use theme_share::ThemeHit;
 
 pub use peakstone::PeakstoneAction;
 
+const SKY_RESCAN: Duration = Duration::from_secs(1);
 const MENU_HEIGHT: f32 = 405.0;
 const TEXT: u32 = 0xffffff;
 const PRESS_A_KEY: &str = "Press a key...";
@@ -188,6 +190,7 @@ enum Item {
     Setting(usize),
     Scale,
     NickText,
+    SkyPicture,
 }
 
 fn rgb_to_hsv(rgb: u32) -> [f32; 3] {
@@ -738,6 +741,8 @@ enum Hit {
     UseCrosshairShape,
     CrosshairTab(bool),
     NickField,
+    SkyPicture(i8),
+    SkyFolder,
     Profile(profiles::ProfileHit),
     ThemeShare(theme_share::ThemeHit),
     Flag(Flag),
@@ -887,6 +892,8 @@ impl Hit {
                 | Self::UseCrosshairShape
                 | Self::CrosshairTab(_)
                 | Self::NickField
+                | Self::SkyPicture(_)
+                | Self::SkyFolder
                 | Self::ThemeShare(_)
                 | Self::Flag(_)
                 | Self::Cycle(..)
@@ -1113,6 +1120,8 @@ pub struct ModMenu {
     locker_tab: usize,
     locker_preview: Option<LockerPreview>,
     sky_preview: Option<SkyPreview>,
+    sky_files: Vec<String>,
+    sky_scanned: Option<Instant>,
     float_capes: Vec<FloatCape>,
     float_hats: Vec<FloatHat>,
     locker_hat: Option<Arc<str>>,
@@ -2292,6 +2301,8 @@ impl ModMenu {
             locker_tab: 0,
             locker_preview: None,
             sky_preview: None,
+            sky_files: Vec::new(),
+            sky_scanned: None,
             float_capes: Vec::new(),
             float_hats: Vec::new(),
             locker_hat: None,
@@ -3981,6 +3992,13 @@ impl ModMenu {
                 );
             }
             Hit::ThemeShare(action) => self.theme_action(action, mods),
+            Hit::SkyPicture(step) => self.cycle_sky_picture(step, mods),
+            Hit::SkyFolder => {
+                if let Some(dir) = sky_pictures::skies_dir(mods) {
+                    let _ = crate::packs::open_folder(&dir);
+                }
+                self.sky_scanned = None;
+            }
             Hit::NickField => {
                 let text = codes_to_ampersand(mods.config.nick_text());
                 self.nick_edit = Some(Field::new(&text, MAX_NICK_CHARS));
@@ -6094,6 +6112,9 @@ impl ModMenu {
             if info.id == NICK_HIDER {
                 items.push(Item::NickText);
             }
+            if info.id == mako_mods::CUSTOM_SKY {
+                items.push(Item::SkyPicture);
+            }
         }
         if !styled.is_empty() || info.hud.is_some() {
             items.push(Item::Section("Style"));
@@ -6108,7 +6129,9 @@ impl ModMenu {
     fn item_height(item: Item) -> f32 {
         match item {
             Item::Section(_) => SECTION_H,
-            Item::Setting(_) | Item::Scale | Item::NickText => ROW_H + ROW_GAP,
+            Item::Setting(_) | Item::Scale | Item::NickText | Item::SkyPicture => {
+                ROW_H + ROW_GAP
+            }
         }
     }
 
@@ -6247,6 +6270,7 @@ impl ModMenu {
                 Item::Section(title) => self.section(ui, (row.x, row_y), row.w, title),
                 Item::Setting(slot) => self.draw_setting(ui, row, index, slot, mods),
                 Item::NickText => self.nick_row(ui, row, mods),
+                Item::SkyPicture => self.sky_picture_row(ui, row, mods),
                 Item::Scale => {
                     self.setting_row(ui, row, "Scale", None);
                     let track = Self::right_control(row, SLIDER_W, SLIDER_H);
@@ -6391,6 +6415,66 @@ impl ModMenu {
                 ui.text(rect.x - tw - 5.0, ty, &hex, 4.6, Weight::Regular, muted);
             }
         }
+    }
+
+    fn sky_picture_row(&mut self, ui: &mut Ui, row: Rect, mods: &Mods) {
+        let fresh = self
+            .sky_scanned
+            .is_some_and(|at| at.elapsed() < SKY_RESCAN);
+        if !fresh {
+            self.sky_files = sky_pictures::skies_dir(mods)
+                .map(|dir| sky_pictures::scan(&dir))
+                .unwrap_or_default();
+            self.sky_scanned = Some(Instant::now());
+        }
+        self.setting_row(
+            ui,
+            row,
+            "Picture",
+            Some("PNG, JPG or WebP from the skies folder. A 2:1 panorama looks best."),
+        );
+        let control = Self::right_control(row, 84.0, 14.0);
+        let folder = Rect::new(control.x - 40.0, control.y, 36.0, control.h);
+        self.button(ui, folder, Hit::SkyFolder, "Folder", false);
+        let chosen = mods.config.sky_picture();
+        let value = if !chosen.is_empty() {
+            chosen
+        } else if self.sky_files.is_empty() {
+            "No pictures"
+        } else {
+            "Pick one"
+        };
+        let value = value.to_string();
+        self.choice_control(
+            ui,
+            control,
+            (Hit::SkyPicture(-1), Hit::SkyPicture(1)),
+            &value,
+        );
+    }
+
+    fn cycle_sky_picture(&mut self, step: i8, mods: &mut Mods) {
+        self.sky_scanned = None;
+        let count = self.sky_files.len();
+        if count == 0 {
+            return;
+        }
+        let current = self
+            .sky_files
+            .iter()
+            .position(|name| name == mods.config.sky_picture());
+        let next = match current {
+            Some(index) => (index as isize + isize::from(step)).rem_euclid(count as isize) as usize,
+            None if step < 0 => count - 1,
+            None => 0,
+        };
+        mods.config.set_sky_picture(&self.sky_files[next]);
+        mods.config.set_value(
+            mako_mods::CUSTOM_SKY,
+            "sky",
+            SettingValue::Choice(sky_pictures::PICTURE_CHOICE),
+        );
+        mods.changed();
     }
 
     fn nick_row(&mut self, ui: &mut Ui, row: Rect, mods: &Mods) {

@@ -109,6 +109,7 @@ mod settings;
 mod sign_editor;
 mod sim;
 mod skins;
+mod sky_pictures;
 mod smooth_scroll;
 mod snapshot;
 mod sound;

@@ -1,3 +1,4 @@
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use std::sync::Arc;
 
 use glam::Vec3;
@@ -12,6 +13,12 @@ const MAX_SOURCE_LEN: usize = 256;
 const MAX_SPEED: f32 = 100.0;
 const MAX_TRANSITION: f32 = 60.0;
 const MAX_BUILTIN_EDGE: u32 = 1024;
+pub const MAX_PICTURE_EDGE: u32 = 8192;
+pub const MAX_PICTURE_TEXELS: u64 = 32 * 1024 * 1024;
+const PICTURE_CUBE_EDGE: u32 = 1024;
+const MIN_PICTURE_CUBE_EDGE: u32 = 64;
+const PANORAMA_RATIO: f32 = 1.9;
+const DOME_BOTTOM: f32 = -0.12;
 const DAY_TICKS: f32 = 24_000.0;
 const ROOTS: [&str; 2] = ["assets/minecraft/optifine", "assets/minecraft/mcpatcher"];
 
@@ -401,6 +408,7 @@ pub enum BuiltinSky {
 pub enum SkySource {
     Builtin(BuiltinSky),
     Pack,
+    Picture,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -569,6 +577,99 @@ pub fn builtin_image(sky: BuiltinSky, edge: u32) -> Image {
         height,
         rgba,
     }
+}
+
+fn texel(image: &Image, x: u32, y: u32) -> [f32; 4] {
+    let i = (y as usize * image.width as usize + x as usize) * 4;
+    let p = &image.rgba[i..i + 4];
+    [p[0], p[1], p[2], p[3]].map(|c| f32::from(c) / 255.0)
+}
+
+fn bilinear(image: &Image, u: f32, v: f32, wrap: bool) -> [f32; 4] {
+    let (w, h) = (image.width, image.height);
+    let x = u * w as f32 - 0.5;
+    let y = (v * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+    let (x0, y0) = (x.floor(), y.floor());
+    let (fx, fy) = (x - x0, y - y0);
+    let column = |c: f32| {
+        let c = c as i64;
+        if wrap {
+            c.rem_euclid(i64::from(w)) as u32
+        } else {
+            c.clamp(0, i64::from(w) - 1) as u32
+        }
+    };
+    let (xa, xb) = (column(x0), column(x0 + 1.0));
+    let (ya, yb) = (y0 as u32, (y0 as u32 + 1).min(h - 1));
+    let (a, b, c, d) = (
+        texel(image, xa, ya),
+        texel(image, xb, ya),
+        texel(image, xa, yb),
+        texel(image, xb, yb),
+    );
+    std::array::from_fn(|n| {
+        let top = a[n] + (b[n] - a[n]) * fx;
+        let bottom = c[n] + (d[n] - c[n]) * fx;
+        top + (bottom - top) * fy
+    })
+}
+
+fn picture_color(image: &Image, panorama: bool, dir: Vec3) -> [f32; 4] {
+    let dir = dir.normalize_or(Vec3::Y);
+    let along = dir.z.atan2(dir.x) / TAU + 0.5;
+    let height = dir.y.clamp(-1.0, 1.0).asin();
+    if panorama {
+        return bilinear(image, along, 0.5 - height / PI, true);
+    }
+    let across = 1.0 - (along * 2.0 - 1.0).abs();
+    let up = ((height - DOME_BOTTOM) / (FRAC_PI_2 - DOME_BOTTOM)).clamp(0.0, 1.0);
+    let [r, g, b, a] = bilinear(image, across, 1.0 - up, false);
+    [
+        r,
+        g,
+        b,
+        a * smoothstep(DOME_BOTTOM - 0.1, DOME_BOTTOM + 0.02, height),
+    ]
+}
+
+pub fn valid_picture(image: &Image) -> bool {
+    image.width > 0
+        && image.height > 0
+        && image.width <= MAX_PICTURE_EDGE
+        && image.height <= MAX_PICTURE_EDGE
+        && u64::from(image.width) * u64::from(image.height) <= MAX_PICTURE_TEXELS
+        && (image.width as usize)
+            .checked_mul(image.height as usize)
+            .and_then(|n| n.checked_mul(4))
+            == Some(image.rgba.len())
+}
+
+pub fn picture_cube(image: &Image) -> Option<Image> {
+    if !valid_picture(image) {
+        return None;
+    }
+    let panorama = image.width as f32 >= image.height as f32 * PANORAMA_RATIO;
+    let edge = (image.width / 4).clamp(MIN_PICTURE_CUBE_EDGE, PICTURE_CUBE_EDGE);
+    let (width, height) = (edge * 3, edge * 2);
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
+    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    for face in 0..6 {
+        let (left, top) = ((face % 3) as u32 * edge, (face / 3) as u32 * edge);
+        for y in 0..edge {
+            for x in 0..edge {
+                let u = (x as f32 + 0.5) / edge as f32;
+                let v = (y as f32 + 0.5) / edge as f32;
+                let [r, g, b, a] = picture_color(image, panorama, face_dir(face, u, v));
+                let i = ((top + y) as usize * width as usize + (left + x) as usize) * 4;
+                rgba[i..i + 4].copy_from_slice(&[byte(r), byte(g), byte(b), byte(a)]);
+            }
+        }
+    }
+    Some(Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 #[cfg(test)]
@@ -929,5 +1030,96 @@ mod tests {
             assert_eq!(builtin_image(sky, 8).rgba, image.rgba);
         }
         assert_eq!(builtin_image(BuiltinSky::Clean, 0).width, 3);
+    }
+
+    fn solid(width: u32, height: u32, top: [u8; 4], bottom: [u8; 4]) -> Image {
+        let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+        for y in 0..height {
+            let color = if y < height / 2 { top } else { bottom };
+            for _ in 0..width {
+                rgba.extend_from_slice(&color);
+            }
+        }
+        Image {
+            width,
+            height,
+            rgba,
+        }
+    }
+
+    fn cube_texel(cube: &Image, dir: Vec3) -> [u8; 4] {
+        let (edge, a) = (cube.width / 3, dir.abs());
+        let (face, s, t) = if a.y >= a.x && a.y >= a.z {
+            if dir.y < 0.0 {
+                (0, dir.x / a.y, dir.z / a.y)
+            } else {
+                (1, dir.x / a.y, -dir.z / a.y)
+            }
+        } else if a.z >= a.x {
+            if dir.z > 0.0 {
+                (2, -dir.x / a.z, -dir.y / a.z)
+            } else {
+                (4, dir.x / a.z, -dir.y / a.z)
+            }
+        } else if dir.x < 0.0 {
+            (3, -dir.z / a.x, -dir.y / a.x)
+        } else {
+            (5, dir.z / a.x, -dir.y / a.x)
+        };
+        let local = |c: f32| (((c * 0.5 + 0.5) * edge as f32) as u32).min(edge - 1);
+        let x = (face % 3) * edge + local(s);
+        let y = (face / 3) * edge + local(t);
+        let i = (y as usize * cube.width as usize + x as usize) * 4;
+        [cube.rgba[i], cube.rgba[i + 1], cube.rgba[i + 2], cube.rgba[i + 3]]
+    }
+
+    #[test]
+    fn panoramas_wrap_the_whole_sky() {
+        let image = solid(512, 256, [10, 20, 200, 255], [30, 160, 40, 255]);
+        let cube = picture_cube(&image).unwrap();
+        assert!(custom_sky_cube_shape(&cube));
+        assert_eq!(cube_texel(&cube, Vec3::Y), [10, 20, 200, 255]);
+        assert_eq!(cube_texel(&cube, -Vec3::Y), [30, 160, 40, 255]);
+        let high = Vec3::new(1.0, 0.6, 0.3);
+        assert_eq!(cube_texel(&cube, high), [10, 20, 200, 255]);
+    }
+
+    #[test]
+    fn photos_cover_the_dome_and_fade_below_the_horizon() {
+        let image = solid(400, 300, [200, 100, 50, 255], [90, 90, 90, 255]);
+        let cube = picture_cube(&image).unwrap();
+        assert!(custom_sky_cube_shape(&cube));
+        assert_eq!(cube_texel(&cube, Vec3::Y), [200, 100, 50, 255]);
+        assert_eq!(cube_texel(&cube, -Vec3::Y)[3], 0);
+        assert_eq!(cube_texel(&cube, Vec3::new(1.0, 0.02, 0.0))[3], 255);
+    }
+
+    fn custom_sky_cube_shape(cube: &Image) -> bool {
+        valid_cube(cube) && cube.width == cube.height / 2 * 3
+    }
+
+    #[test]
+    fn bad_or_huge_pictures_are_refused() {
+        let empty = Image {
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+        };
+        assert!(picture_cube(&empty).is_none());
+        let short = Image {
+            width: 4,
+            height: 4,
+            rgba: vec![0; 10],
+        };
+        assert!(picture_cube(&short).is_none());
+        let wide = Image {
+            width: MAX_PICTURE_EDGE + 1,
+            height: 1,
+            rgba: vec![0; (MAX_PICTURE_EDGE as usize + 1) * 4],
+        };
+        assert!(picture_cube(&wide).is_none());
+        let tiny = solid(1, 1, [1, 2, 3, 255], [1, 2, 3, 255]);
+        let cube = picture_cube(&tiny).unwrap();
+        assert_eq!(cube.width, MIN_PICTURE_CUBE_EDGE * 3);
     }
 }

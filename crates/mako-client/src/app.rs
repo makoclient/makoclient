@@ -345,6 +345,7 @@ pub struct App {
     animator: Animator,
     projectiles: Projectiles,
     skins_loaded: bool,
+    sky_pictures: crate::sky_pictures::SkyPictures,
     mobs_loaded: bool,
     glint_clock: f32,
     map_slots: MapSlots,
@@ -1245,6 +1246,7 @@ impl App {
             animator: Animator::default(),
             projectiles: Projectiles::default(),
             skins_loaded: false,
+            sky_pictures: crate::sky_pictures::SkyPictures::default(),
             mobs_loaded: false,
             glint_clock: 0.0,
             map_slots: MapSlots::default(),
@@ -7917,6 +7919,12 @@ impl App {
             clouds.enabled &= !crate::environment::Look::read(&self.mods).hide_clouds;
             gfx.renderer.set_cloud_settings(clouds);
             gfx.renderer.set_custom_sky(self.mods.visual.custom_sky);
+            if let Some(cube) = self
+                .sky_pictures
+                .pump(crate::sky_pictures::wanted(&self.mods))
+            {
+                gfx.renderer.set_sky_picture(cube.as_ref());
+            }
             let blurred = self.in_game;
             let wanted = self
                 .mods

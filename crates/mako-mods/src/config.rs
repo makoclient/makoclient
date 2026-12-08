@@ -7,8 +7,25 @@ use serde_json::{Map, Value};
 use crate::catalog::{BUILTIN, ModInfo, SettingKind};
 use crate::nick::{DEFAULT_NICK, MAX_NICK_CHARS, ampersand_to_codes, clean_nick_text};
 use crate::{
-    CROSSHAIR_GRID, CUSTOM_CROSSHAIR, CrosshairPixels, KeyBind, NICK_HIDER, OLD_ANIMATIONS,
+    CROSSHAIR_GRID, CUSTOM_CROSSHAIR, CUSTOM_SKY, CrosshairPixels, KeyBind, NICK_HIDER,
+    OLD_ANIMATIONS,
 };
+
+pub const MAX_SKY_PICTURE_CHARS: usize = 128;
+
+fn clean_sky_picture(name: &str) -> String {
+    let valid = !name.is_empty()
+        && name.chars().count() <= MAX_SKY_PICTURE_CHARS
+        && name != "."
+        && name != ".."
+        && !name.contains(['/', '\', ':'])
+        && !name.chars().any(char::is_control);
+    if valid {
+        name.to_string()
+    } else {
+        String::new()
+    }
+}
 
 fn clean_nick(text: &str) -> String {
     let cleaned = clean_nick_text(text, MAX_NICK_CHARS);
@@ -139,6 +156,7 @@ pub struct ModConfig {
     states: Vec<State>,
     crosshair_pixels: Option<CrosshairPixels>,
     nick_text: String,
+    sky_picture: String,
     pub hud_editor: HudEditorSettings,
     pub menu_theme: MenuTheme,
     pub button_style: ButtonStyle,
@@ -298,6 +316,7 @@ impl Default for ModConfig {
             states: BUILTIN.iter().map(State::new).collect(),
             crosshair_pixels: None,
             nick_text: DEFAULT_NICK.to_string(),
+            sky_picture: String::new(),
             hud_editor: HudEditorSettings::default(),
             menu_theme: MenuTheme::default(),
             button_style: ButtonStyle::default(),
@@ -526,6 +545,11 @@ impl ModConfig {
             {
                 config.nick_text = clean_nick(text);
             }
+            if info.id == CUSTOM_SKY
+                && let Some(name) = entry.get("picture").and_then(Value::as_str)
+            {
+                config.sky_picture = clean_sky_picture(name);
+            }
             if info.id == CUSTOM_CROSSHAIR {
                 config.crosshair_pixels = entry
                     .get("pixels")
@@ -568,6 +592,9 @@ impl ModConfig {
             }
             if info.id == NICK_HIDER {
                 entry.insert("text".into(), Value::from(self.nick_text.as_str()));
+            }
+            if info.id == CUSTOM_SKY && !self.sky_picture.is_empty() {
+                entry.insert("picture".into(), Value::from(self.sky_picture.as_str()));
             }
             if let Some(p) = state.placement {
                 entry.insert("hud".into(), placement_to(p));
@@ -766,6 +793,9 @@ impl ModConfig {
         if id == NICK_HIDER {
             self.nick_text = DEFAULT_NICK.to_string();
         }
+        if id == CUSTOM_SKY {
+            self.sky_picture.clear();
+        }
         if let Some(i) = Self::index(id) {
             let State {
                 enabled, favorite, ..
@@ -790,6 +820,14 @@ impl ModConfig {
 
     pub fn set_nick_text(&mut self, text: &str) {
         self.nick_text = clean_nick(&ampersand_to_codes(text));
+    }
+
+    pub fn sky_picture(&self) -> &str {
+        &self.sky_picture
+    }
+
+    pub fn set_sky_picture(&mut self, name: &str) {
+        self.sky_picture = clean_sky_picture(name);
     }
 }
 
@@ -954,6 +992,26 @@ mod tests {
         assert_eq!(loaded, config);
         assert_eq!(loaded.choice(id, "shape"), 9);
         assert!(loaded.flag(id, "vanilla_blend"));
+    }
+
+    #[test]
+    fn sky_picture_keeps_only_plain_file_names() {
+        let mut config = ModConfig::default();
+        assert_eq!(config.sky_picture(), "");
+        config.set_sky_picture("aurora.png");
+        assert_eq!(config.sky_picture(), "aurora.png");
+        let loaded = ModConfig::from_json(&config.to_json()).unwrap();
+        assert_eq!(loaded.sky_picture(), "aurora.png");
+        for bad in ["../x.png", "a/b.png", "a\b.png", "C:x.png", "..", "", "a
+b.png"] {
+            config.set_sky_picture(bad);
+            assert_eq!(config.sky_picture(), "", "{bad}");
+        }
+        config.set_sky_picture(&"x".repeat(MAX_SKY_PICTURE_CHARS + 1));
+        assert_eq!(config.sky_picture(), "");
+        config.set_sky_picture("aurora.png");
+        config.reset(CUSTOM_SKY);
+        assert_eq!(config.sky_picture(), "");
     }
 
     #[test]

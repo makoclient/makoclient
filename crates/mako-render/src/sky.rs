@@ -153,6 +153,12 @@ fn clamp_rect([x, y, w, h]: [u32; 4], (width, height): (u32, u32)) -> Option<[u3
     (w > 0 && h > 0).then_some([x, y, w, h])
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Art {
+    Builtin(BuiltinSky),
+    Picture(u64),
+}
+
 fn builtin_slot(sky: BuiltinSky) -> usize {
     match sky {
         BuiltinSky::Nebula => 0,
@@ -368,8 +374,10 @@ pub struct SkyRenderer {
     layer_groups: Vec<wgpu::BindGroup>,
     pack: Vec<SkyLayer>,
     builtin_views: [Option<wgpu::TextureView>; 3],
-    builtin: Option<(BuiltinSky, wgpu::BindGroup)>,
-    preview_builtin: Option<(BuiltinSky, wgpu::BindGroup)>,
+    picture: Option<wgpu::TextureView>,
+    picture_generation: u64,
+    builtin: Option<(Art, wgpu::BindGroup)>,
+    preview_builtin: Option<(Art, wgpu::BindGroup)>,
     preview: Option<PreviewDraw>,
     preview_moon_phase: Option<u32>,
     look: Option<CustomSkyLook>,
@@ -643,6 +651,8 @@ impl SkyRenderer {
             layer_groups,
             pack: Vec::new(),
             builtin_views: [None, None, None],
+            picture: None,
+            picture_generation: 0,
             builtin: None,
             preview_builtin: None,
             preview: None,
@@ -791,26 +801,80 @@ impl SkyRenderer {
     }
 
     pub fn set_custom(&mut self, look: Option<CustomSkyLook>) {
-        if let Some(CustomSkyLook {
-            source: SkySource::Builtin(kind),
-            ..
-        }) = look
-            && self.builtin.as_ref().is_none_or(|(have, _)| *have != kind)
-        {
-            let view = self.builtin_view(kind);
-            let group = Self::group(
+        if self.look.map(|l| l.source) != look.map(|l| l.source) {
+            self.last_seconds = None;
+        }
+        self.look = look;
+    }
+
+    pub fn set_picture(&mut self, cube: Option<&Image>) {
+        self.picture = cube
+            .filter(|cube| custom_sky::valid_cube(cube))
+            .map(|cube| body_texture(&self.device, &self.queue, "sky picture", cube));
+        self.picture_generation += 1;
+    }
+
+    fn art_for(&self, source: SkySource) -> Option<Art> {
+        match source {
+            SkySource::Builtin(kind) => Some(Art::Builtin(kind)),
+            SkySource::Picture => self
+                .picture
+                .as_ref()
+                .map(|_| Art::Picture(self.picture_generation)),
+            SkySource::Pack => None,
+        }
+    }
+
+    fn art_view(&mut self, art: Art) -> Option<wgpu::TextureView> {
+        match art {
+            Art::Builtin(kind) => Some(self.builtin_view(kind)),
+            Art::Picture(_) => self.picture.clone(),
+        }
+    }
+
+    fn art_group(&mut self, source: SkySource, preview: bool) -> bool {
+        let Some(art) = self.art_for(source) else {
+            if preview {
+                self.preview_builtin = None;
+            } else {
+                self.builtin = None;
+            }
+            return false;
+        };
+        let have = if preview {
+            &self.preview_builtin
+        } else {
+            &self.builtin
+        };
+        if have.as_ref().is_some_and(|(kind, _)| *kind == art) {
+            return true;
+        }
+        let Some(view) = self.art_view(art) else {
+            return false;
+        };
+        let group = if preview {
+            Self::preview_group(
+                &self.device,
+                &self.layout,
+                &self.preview_uniform,
+                &self.linear,
+                &view,
+            )
+        } else {
+            Self::group(
                 &self.device,
                 &self.layout,
                 &self.uniform,
                 &self.linear,
                 &view,
-            );
-            self.builtin = Some((kind, group));
+            )
+        };
+        if preview {
+            self.preview_builtin = Some((art, group));
+        } else {
+            self.builtin = Some((art, group));
         }
-        if self.look.map(|l| l.source) != look.map(|l| l.source) {
-            self.last_seconds = None;
-        }
-        self.look = look;
+        true
     }
 
     fn builtin_view(&mut self, kind: BuiltinSky) -> wgpu::TextureView {
@@ -843,6 +907,7 @@ impl SkyRenderer {
         };
         let time = match look.source {
             SkySource::Builtin(kind) => preview_ticks(kind),
+            SkySource::Picture => preview_ticks(BuiltinSky::Clean),
             SkySource::Pack => world_time,
         };
         let env = Environment::new(
@@ -887,31 +952,18 @@ impl SkyRenderer {
         };
         let mut layers = [LayerUniform::zeroed(); MAX_LAYERS];
         match look.source {
-            SkySource::Builtin(kind) => {
-                if self
-                    .preview_builtin
-                    .as_ref()
-                    .is_none_or(|(have, _)| *have != kind)
-                {
-                    let view = self.builtin_view(kind);
-                    let group = Self::preview_group(
-                        &self.device,
-                        &self.layout,
-                        &self.preview_uniform,
-                        &self.linear,
-                        &view,
-                    );
-                    self.preview_builtin = Some((kind, group));
-                }
-                let turn = (seconds / BUILTIN_TURN_SECONDS * look.speed).fract() * TAU;
+            SkySource::Builtin(_) | SkySource::Picture => {
+                if self.art_group(look.source, true) {
+                    let turn = (seconds / BUILTIN_TURN_SECONDS * look.speed).fract() * TAU;
                 layers[0] = layer_uniform(
                     Mat4::from_rotation_y(turn).transpose(),
                     1.0,
                     Blend::Alpha,
-                    look.brightness,
-                );
-                draw.draws[0] = (BUILTIN, Blend::Alpha);
-                draw.draw_count = 1;
+                        look.brightness,
+                    );
+                    draw.draws[0] = (BUILTIN, Blend::Alpha);
+                    draw.draw_count = 1;
+                }
             }
             SkySource::Pack => {
                 for (index, layer) in self.pack.iter().enumerate() {
@@ -1013,8 +1065,8 @@ impl SkyRenderer {
         let clear = 1.0 - env.weather.rain.clamp(0.0, 1.0);
         let mut layers = [LayerUniform::zeroed(); MAX_LAYERS];
         match look.source {
-            SkySource::Builtin(_) => {
-                if self.builtin.is_some() {
+            SkySource::Builtin(_) | SkySource::Picture => {
+                if self.art_group(look.source, false) {
                     let turn = (seconds / BUILTIN_TURN_SECONDS * look.speed).fract() * TAU;
                     layers[0] = layer_uniform(
                         Mat4::from_rotation_y(turn).transpose(),

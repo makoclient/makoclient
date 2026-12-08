@@ -82,6 +82,7 @@ impl Search {
                     }
                     Item::Scale => ("Scale", "Size of the HUD widget"),
                     Item::NickText => ("Name text", "Name to show when Nick hider is on"),
+                    Item::SkyPicture => ("Picture", "Your own sky picture from the skies folder"),
                     Item::Section(_) => continue,
                 };
                 self.add(

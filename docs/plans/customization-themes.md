@@ -106,3 +106,11 @@ The founder wants Mako to grow into an ecosystem like Steam, not only a launcher
 
 - Theme format in `crates/mako-mods/src/theme.rs`: `theme_version` 1, share code `MAKO1.` plus base64url of deflated JSON, and a `.makotheme` zip with `theme.json`. It covers menu theme, wallpaper, accent, panel opacity, crosshair pixels and HUD layout. Assets by hash come in a later change.
 - In-game Themes page: Copy code, Paste code, Export file, Folder and Apply for files in the `themes` folder next to the mod settings.
+
+## Skies in themes (2026-12-08)
+
+The founder wants players to make their own skies and to share them with the community.
+
+- Done: Custom sky has a **My picture** choice. Players put PNG, JPG or WebP pictures in the `skies` folder next to the mod settings and pick one on the Custom sky page. A 2:1 panorama covers the whole sky. Any other picture covers the top of the sky and fades out below the horizon. Limits: 32 MB file, 8192 pixels per side, 32 million pixels.
+- Next: a theme carries the sky. `theme.json` gets the Custom sky settings, and the `.makotheme` bundle carries the sky picture as an asset by SHA-256 hash, with the same limits. This is part of step 3 in the order above.
+- Later: community skies are shared as themes in the Peakstone gallery (phase 3). They go through the same review before they are listed.
