@@ -12,6 +12,7 @@ mod overworld;
 mod physics;
 mod save;
 mod server;
+pub mod v774;
 mod worldgen;
 
 pub use arena::{PIT_CENTER, PrewarmedArena, SPAWN_POS};

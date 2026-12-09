@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use thiserror::Error;
 
+use crate::reports::{self, ReportError};
+
 const MANIFEST_URL: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 const RESOURCES_BASE: &str = "https://resources.download.minecraft.net";
 const ALLOWED_HOSTS: [&str; 5] = [
@@ -36,6 +38,8 @@ const SHA1_HEX_LEN: usize = 40;
 const IO_CHUNK: usize = 64 * 1024;
 const WORKERS: usize = 4;
 const COMPLETE_MARKER: &str = ".mako-complete";
+const REPORTS_WORK: &str = ".mako-reports-work";
+const MAX_SERVER_BYTES: u64 = 256 * 1024 * 1024;
 
 static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -77,6 +81,7 @@ pub enum DownloadPhase {
     ClientJar,
     AssetIndex,
     AssetObjects,
+    Reports,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -125,6 +130,7 @@ fn running(
         DownloadPhase::VersionMeta => 1,
         DownloadPhase::ClientJar => 2,
         DownloadPhase::AssetIndex => 5,
+        DownloadPhase::Reports => 100,
         DownloadPhase::AssetObjects => {
             let share = if bytes_total == 0 {
                 100
@@ -171,10 +177,21 @@ pub enum DownloadError {
         expected: u64,
         actual: u64,
     },
+    #[error("{0}")]
+    Reports(String),
     #[error("download was cancelled")]
     Cancelled,
     #[error("disk error: {0}")]
     Io(#[from] std::io::Error),
+}
+
+impl From<ReportError> for DownloadError {
+    fn from(error: ReportError) -> Self {
+        match error {
+            ReportError::Cancelled => Self::Cancelled,
+            other => Self::Reports(other.to_string()),
+        }
+    }
 }
 
 impl DownloadError {
@@ -209,6 +226,8 @@ struct VersionMeta {
 #[derive(Deserialize)]
 struct VersionDownloads {
     client: DownloadArtifact,
+    #[serde(default)]
+    server: Option<DownloadArtifact>,
 }
 
 #[derive(Deserialize)]
@@ -391,6 +410,12 @@ impl VersionDownloader {
             )));
         }
         let index_sha1 = normalize_sha1(&meta.asset_index.sha1, "asset index sha1")?;
+        let java = if reports::required(version_id) && !reports::present(minecraft_dir, version_id)
+        {
+            Some(reports::find_java()?)
+        } else {
+            None
+        };
 
         on_progress(running(
             version_id,
@@ -444,6 +469,10 @@ impl VersionDownloader {
             self.download_objects(minecraft_dir, version_id, objects, cancel, on_progress)?;
         total_bytes_downloaded = total_bytes_downloaded.saturating_add(stats.bytes);
 
+        if let Some(java) = &java {
+            self.build_reports(minecraft_dir, version_id, &meta, java, cancel, on_progress)?;
+        }
+
         fs::write(
             version_dir(minecraft_dir, version_id).join(COMPLETE_MARKER),
             index_id.as_bytes(),
@@ -458,6 +487,52 @@ impl VersionDownloader {
             objects_reused: stats.reused,
             total_bytes_downloaded,
         })
+    }
+
+    fn build_reports(
+        &self,
+        minecraft_dir: &Path,
+        version_id: &str,
+        meta: &VersionMeta,
+        java: &Path,
+        cancel: &AtomicBool,
+        on_progress: &(dyn Fn(Progress) + Sync),
+    ) -> DownloadResult<()> {
+        let server = meta.downloads.server.as_ref().ok_or_else(|| {
+            DownloadError::InvalidMetadata(format!("{version_id} has no server download"))
+        })?;
+        let server_sha1 = normalize_sha1(&server.sha1, "server jar sha1")?;
+        on_progress(running(
+            version_id,
+            DownloadPhase::Reports,
+            0,
+            1,
+            0,
+            server.size,
+        ));
+        let work_dir = version_dir(minecraft_dir, version_id).join(REPORTS_WORK);
+        let _ = fs::remove_dir_all(&work_dir);
+        fs::create_dir_all(&work_dir)?;
+        let jar = work_dir.join("server.jar");
+        let outcome = self
+            .ensure_file(
+                &Target {
+                    url: &server.url,
+                    dest: &jar,
+                    sha1: Some(&server_sha1),
+                    size: Some(server.size),
+                    max_bytes: MAX_SERVER_BYTES,
+                    what: "server jar",
+                },
+                cancel,
+            )
+            .and_then(|_| {
+                let generated = reports::generate(java, &jar, &work_dir, cancel)?;
+                reports::install(&generated, &reports::reports_dir(minecraft_dir, version_id))?;
+                Ok(())
+            });
+        let _ = fs::remove_dir_all(&work_dir);
+        outcome
     }
 
     fn download_objects(
@@ -764,6 +839,23 @@ pub fn resolve(existing: Option<&MinecraftDir>, own_dir: &Path) -> GameFiles {
     }
 }
 
+pub fn resolve_version(
+    existing: Option<&MinecraftDir>,
+    own_dir: &Path,
+    version_id: &str,
+) -> GameFiles {
+    if version_id == mako_assets::GAME_VERSION {
+        return resolve(existing, own_dir);
+    }
+    if existing.is_some_and(|dir| is_version_installed(dir.root(), version_id)) {
+        GameFiles::Existing
+    } else if is_version_installed(own_dir, version_id) {
+        GameFiles::Own(own_dir.to_path_buf())
+    } else {
+        GameFiles::Missing
+    }
+}
+
 pub fn is_version_installed(minecraft_dir: &Path, version_id: &str) -> bool {
     let dir = MinecraftDir::at(minecraft_dir);
     if !dir.has_version(version_id) {
@@ -772,6 +864,9 @@ pub fn is_version_installed(minecraft_dir: &Path, version_id: &str) -> bool {
     let Ok(index_id) = dir.asset_index_for_version(version_id) else {
         return false;
     };
+    if reports::required(version_id) && !reports::present(minecraft_dir, version_id) {
+        return false;
+    }
     minecraft_dir
         .join("assets")
         .join("indexes")

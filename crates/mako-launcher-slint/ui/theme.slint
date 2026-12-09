@@ -1,0 +1,50 @@
+import "../../../launcher/assets/fonts/Poppins-Regular.ttf";
+import "../../../launcher/assets/fonts/Poppins-SemiBold.ttf";
+import "../../../launcher/assets/fonts/Tektur-Variable.ttf";
+
+export global Theme {
+    out property <color> bg: #07090d;
+    out property <color> night: #07090d;
+    out property <color> text: #eef4fa;
+    out property <color> soft: #b8c4d6;
+    out property <color> muted: #7b889c;
+    out property <color> accent: #0772fe;
+    out property <color> accent-hover: #1f84ff;
+    out property <color> accent-bright: #5aa2ff;
+    out property <color> good: #45d483;
+    out property <color> bad: #ff6b78;
+    out property <color> surface: #0e1116;
+    out property <color> surface-2: #151a21;
+    out property <color> surface-3: #1c232c;
+    out property <color> edge: #eef4fa12;
+    out property <color> white: #ffffff;
+    out property <color> frame-edge: #eef4fa0f;
+    out property <color> window-hover: #eef4fa14;
+    out property <color> close-hover: #e81123;
+
+    out property <length> radius: 10px;
+    out property <length> radius-lg: 14px;
+    out property <length> rem: 16px;
+    out property <length> bar: 4.5 * rem;
+    out property <length> content: 140 * rem;
+    out property <length> footer-height: 3.125 * rem;
+
+    out property <string> font: "Poppins";
+    out property <string> brand-font: "Tektur";
+    out property <int> regular: 400;
+    out property <int> semibold: 600;
+    out property <int> bold: 700;
+    out property <length> font-size: rem;
+    out property <length> small-size: 0.75 * rem;
+
+    out property <duration> fast: 160ms;
+    out property <duration> window-fast: 140ms;
+
+    public pure function gutter(width: length) -> length {
+        max(1.5 * rem, min(4 * rem, width * 0.016 + 0.75 * rem))
+    }
+
+    public pure function inline(width: length) -> length {
+        max(gutter(width), (width - content) / 2)
+    }
+}

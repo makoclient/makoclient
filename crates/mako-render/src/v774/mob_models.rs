@@ -1,6 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, FRAC_PI_8, PI};
 
 use glam::{Mat4, Vec3};
+use mako_assets::{Image, VersionJar};
 
 use crate::mob_parts::{Cube, MAX_PARTS, NO_PARENT, c};
 use crate::player_model::{Joint, MODEL_LIFT, PIXEL, PartKind, SkinBox, box_faces};
@@ -662,6 +663,15 @@ fn cube_box(cube: &Cube) -> SkinBox {
 }
 
 impl MobModel {
+    pub fn load_textures(&self, jar: &mut VersionJar) -> Option<(Image, Option<Image>)> {
+        let [width, height] = self.tex_size;
+        let base = jar.entity_texture(self.texture, width, height)?;
+        let overlay = self
+            .overlay_texture
+            .and_then(|path| jar.entity_texture(path, width, height));
+        Some((base, overlay))
+    }
+
     pub fn quads(&self, pose: &MobPose) -> Vec<MobQuad> {
         let mut joints = [Joint {
             pivot: Vec3::ZERO,
@@ -744,6 +754,21 @@ mod tests {
             age: 0.0,
             swing: 0.0,
             on_ground: true,
+        }
+    }
+
+    #[test]
+    fn texture_paths_are_loadable_entity_textures() {
+        for model in &MOB_MODELS {
+            let paths = std::iter::once(model.texture).chain(model.overlay_texture);
+            for path in paths {
+                assert!(
+                    path.starts_with("assets/minecraft/textures/entity/") && path.ends_with(".png"),
+                    "{}: {path}",
+                    model.name
+                );
+            }
+            assert!(model.tex_size[0] > 0 && model.tex_size[1] > 0);
         }
     }
 

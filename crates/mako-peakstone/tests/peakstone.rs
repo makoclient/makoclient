@@ -481,6 +481,36 @@ fn every_trusted_key_decodes() {
 }
 
 #[test]
+fn both_peakstone_keys_are_trusted() {
+    use mako_peakstone::TRUSTED_KEYS;
+    let ids: Vec<_> = TRUSTED_KEYS.iter().map(|key| key.id).collect();
+    assert_eq!(ids, ["ps1", "ps2"]);
+}
+
+#[test]
+fn a_package_with_an_unlisted_key_id_is_still_refused() {
+    use mako_peakstone::TRUSTED_KEYS;
+    let s = Signer::new();
+    let bytes = package(&manifest("keystrokes", "1.0.0", &["hud", "input"]));
+    let (project, mut version) = entry(&bytes, s.sign(&bytes));
+    version.key_id = Some("ps3".to_owned());
+    assert_eq!(
+        verify_package(bytes, &project, &version, TRUSTED_KEYS).unwrap_err(),
+        PackageError::UnknownKey("ps3".to_owned())
+    );
+}
+
+#[test]
+fn a_package_signed_with_a_ps2_keyed_entry_verifies() {
+    let s = Signer::new();
+    let bytes = package(&manifest("keystrokes", "1.0.0", &["hud", "input"]));
+    let (project, mut version) = entry(&bytes, s.sign(&bytes));
+    version.key_id = Some("ps2".to_owned());
+    let ok = verify_package(bytes, &project, &version, &[s.key("ps1"), s.key("ps2")]).unwrap();
+    assert_eq!(ok.manifest.id, "keystrokes");
+}
+
+#[test]
 fn a_staging_base_is_used_as_given() {
     let tmp = tempfile::tempdir().unwrap();
     let (_, how) = sync(

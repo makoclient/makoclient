@@ -3,10 +3,11 @@ const WINDOW = 5000;
 
 const STEPS = {
   manifest: "Asking Mojang for the file list",
-  version_meta: "Reading the 1.8.9 file list",
+  version_meta: "Reading the version file list",
   client_jar: "The game's textures and models",
   asset_index: "Reading the list of sounds and languages",
   asset_objects: "Sounds, music and languages",
+  reports: "Building the block list with Java, one time",
 };
 
 export function megabytes(bytes) {

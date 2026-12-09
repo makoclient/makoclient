@@ -4,7 +4,7 @@ use mako_render::Camera;
 use mako_render::first_person::{
     Bobbing, HandPose, HandUse, camera_bob, hand_projection, hand_projection_fov, view_roll,
 };
-use mako_render::player_model::first_person_display_matrix;
+use mako_render::player_model::display_matrix;
 
 const MAP_AND_CAMERA_TRACE: &str = include_str!("../traces/1.8.9-hand/map_and_camera.txt");
 
@@ -71,8 +71,8 @@ fn first_person_matrices_match_the_java_client() {
             let pose = hand_pose(case);
             let model = match case {
                 "empty" => pose.arm(),
-                "stone" => pose.item() * first_person_display_matrix(&ItemDisplay::default()),
-                _ => pose.item() * first_person_display_matrix(&generated),
+                "stone" => pose.item() * display_matrix(&ItemDisplay::default()),
+                _ => pose.item() * display_matrix(&generated),
             };
             let projection = hand_projection(aspect);
             let actual = model.to_cols_array().into_iter().chain([

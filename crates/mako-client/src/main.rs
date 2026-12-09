@@ -132,6 +132,10 @@ mod trade_ui;
 mod turn_trace;
 mod ui_style;
 mod unicode_font;
+mod v774_game;
+mod v774_host;
+mod v774_join;
+mod v774_player;
 mod view;
 mod view_bob;
 mod view_hurt;
@@ -149,6 +153,7 @@ mod world_start;
 use anyhow::{Context, Result, bail};
 use app::{App, Capture, Options};
 use mako_auth::GameSession;
+use mako_protocol::ProtocolVersion;
 use net::Target;
 use winit::event_loop::{ControlFlow, EventLoop};
 
@@ -247,6 +252,57 @@ fn main() -> Result<()> {
         .transpose()?
         .map(|target| target.with_session(session.clone()));
 
+    let game_version = match value("--game-version") {
+        None => ProtocolVersion::V1_8_9,
+        Some(id) => ProtocolVersion::from_game_version(id)
+            .with_context(|| format!("unknown --game-version {id}; use 1.8.9 or 1.21.11"))?,
+    };
+    if game_version == ProtocolVersion::V1_21_11 {
+        let hosting = has("--host");
+        if connect.is_some() && (hosting || has("--lan")) {
+            bail!("--host and --lan open your own world; do not combine them with --connect");
+        }
+        if has("--lan") && !hosting {
+            bail!("--lan only works together with --host");
+        }
+        if connect.is_none() && has("--headless") {
+            bail!("--game-version 1.21.11 --headless needs --connect <host[:port]>");
+        }
+        let mut hosted = None;
+        let target = match connect {
+            Some(target) => target,
+            None => {
+                let port = if hosting {
+                    value("--host-port")
+                        .map(str::parse)
+                        .transpose()
+                        .context("invalid --host-port")?
+                        .unwrap_or(mako_integrated_server::v774::DEFAULT_PORT)
+                } else {
+                    0
+                };
+                let config = if has("--lan") {
+                    mako_integrated_server::v774::HostConfig::lan(port)
+                } else {
+                    mako_integrated_server::v774::HostConfig::localhost(port)
+                };
+                let world = v774_host::start(config)?;
+                let address = format!("127.0.0.1:{}", world.address().port());
+                hosted = Some(world);
+                Target::parse(&address, name)?.with_session(session.clone())
+            }
+        };
+        let _hosted = hosted;
+        if !has("--headless") {
+            return v774_game::run(&target, has("--freecam"));
+        }
+        let seconds = value("--seconds")
+            .map(str::parse)
+            .transpose()
+            .context("invalid --seconds")?
+            .unwrap_or(15);
+        return v774_join::run(&target, seconds);
+    }
     if let Some(path) = value("--screenshot") {
         let size = value("--size").unwrap_or("1280x720");
         let (width, height) = size

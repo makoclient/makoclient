@@ -24,6 +24,63 @@ allow = [
 ]
 confidence-threshold = 0.9
 
+# Slint is GPL-3.0-only OR LicenseRef-Slint-Royalty-free-2.0 OR LicenseRef-Slint-Software-3.0.
+# We use it under GPL-3.0-only, the license of this workspace, so only the Slint crates may use it.
+[[licenses.exceptions]]
+crate = "slint"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "slint-build"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "slint-macros"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-linuxkms"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-selector"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-testing"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-backend-winit"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-common"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-compiler"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-core"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-core-macros"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-renderer-femtovg"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-renderer-skia"
+allow = ["GPL-3.0-only"]
+
+[[licenses.exceptions]]
+crate = "i-slint-renderer-software"
+allow = ["GPL-3.0-only"]
 
 [licenses.private]
 ignore = true

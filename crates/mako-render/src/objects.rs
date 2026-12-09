@@ -445,8 +445,14 @@ impl EntityMesh {
                     f.extend(0.0),
                     (center + f * 0.07).extend(1.0),
                 );
+                let front = if held.model.frame_turned {
+                    Mat4::from_rotation_y(PI)
+                } else {
+                    Mat4::IDENTITY
+                };
                 let m = basis
                     * spin
+                    * front
                     * Mat4::from_scale(Vec3::splat(0.5))
                     * Mat4::from_translation(Vec3::splat(-0.5));
                 self.held_lit(m, held, lamp, 0.0);
@@ -1013,6 +1019,7 @@ mod tests {
                 vec![face(0.5), face(0.5)]
             },
             block,
+            frame_turned: false,
             third_person: Default::default(),
             first_person: Default::default(),
         }

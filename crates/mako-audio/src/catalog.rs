@@ -73,6 +73,10 @@ pub struct Catalog {
     events: HashMap<String, Event>,
 }
 
+fn bare(name: &str) -> &str {
+    name.strip_prefix("minecraft:").unwrap_or(name)
+}
+
 fn finite_or(value: Option<f32>, default: f32) -> f32 {
     value
         .filter(|v| v.is_finite() && *v >= 0.0)
@@ -99,6 +103,7 @@ impl Catalog {
             return Err(CatalogError::TooManyEvents);
         }
         for (name, event) in raw {
+            let name = bare(&name).to_string();
             let category = match event.category.as_deref() {
                 Some(name) => match Category::from_name(name) {
                     Some(category) => category,
@@ -112,7 +117,7 @@ impl Catalog {
                 .take(MAX_VARIANTS)
                 .map(|sound| match sound {
                     RawSound::Name(name) => Variant {
-                        name,
+                        name: bare(&name).to_string(),
                         volume: 1.0,
                         pitch: 1.0,
                         weight: 1,
@@ -120,7 +125,7 @@ impl Catalog {
                         redirect: false,
                     },
                     RawSound::Full(full) => Variant {
-                        name: full.name,
+                        name: bare(&full.name).to_string(),
                         volume: finite_or(full.volume, 1.0),
                         pitch: finite_or(full.pitch, 1.0),
                         weight: full.weight.unwrap_or(1).max(1),
@@ -154,7 +159,7 @@ impl Catalog {
     }
 
     pub fn event(&self, name: &str) -> Option<&Event> {
-        self.events.get(name)
+        self.events.get(bare(name))
     }
 
     pub fn pick(&self, name: &str, roll: f32) -> Option<Picked> {
@@ -162,7 +167,7 @@ impl Catalog {
     }
 
     fn pick_inner(&self, name: &str, roll: f32, redirects: u8) -> Option<Picked> {
-        let event = self.events.get(name)?;
+        let event = self.events.get(bare(name))?;
         let total: u64 = event.variants.iter().map(|v| u64::from(v.weight)).sum();
         let roll = if roll.is_finite() {
             roll.clamp(0.0, 0.999_999)
@@ -260,6 +265,36 @@ mod tests {
         assert_eq!(picked.volume, 0.5);
         assert!(catalog.pick("test.loop", 0.0).is_none());
         assert!(catalog.pick("missing", 0.0).is_none());
+    }
+
+    #[test]
+    fn accepts_the_minecraft_namespace_everywhere() {
+        let catalog = Catalog::parse(
+            br#"{
+            "entity.zombie.hurt": {"category": "hostile", "sounds": ["mob/zombie/hurt1"]},
+            "entity.zombie.alias": {"category": "hostile", "sounds": [
+                {"name": "minecraft:entity.zombie.hurt", "type": "event"}
+            ]},
+            "minecraft:block.stone.step": {"category": "block", "sounds": [
+                {"name": "minecraft:step/stone1"}
+            ]}
+        }"#,
+        )
+        .unwrap();
+        let hurt = catalog.pick("minecraft:entity.zombie.hurt", 0.0).unwrap();
+        assert_eq!(hurt.file, "mob/zombie/hurt1");
+        assert_eq!(
+            catalog.pick("entity.zombie.alias", 0.0).unwrap().file,
+            "mob/zombie/hurt1"
+        );
+        assert_eq!(
+            catalog
+                .pick("minecraft:block.stone.step", 0.0)
+                .unwrap()
+                .file,
+            "step/stone1"
+        );
+        assert!(catalog.event("block.stone.step").is_some());
     }
 
     #[test]

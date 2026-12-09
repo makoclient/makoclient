@@ -49,12 +49,9 @@ jobs:
         with:
           components: llvm-tools-preview
       - uses: Swatinem/rust-cache@v2
-      - name: Tauri CLI
-        shell: pwsh
-        run: |
-          if (-not (Get-Command cargo-tauri -ErrorAction SilentlyContinue)) {
-            cargo install tauri-cli --version '^2' --locked
-          }
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
       - name: cargo-pgo
         if: inputs.pgo
         shell: pwsh

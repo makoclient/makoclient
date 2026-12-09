@@ -1,5 +1,6 @@
-use std::io::BufReader;
+use std::io::{self, BufReader, Write};
 use std::net::{Shutdown, TcpStream};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::PROTOCOL;
@@ -68,9 +69,48 @@ pub struct GameProfile {
     pub properties: Vec<ProfileProperty>,
 }
 
+#[derive(Clone)]
+pub struct SharedWriter(Arc<Mutex<Writer>>);
+
+impl SharedWriter {
+    fn new(writer: Writer) -> Self {
+        Self(Arc::new(Mutex::new(writer)))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Writer> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Write for SharedWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.lock().write(buf)
+    }
+
+    fn write_all(&mut self, buf: &[u8]) -> io::Result<()> {
+        self.lock().write_all(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.lock().flush()
+    }
+}
+
+#[derive(Clone)]
+pub struct PlaySender {
+    writer: SharedWriter,
+    codec: FrameCodec,
+}
+
+impl PlaySender {
+    pub fn send<P: Packet>(&self, packet: &P) -> Result<()> {
+        status::send(&mut self.writer.clone(), &self.codec, packet)
+    }
+}
+
 pub struct SessionIo {
     pub reader: Reader,
-    pub writer: Writer,
+    pub writer: SharedWriter,
     pub codec: FrameCodec,
     pub stream: TcpStream,
 }
@@ -294,6 +334,13 @@ impl PlaySession {
 
     pub fn close(&self) {
         self.session.close();
+    }
+
+    pub fn sender(&self) -> PlaySender {
+        PlaySender {
+            writer: self.session.io.writer.clone(),
+            codec: self.session.io.codec,
+        }
     }
 
     pub fn send<P: Packet>(&mut self, packet: &P) -> Result<()> {
@@ -659,7 +706,7 @@ pub fn connect(
         chat_keys: options.chat_keys.clone(),
         io: SessionIo {
             reader,
-            writer,
+            writer: SharedWriter::new(writer),
             codec,
             stream,
         },
@@ -1457,6 +1504,33 @@ mod tests {
                 .iter()
                 .any(|e| matches!(e, PlayEvent::Health(h) if h.food == 20))
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn play_sender_writes_from_another_thread() {
+        use super::super::play::serverbound as psb;
+
+        let (port, server) = after_login(|s| {
+            s.send(&cb::RegistryData {
+                registry: dimension_registry(),
+            });
+            s.finish();
+            for expected in 0..3 {
+                let packet = psb::MovePlayerStatusOnly::decode(&s.read()).unwrap();
+                assert_eq!(packet.flags, expected);
+            }
+        });
+
+        let play = connect_local(port).unwrap().play().unwrap();
+        let sender = play.sender();
+        std::thread::spawn(move || {
+            for flags in 0..3 {
+                sender.send(&psb::MovePlayerStatusOnly { flags }).unwrap();
+            }
+        })
+        .join()
+        .unwrap();
         server.join().unwrap();
     }
 

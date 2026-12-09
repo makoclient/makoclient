@@ -195,6 +195,20 @@ impl VersionJar {
         ])
     }
 
+    pub fn entity_texture(&mut self, path: &str, width: u32, height: u32) -> Option<Image> {
+        if !path.starts_with("assets/minecraft/textures/entity/") || path.contains("..") {
+            return None;
+        }
+        let image = match self.read(path).and_then(|bytes| decode_png(&bytes)) {
+            Ok(image) => image,
+            Err(e) => {
+                log::warn!("cannot load entity texture {path}: {e}");
+                return None;
+            }
+        };
+        crop_sized(image, path, width, height)
+    }
+
     pub fn mob_textures(&mut self) -> Vec<Option<Image>> {
         MOB_TEXTURES
             .iter()
@@ -245,45 +259,48 @@ fn shrink(image: &Image, factor: u32) -> Image {
 }
 
 fn crop_frame(image: Image, spec: &MobTextureSpec) -> Option<Image> {
-    let factor = image.width / spec.width;
+    crop_sized(image, spec.path, spec.width, spec.height)
+}
+
+fn crop_sized(image: Image, path: &str, width: u32, height: u32) -> Option<Image> {
+    let factor = image.width.checked_div(width).unwrap_or(0);
     let image = if factor > 1
-        && image.width.is_multiple_of(spec.width)
-        && image.height == spec.height * factor
+        && image.width.is_multiple_of(width)
+        && image.height == height * factor
         && image.rgba.len() == (image.width * image.height * 4) as usize
     {
         shrink(&image, factor)
     } else {
         image
     };
-    let image = if image.width * 2 == spec.width
-        && image.height * 2 == spec.height
+    let image = if image.width * 2 == width
+        && image.height * 2 == height
         && image.rgba.len() == (image.width * image.height * 4) as usize
     {
         double(&image)
     } else {
         image
     };
-    let fits = image.width == spec.width
-        && image.height >= spec.height
-        && image.height.is_multiple_of(spec.height)
+    let fits = width > 0
+        && height > 0
+        && image.width == width
+        && image.height >= height
+        && image.height.is_multiple_of(height)
         && image.rgba.len() == (image.width * image.height * 4) as usize;
     if !fits {
         log::warn!(
-            "mob texture {} is {}x{}, expected {}x{}",
-            spec.path,
+            "mob texture {path} is {}x{}, expected {width}x{height}",
             image.width,
             image.height,
-            spec.width,
-            spec.height
         );
         return None;
     }
-    let keep = (spec.width * spec.height * 4) as usize;
+    let keep = (width * height * 4) as usize;
     let mut rgba = image.rgba;
     rgba.truncate(keep);
     Some(Image {
-        width: spec.width,
-        height: spec.height,
+        width,
+        height,
         rgba,
     })
 }
@@ -348,6 +365,18 @@ mod tests {
         assert_eq!(&big.rgba[4..8], &[0, 1, 2, 3]);
         assert_eq!(&big.rgba[32..36], &[8, 9, 10, 11]);
         assert_eq!(&big.rgba[60..64], &[12, 13, 14, 15]);
+    }
+
+    #[test]
+    fn sized_crop_rejects_zero_and_wrong_sizes() {
+        let image = || Image {
+            width: 2,
+            height: 2,
+            rgba: vec![0; 16],
+        };
+        assert!(crop_sized(image(), "x.png", 0, 2).is_none());
+        assert!(crop_sized(image(), "x.png", 2, 2).is_some());
+        assert!(crop_sized(image(), "x.png", 3, 2).is_none());
     }
 
     #[test]

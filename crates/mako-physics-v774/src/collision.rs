@@ -154,7 +154,7 @@ pub fn classify_block(registry: &BlockRegistry, state: BlockState) -> BlockPhysi
         },
         "honey_block" => BlockPhysics {
             kind: BlockKind::Honey,
-            friction: 0.8,
+            friction: 0.6,
             speed_factor: 0.4,
             jump_factor: 0.5,
         },

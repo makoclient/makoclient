@@ -1,0 +1,52 @@
+{
+ "name": "sprint_jump_wall",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -2,
+    4,
+    8
+   ],
+   "to": [
+    2,
+    6,
+    8
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 20,
+   "keys": "WR"
+  },
+  {
+   "ticks": 15,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": ""
+  }
+ ]
+}

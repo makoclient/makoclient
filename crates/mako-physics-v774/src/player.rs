@@ -15,7 +15,7 @@ const DEG_TO_RAD: f32 = std::f32::consts::PI / 180.0;
 const VELOCITY_CUTOFF: f64 = 0.003;
 const MAX_POS_HEARTBEAT: i32 = 20;
 const MIN_POS_DELTA_SQ: f64 = 4.0e-8;
-const SPRINT_SPEED_BOOST: f32 = 1.3;
+const SPRINT_SPEED_MODIFIER: f64 = 0.30000001192092896;
 const SNEAK_EDGE_STEP: f64 = 0.05;
 
 const REL_X: u32 = 1 << 0;
@@ -139,6 +139,7 @@ pub struct Player {
     pub pitch: f32,
     pub on_ground: bool,
     pub horizontal_collision: bool,
+    pub prev_horizontal_collision: bool,
     pub vertical_collision: bool,
     pub pose: Pose,
     pub sprinting: bool,
@@ -168,6 +169,7 @@ impl Player {
             pitch,
             on_ground: false,
             horizontal_collision: false,
+            prev_horizontal_collision: false,
             vertical_collision: false,
             pose: Pose::Standing,
             sprinting: false,
@@ -300,54 +302,57 @@ impl Player {
             && (input.shift || !self.can_fit_pose(Pose::Standing, world));
         self.crouching = want_crouch;
 
-        if self.in_water
-            && input.sprint
-            && input.has_forward_impulse()
-            && !self.using_item_blocks_sprint(input)
-        {
-            self.swimming = true;
-        } else if !self.in_water && self.swimming {
-            self.swimming = false;
-        }
-
-        self.pose = if self.fall_flying {
-            Pose::FallFlying
-        } else if self.swimming {
-            Pose::Swimming
-        } else if self.crouching && self.can_fit_pose(Pose::Crouching, world) {
-            Pose::Crouching
-        } else if self.can_fit_pose(Pose::Standing, world) && !self.crouching {
-            Pose::Standing
-        } else if self.can_fit_pose(Pose::Crouching, world) {
-            Pose::Crouching
+        let eye = world.block_physics(
+            floor_double(self.position[0]),
+            floor_double(self.position[1] + f64::from(self.eye_height())),
+            floor_double(self.position[2]),
+        );
+        let eye_in_water = matches!(
+            eye.kind,
+            BlockKind::Water | BlockKind::BubbleColumnUp | BlockKind::BubbleColumnDown
+        );
+        self.swimming = if self.swimming {
+            self.sprinting && self.in_water
         } else {
-            Pose::Swimming
+            self.sprinting && self.in_water && eye_in_water
         };
 
         self.update_sprinting(input);
 
         let (mut forward, mut strafe) = impulses(input);
-        if self.crouching && self.pose != Pose::Swimming {
-            let factor = self.attributes.sneaking_speed as f32;
-            forward *= factor;
-            strafe *= factor;
-        }
-        if input.using_item {
-            forward *= 0.2;
-            strafe *= 0.2;
+        if forward != 0.0 || strafe != 0.0 {
+            let length = sqrt_float(strafe * strafe + forward * forward);
+            forward /= length;
+            strafe /= length;
+            forward *= 0.98;
+            strafe *= 0.98;
+            if input.using_item {
+                forward *= 0.2;
+                strafe *= 0.2;
+            }
+            if prev_pose == Pose::Crouching {
+                let factor = self.attributes.sneaking_speed as f32;
+                forward *= factor;
+                strafe *= factor;
+            }
+            (forward, strafe) = square_movement(forward, strafe);
         }
 
         if self.jump_cooldown > 0 {
             self.jump_cooldown -= 1;
         }
 
-        for axis in &mut self.velocity {
-            if axis.abs() < VELOCITY_CUTOFF {
-                *axis = 0.0;
-            }
+        if self.velocity[0] * self.velocity[0] + self.velocity[2] * self.velocity[2]
+            < VELOCITY_CUTOFF * VELOCITY_CUTOFF
+        {
+            self.velocity[0] = 0.0;
+            self.velocity[2] = 0.0;
+        }
+        if self.velocity[1].abs() < VELOCITY_CUTOFF {
+            self.velocity[1] = 0.0;
         }
 
-        self.handle_jump(input);
+        self.handle_jump(input, world);
 
         let pre_fall_y = self.position[1];
         let mut fall_damage = 0.0f32;
@@ -363,6 +368,20 @@ impl Player {
         } else if self.in_water || self.in_cobweb || self.on_climbable || self.abilities.flying {
             self.fall_distance = 0.0;
         }
+
+        self.pose = if self.fall_flying {
+            Pose::FallFlying
+        } else if self.swimming {
+            Pose::Swimming
+        } else if self.crouching && self.can_fit_pose(Pose::Crouching, world) {
+            Pose::Crouching
+        } else if self.can_fit_pose(Pose::Standing, world) && !self.crouching {
+            Pose::Standing
+        } else if self.can_fit_pose(Pose::Crouching, world) {
+            Pose::Crouching
+        } else {
+            Pose::Swimming
+        };
 
         let move_packet = self.build_move_packet();
         TickOutput {
@@ -384,7 +403,7 @@ impl Player {
             && input.has_forward_impulse()
             && !self.using_item_blocks_sprint(input)
             && has_food
-            && !self.horizontal_collision
+            && !self.prev_horizontal_collision
             && self.effects.blindness == 0
         {
             self.sprinting = true;
@@ -393,7 +412,7 @@ impl Player {
             && (!input.has_forward_impulse()
                 || self.using_item_blocks_sprint(input)
                 || !has_food
-                || self.horizontal_collision
+                || self.prev_horizontal_collision
                 || self.effects.blindness > 0)
         {
             self.sprinting = false;
@@ -423,7 +442,15 @@ impl Player {
                         BlockKind::Water
                         | BlockKind::BubbleColumnUp
                         | BlockKind::BubbleColumnDown => {
-                            self.in_water = true;
+                            let covered = world.block_physics(x, y + 1, z).kind == phys.kind;
+                            let height = if covered {
+                                1.0
+                            } else {
+                                f64::from(8.0f32 / 9.0f32)
+                            };
+                            if f64::from(y) + height >= box_now.min_y + 0.001 {
+                                self.in_water = true;
+                            }
                         }
                         BlockKind::Lava => self.in_lava = true,
                         BlockKind::Cobweb => self.in_cobweb = true,
@@ -436,7 +463,7 @@ impl Player {
         }
     }
 
-    fn handle_jump(&mut self, input: Input) {
+    fn handle_jump(&mut self, input: Input, world: &impl CollisionWorld) {
         if !input.jump || self.abilities.flying {
             return;
         }
@@ -446,11 +473,12 @@ impl Player {
         }
         if self.on_ground && self.jump_cooldown == 0 {
             let boost = if self.effects.jump_boost > 0 {
-                0.1 * f64::from(self.effects.jump_boost)
+                0.1f32 * f32::from(self.effects.jump_boost)
             } else {
                 0.0
             };
-            self.velocity[1] = self.attributes.jump_strength + boost;
+            let factor = self.movement_factor(world, |p| p.jump_factor);
+            self.velocity[1] = f64::from(self.attributes.jump_strength as f32 * factor + boost);
             if self.sprinting {
                 let rad = self.yaw * DEG_TO_RAD;
                 self.velocity[0] -= f64::from(sin(rad)) * 0.2;
@@ -499,7 +527,7 @@ impl Player {
         }
 
         if self.in_water {
-            let mut drag = if self.sprinting { 0.9 } else { 0.8 };
+            let mut drag = if self.sprinting { 0.9f32 } else { 0.8f32 };
             let eff = self.attributes.water_movement_efficiency.clamp(0.0, 1.0);
             let mut speed = 0.02f32;
             if eff > 0.0 {
@@ -517,21 +545,37 @@ impl Player {
                 drag = 0.96;
             }
             self.move_relative(speed, strafe, forward);
-            if self.swimming && input.has_forward_impulse() {
+            if self.swimming {
                 let look_y = -f64::from(sin(self.pitch * DEG_TO_RAD));
                 let step = if look_y < -0.2 { 0.085 } else { 0.06 };
-                self.velocity[1] += (look_y - self.velocity[1]) * step;
+                let head = world.block_physics(
+                    floor_double(self.position[0]),
+                    floor_double(self.position[1] + 0.9),
+                    floor_double(self.position[2]),
+                );
+                if look_y <= 0.0 || input.jump || head.is_liquid() {
+                    self.velocity[1] += (look_y - self.velocity[1]) * step;
+                }
             }
+            let falling = self.velocity[1] <= 0.0;
             self.apply_bubble_column(world);
             let res = self.move_and_collide(world, false);
             if res.horizontal_collision && self.on_climbable {
                 self.velocity[1] = 0.2;
             }
             self.velocity[0] *= f64::from(drag);
-            self.velocity[1] *= 0.8;
+            self.velocity[1] *= f64::from(0.8f32);
             self.velocity[2] *= f64::from(drag);
-            if !self.swimming {
-                self.velocity[1] -= self.attributes.gravity / 4.0;
+            if self.attributes.gravity != 0.0 && !self.sprinting {
+                let sink = self.attributes.gravity / 16.0;
+                self.velocity[1] = if falling
+                    && (self.velocity[1] - 0.005).abs() >= 0.003
+                    && (self.velocity[1] - sink).abs() < 0.003
+                {
+                    -0.003
+                } else {
+                    self.velocity[1] - sink
+                };
             }
             return support.kind;
         }
@@ -551,7 +595,7 @@ impl Player {
         } else {
             1.0
         };
-        let drag_xz = f64::from(friction) * 0.91;
+        let drag_xz = f64::from(friction * 0.91f32);
         let accel = self.effective_ground_speed();
         let move_speed = if self.on_ground {
             let f_cube = friction * friction * friction;
@@ -577,7 +621,8 @@ impl Player {
             self.velocity[0] *= 0.25;
             self.velocity[1] *= 0.05;
             self.velocity[2] *= 0.25;
-        } else if self.in_powder_snow {
+        }
+        if self.in_powder_snow {
             self.velocity[0] *= 0.9;
             self.velocity[1] *= 1.5;
             self.velocity[2] *= 0.9;
@@ -586,6 +631,14 @@ impl Player {
         let pre_vy = self.velocity[1];
         let check_edge = self.on_ground && self.crouching && self.velocity[1] <= 0.0;
         let res = self.move_and_collide(world, check_edge);
+
+        if self.in_cobweb {
+            self.velocity = [0.0; 3];
+        }
+
+        let speed_factor = f64::from(self.movement_factor(world, |p| p.speed_factor));
+        self.velocity[0] *= speed_factor;
+        self.velocity[2] *= speed_factor;
 
         if res.collided_y && pre_vy < 0.0 && support.kind == BlockKind::Slime && !input.shift {
             self.velocity[1] = -pre_vy;
@@ -616,7 +669,7 @@ impl Player {
     fn effective_ground_speed(&self) -> f32 {
         let mut base = self.attributes.movement_speed;
         if self.sprinting {
-            base *= 1.0 + f64::from(SPRINT_SPEED_BOOST - 1.0);
+            base *= 1.0 + SPRINT_SPEED_MODIFIER;
         }
         if self.effects.speed > 0 {
             base *= 1.0 + 0.2 * f64::from(self.effects.speed);
@@ -703,6 +756,21 @@ impl Player {
         false
     }
 
+    fn movement_factor(
+        &self,
+        world: &impl CollisionWorld,
+        pick: impl Fn(crate::collision::BlockPhysics) -> f32,
+    ) -> f32 {
+        let x = floor_double(self.position[0]);
+        let z = floor_double(self.position[2]);
+        let here = world.block_physics(x, floor_double(self.position[1]), z);
+        let factor = pick(here);
+        if factor != 1.0 || here.is_liquid() {
+            return factor;
+        }
+        pick(world.block_physics(x, floor_double(self.position[1] - 0.500001), z))
+    }
+
     fn supporting_block(&self, world: &impl CollisionWorld) -> crate::collision::BlockPhysics {
         let x = floor_double(self.position[0]);
         let y = floor_double(self.position[1] - 0.2);
@@ -720,22 +788,24 @@ impl Player {
     }
 
     fn move_relative(&mut self, speed: f32, strafe: f32, forward: f32) {
-        let sq = strafe * strafe + forward * forward;
-        if sq < 1.0e-4 {
+        let (mut vx, mut vz) = (f64::from(strafe), f64::from(forward));
+        let sq = vx * vx + vz * vz;
+        if sq < 1.0e-7 {
             return;
         }
-        let mut mag = sqrt_float(sq);
-        if mag < 1.0 {
-            mag = 1.0;
+        if sq > 1.0 {
+            let len = sq.sqrt();
+            vx /= len;
+            vz /= len;
         }
-        let scale = speed / mag;
-        let sx = strafe * scale;
-        let sz = forward * scale;
+        let scale = f64::from(speed);
+        vx *= scale;
+        vz *= scale;
         let rad = self.yaw * DEG_TO_RAD;
-        let s = sin(rad);
-        let c = cos(rad);
-        self.velocity[0] += f64::from(sx * c - sz * s);
-        self.velocity[2] += f64::from(sz * c + sx * s);
+        let s = f64::from(sin(rad));
+        let c = f64::from(cos(rad));
+        self.velocity[0] += vx * c - vz * s;
+        self.velocity[2] += vz * c + vx * s;
     }
 
     fn move_and_collide(
@@ -760,6 +830,7 @@ impl Player {
         self.position[0] += res.dx;
         self.position[1] += res.dy;
         self.position[2] += res.dz;
+        self.prev_horizontal_collision = self.horizontal_collision;
         self.horizontal_collision = res.horizontal_collision;
         self.vertical_collision = res.collided_y;
         self.on_ground = res.collided_y && dy < 0.0;
@@ -905,6 +976,20 @@ fn impulses(input: Input) -> (f32, f32) {
         _ => 0.0,
     };
     (forward, strafe)
+}
+
+fn square_movement(forward: f32, strafe: f32) -> (f32, f32) {
+    let length = sqrt_float(strafe * strafe + forward * forward);
+    if length <= 0.0 {
+        return (forward, strafe);
+    }
+    let inv = 1.0 / length;
+    let (ux, uy) = (strafe * inv, forward * inv);
+    let (ax, ay) = (ux.abs(), uy.abs());
+    let ratio = if ay > ax { ax / ay } else { ay / ax };
+    let distance = sqrt_float(1.0 + ratio * ratio);
+    let scale = (length * distance).min(1.0);
+    (uy * scale, ux * scale)
 }
 
 fn rotate_vector(v: [f64; 3], pitch_deg: f32, yaw_deg: f32) -> [f64; 3] {

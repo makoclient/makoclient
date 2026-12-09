@@ -622,6 +622,12 @@ From the founder's UI review of PR #519.
 
 - **Hero background.** The founder disliked the pixel moon and shark pictures, so the Play hero card and the Servers and Mods strips are now drawn in CSS only: dark navy, a soft brand-blue glow and faint grain, no picture. `HEROES` in `launcher/heroes.js` has `glow` (default), `grid` and `plain`; `?hero=<id>` selects one in the browser preview. The old art files stay for the news cards and dialogs.
 
+## Reef hero and centred PLAY (2026-12-08)
+
+- **Hero background.** The Play hero card shows the founder's underwater reef picture (made with Gemini from the founder's prompt, with two Mako players; source 2720x1530). It ships in three sizes, `reef-1920.webp`, `reef-2720.webp` (the source size) and `reef-3840.webp` (Lanczos upscale with light sharpening), and media queries on window width and device pixel ratio pick the smallest one that is not stretched on the player's display. It is a smooth picture, so `[data-art="reef"]` uses `background-size: cover` and normal image scaling instead of `fitArt`. `reef` is the first entry in `HEROES` and the default; `ocean`, `glow`, `grid` and `plain` stay selectable with `?hero=<id>`.
+- **A living reef.** The picture drifts and zooms very slowly (38 s, at most 4%), soft light rays sway over the top, and 12 bubbles rise through the card. All of it is CSS on `.banner-art::before` and the `.reef-life` layer (transform and opacity only, so the GPU composites it), shown only for the `reef` hero and stopped with `prefers-reduced-motion`. It pauses while the window is being moved (`data-moving` on the body, cleared 300 ms after the last move event), and the light rays use normal blending instead of `screen`, because dragging the window stuttered on the founder's 240 Hz monitor. The picture is the founder's second Gemini version, with a Santa hat on both players.
+- **PLAY in the middle.** The PLAY split button sits in the centre of the hero card, between the two players. It is about 30% larger than before (`--play-h` and the button width), at the founder's request. Client Log and Game Settings stay bottom right, status lines top left.
+
 ## Top bar wordmark (2026-11-29)
 
 The top bar reads "MAKO CLIENT", with "Client" in `--accent-bright`, like the in-game logo. The account button no longer shows the Microsoft logo.
@@ -681,3 +687,12 @@ Two modules in `mako-launcher-core` replace the Tauri plugins for the later Slin
 - **`single_instance`.** `single_instance::acquire(callback)` returns `Outcome::First(Primary)` (keep it alive for the whole run) or `Outcome::Second` (exit). The first launcher listens on a local socket named `mako-launcher-<hash of the user name>` (named pipe on Windows, abstract socket on Linux, `mako-launcher-<hash>.sock` in `$XDG_RUNTIME_DIR` or the temp folder on macOS). A second launcher sends `show`, reads the reply and exits; the first one gets `Message::Show` in its callback. A name nobody answers on is taken over (stale socket file on macOS). If listening fails, `acquire` returns an error and the launcher should start anyway. Run the delta helper check before it.
 - **Dependencies.** `interprocess` (`0BSD OR Apache-2.0`) with its `0BSD` helpers `doctest-file` and `recvmsg`, so `deny.toml` now allows `0BSD`. `semver` for versions.
 - **Tested.** Unit tests in the core crate against a `127.0.0.1` server and temp files. Not tested: a real NSIS install on Windows, a real AppImage self-replace, https against the live feed.
+
+## Slint launcher (in progress): 2026-12-08
+
+The launcher UI moves from the Tauri webview to [Slint](https://slint.dev) (used under GPL-3.0-only). The new binary is `mako-launcher-slint` in `crates/mako-launcher-slint`; the Tauri launcher stays the shipped launcher until the Slint one reaches parity.
+
+- **Shell.** Frameless 1180 x 780 window (minimum 1024 x 640) with the same title bar, brand, top navigation and footer as the web launcher. Pages are empty for now; each page has its own `ui/pages/<page>.slint` and `src/pages/<page>.rs`, so they can be built in parallel. All colours, sizes and fonts are in the `Theme` global in `ui/theme.slint`.
+- **Fonts.** Slint does not read `woff2`, so `launcher/assets/fonts/` also holds `Poppins-Regular.ttf`, `Poppins-SemiBold.ttf` and `Tektur-Variable.ttf` from the upstream Google Fonts repository (OFL).
+- **Run.** `cargo run -p mako-launcher-slint`.
+- **Screenshots.** `mako-launcher-slint --screenshot out.png [--page play|mods|packs|servers|settings] [--size 1180x780]` draws one page headless with the software renderer and saves a PNG. No window and no display are needed. The workflow `launcher-slint-shots.yml` runs it for every page on pull requests that touch `crates/mako-launcher-slint/**` or `launcher/assets/**` and uploads the PNGs as the artifact `launcher-slint-shots`.

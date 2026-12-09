@@ -1,0 +1,446 @@
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+
+use mako_protocol::codec::{write_i16, write_i64, write_u8, write_var_int};
+use mako_protocol::v774::chunk::{ChunkData, LIGHT_ARRAY_BYTES, LightData, SECTION_BLOCKS};
+use mako_world_v774::{AIR, BlockRegistry, BlockState, Dimension, Section};
+
+const DIRECT_BITS: u8 = 15;
+const MAX_INDIRECT_PALETTE: usize = 256;
+const HEIGHTMAP_WORLD_SURFACE: i32 = 1;
+const HEIGHTMAP_MOTION_BLOCKING: i32 = 4;
+const COLUMN_CELLS: usize = 256;
+const FALLBACK_BEDROCK: BlockState = 85;
+const FALLBACK_DIRT: BlockState = 10;
+const FALLBACK_GRASS: BlockState = 9;
+const FALLBACK_STONE: BlockState = 1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FlatBlocks {
+    pub bedrock: BlockState,
+    pub dirt: BlockState,
+    pub grass: BlockState,
+    pub stone: BlockState,
+}
+
+impl Default for FlatBlocks {
+    fn default() -> Self {
+        Self {
+            bedrock: FALLBACK_BEDROCK,
+            dirt: FALLBACK_DIRT,
+            grass: FALLBACK_GRASS,
+            stone: FALLBACK_STONE,
+        }
+    }
+}
+
+impl FlatBlocks {
+    pub fn from_registry(registry: &BlockRegistry) -> Self {
+        let fallback = Self::default();
+        let pick =
+            |name: &str, fallback: BlockState| registry.default_state(name).unwrap_or(fallback);
+        Self {
+            bedrock: pick("minecraft:bedrock", fallback.bedrock),
+            dirt: pick("minecraft:dirt", fallback.dirt),
+            grass: pick("minecraft:grass_block", fallback.grass),
+            stone: pick("minecraft:stone", fallback.stone),
+        }
+    }
+
+    pub fn classic_layers(self) -> Vec<(BlockState, u32)> {
+        vec![(self.bedrock, 1), (self.dirt, 2), (self.grass, 1)]
+    }
+}
+
+pub struct FlatWorld {
+    dimension: Dimension,
+    layers: Vec<(BlockState, u32)>,
+    chunks: HashMap<(i32, i32), Vec<Section>>,
+}
+
+impl FlatWorld {
+    pub fn new(dimension: Dimension, layers: Vec<(BlockState, u32)>) -> Self {
+        Self {
+            dimension,
+            layers,
+            chunks: HashMap::new(),
+        }
+    }
+
+    pub fn classic(blocks: FlatBlocks) -> Self {
+        Self::new(Dimension::OVERWORLD, blocks.classic_layers())
+    }
+
+    pub fn dimension(&self) -> Dimension {
+        self.dimension
+    }
+
+    pub fn surface_y(&self) -> i32 {
+        let height: u32 = self.layers.iter().map(|&(_, n)| n).sum();
+        self.dimension.min_y + height as i32
+    }
+
+    pub fn loaded_chunks(&self) -> usize {
+        self.chunks.len()
+    }
+
+    fn generate(&self) -> Vec<Section> {
+        let mut sections = Vec::with_capacity(self.dimension.sections());
+        for section in 0..self.dimension.sections() {
+            let base = self.dimension.min_y + (section as i32) * 16;
+            let mut states = Box::new([AIR; SECTION_BLOCKS]);
+            for local_y in 0..16usize {
+                let state = self.layer_state(base + local_y as i32);
+                let start = local_y << 8;
+                states[start..start + 256].fill(state);
+            }
+            sections.push(Section::from_states(&states));
+        }
+        sections
+    }
+
+    fn layer_state(&self, y: i32) -> BlockState {
+        let mut bottom = self.dimension.min_y;
+        for &(state, count) in &self.layers {
+            let top = bottom + count as i32;
+            if y >= bottom && y < top {
+                return state;
+            }
+            bottom = top;
+        }
+        AIR
+    }
+
+    fn column_mut(&mut self, cx: i32, cz: i32) -> &mut Vec<Section> {
+        if !self.chunks.contains_key(&(cx, cz)) {
+            let sections = self.generate();
+            self.chunks.insert((cx, cz), sections);
+        }
+        self.chunks.entry((cx, cz)).or_default()
+    }
+
+    fn section_index(&self, y: i32) -> Option<usize> {
+        let offset = u32::try_from(y.checked_sub(self.dimension.min_y)?).ok()?;
+        (offset < self.dimension.height).then_some((offset / 16) as usize)
+    }
+
+    pub fn block(&mut self, x: i32, y: i32, z: i32) -> Option<BlockState> {
+        let index = self.section_index(y)?;
+        let local_y = (y - self.dimension.min_y) as usize & 15;
+        let column = self.column_mut(x >> 4, z >> 4);
+        Some(
+            column
+                .get(index)?
+                .get((x & 15) as usize, local_y, (z & 15) as usize),
+        )
+    }
+
+    pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) -> bool {
+        let Some(index) = self.section_index(y) else {
+            return false;
+        };
+        let local_y = (y - self.dimension.min_y) as usize & 15;
+        let column = self.column_mut(x >> 4, z >> 4);
+        match column.get_mut(index) {
+            Some(section) => {
+                section.set((x & 15) as usize, local_y, (z & 15) as usize, state);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn chunk_packet(&mut self, cx: i32, cz: i32) -> ChunkData {
+        let dimension = self.dimension;
+        let sections = self.column_mut(cx, cz).clone();
+        encode_chunk(dimension, cx, cz, &sections)
+    }
+}
+
+fn bits_for(max_value: usize) -> u8 {
+    (usize::BITS - max_value.leading_zeros()).max(1) as u8
+}
+
+fn pack_longs(bits: u8, values: impl Iterator<Item = u64>, entries: usize) -> Vec<i64> {
+    let per_long = 64 / usize::from(bits);
+    let mut values = values;
+    (0..entries.div_ceil(per_long))
+        .map(|_| {
+            let mut long = 0u64;
+            for slot in 0..per_long {
+                let Some(value) = values.next() else { break };
+                long |= value << (slot * usize::from(bits));
+            }
+            long as i64
+        })
+        .collect()
+}
+
+fn write_packed(out: &mut Vec<u8>, bits: u8, values: impl Iterator<Item = u64>, entries: usize) {
+    for long in pack_longs(bits, values, entries) {
+        write_i64(out, long);
+    }
+}
+fn section_states(section: &Section) -> Box<[BlockState; SECTION_BLOCKS]> {
+    let mut states = Box::new([AIR; SECTION_BLOCKS]);
+    for y in 0..16 {
+        for z in 0..16 {
+            for x in 0..16 {
+                states[(y << 8) | (z << 4) | x] = section.get(x, y, z);
+            }
+        }
+    }
+    states
+}
+
+fn write_block_container(out: &mut Vec<u8>, section: &Section) -> i16 {
+    if let Section::Uniform(state) = section {
+        write_u8(out, 0);
+        write_var_int(out, *state as i32);
+        return if *state == AIR {
+            0
+        } else {
+            SECTION_BLOCKS as i16
+        };
+    }
+    let states = section_states(section);
+    let non_air = states.iter().filter(|&&s| s != AIR).count() as i16;
+    let mut palette: Vec<BlockState> = Vec::new();
+    let mut lookup: HashMap<BlockState, u64> = HashMap::new();
+    let mut overflow = false;
+    for &state in states.iter() {
+        if let Entry::Vacant(slot) = lookup.entry(state) {
+            if palette.len() == MAX_INDIRECT_PALETTE {
+                overflow = true;
+                break;
+            }
+            slot.insert(palette.len() as u64);
+            palette.push(state);
+        }
+    }
+    if overflow {
+        write_u8(out, DIRECT_BITS);
+        write_packed(
+            out,
+            DIRECT_BITS,
+            states.iter().map(|&s| u64::from(s)),
+            SECTION_BLOCKS,
+        );
+    } else {
+        let bits = bits_for(palette.len() - 1).max(4);
+        write_u8(out, bits);
+        write_var_int(out, palette.len() as i32);
+        for &state in &palette {
+            write_var_int(out, state as i32);
+        }
+        write_packed(out, bits, states.iter().map(|s| lookup[s]), SECTION_BLOCKS);
+    }
+    non_air
+}
+
+fn column_tops(dimension: Dimension, sections: &[Section]) -> [i32; COLUMN_CELLS] {
+    let mut tops = [i32::MIN; COLUMN_CELLS];
+    for (index, section) in sections.iter().enumerate().rev() {
+        let base = dimension.min_y + (index as i32) * 16;
+        if matches!(section, Section::Uniform(AIR)) {
+            continue;
+        }
+        for z in 0..16 {
+            for x in 0..16 {
+                let cell = (z << 4) | x;
+                if tops[cell] != i32::MIN {
+                    continue;
+                }
+                for y in (0..16).rev() {
+                    if section.get(x, y, z) != AIR {
+                        tops[cell] = base + y as i32;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    tops
+}
+
+fn heightmap(dimension: Dimension, tops: &[i32; COLUMN_CELLS]) -> Vec<i64> {
+    pack_longs(
+        bits_for(dimension.height as usize),
+        tops.iter().map(|&top| {
+            if top == i32::MIN {
+                0
+            } else {
+                (top + 1 - dimension.min_y) as u64
+            }
+        }),
+        COLUMN_CELLS,
+    )
+}
+fn sky_array(base: i32, tops: &[i32; COLUMN_CELLS]) -> Vec<u8> {
+    let mut array = vec![0u8; LIGHT_ARRAY_BYTES];
+    for y in 0..16usize {
+        for z in 0..16usize {
+            for x in 0..16usize {
+                if base + y as i32 > tops[(z << 4) | x] {
+                    let i = (y << 8) | (z << 4) | x;
+                    array[i >> 1] |= 15 << ((i & 1) * 4);
+                }
+            }
+        }
+    }
+    array
+}
+
+fn light_data(dimension: Dimension, tops: &[i32; COLUMN_CELLS]) -> LightData {
+    let light_sections = dimension.light_sections();
+    let all_bits = if light_sections >= 64 {
+        -1
+    } else {
+        ((1u64 << light_sections) - 1) as i64
+    };
+    let sky_mask = all_bits & !1;
+    let mut sky = Vec::with_capacity(light_sections - 1);
+    for index in 0..dimension.sections() {
+        sky.push(sky_array(dimension.min_y + (index as i32) * 16, tops));
+    }
+    sky.push(vec![0xff; LIGHT_ARRAY_BYTES]);
+    LightData {
+        sky_mask: vec![sky_mask],
+        block_mask: vec![0],
+        empty_sky_mask: vec![1],
+        empty_block_mask: vec![all_bits],
+        sky,
+        block: Vec::new(),
+    }
+}
+
+pub fn encode_chunk(dimension: Dimension, cx: i32, cz: i32, sections: &[Section]) -> ChunkData {
+    let mut data = Vec::new();
+    for section in sections {
+        let mut blocks = Vec::new();
+        let non_air = write_block_container(&mut blocks, section);
+        write_i16(&mut data, non_air);
+        data.extend_from_slice(&blocks);
+        write_u8(&mut data, 0);
+        write_var_int(&mut data, 0);
+    }
+    let tops = column_tops(dimension, sections);
+    let surface = heightmap(dimension, &tops);
+    ChunkData {
+        x: cx,
+        z: cz,
+        heightmaps: vec![
+            (HEIGHTMAP_WORLD_SURFACE, surface.clone()),
+            (HEIGHTMAP_MOTION_BLOCKING, surface),
+        ],
+        data,
+        block_entities: Vec::new(),
+        light: light_data(dimension, &tops),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mako_world_v774::World;
+
+    fn flat() -> FlatWorld {
+        FlatWorld::classic(FlatBlocks::default())
+    }
+
+    #[test]
+    fn surface_is_four_above_the_bottom() {
+        assert_eq!(flat().surface_y(), -60);
+    }
+
+    #[test]
+    fn layers_match_the_classic_preset() {
+        let blocks = FlatBlocks::default();
+        let mut world = flat();
+        assert_eq!(world.block(3, -64, 5), Some(blocks.bedrock));
+        assert_eq!(world.block(3, -63, 5), Some(blocks.dirt));
+        assert_eq!(world.block(3, -62, 5), Some(blocks.dirt));
+        assert_eq!(world.block(3, -61, 5), Some(blocks.grass));
+        assert_eq!(world.block(3, -60, 5), Some(AIR));
+        assert_eq!(world.block(3, 320, 5), None);
+        assert_eq!(world.block(-17, -61, -1), Some(blocks.grass));
+    }
+
+    #[test]
+    fn set_block_changes_only_that_block() {
+        let blocks = FlatBlocks::default();
+        let mut world = flat();
+        assert!(world.set_block(1, -61, 1, AIR));
+        assert_eq!(world.block(1, -61, 1), Some(AIR));
+        assert_eq!(world.block(2, -61, 1), Some(blocks.grass));
+        assert!(!world.set_block(1, 400, 1, AIR));
+    }
+
+    #[test]
+    fn chunk_packet_loads_into_the_client_world() {
+        let blocks = FlatBlocks::default();
+        let mut server = flat();
+        let packet = server.chunk_packet(2, -3);
+        let mut client = World::new(Dimension::OVERWORLD);
+        client.load_chunk(&packet).unwrap();
+        assert_eq!(client.block(32, -64, -48), Some(blocks.bedrock));
+        assert_eq!(client.block(40, -62, -40), Some(blocks.dirt));
+        assert_eq!(client.block(47, -61, -33), Some(blocks.grass));
+        assert_eq!(client.block(40, -60, -40), Some(AIR));
+        assert_eq!(client.block(40, 300, -40), Some(AIR));
+    }
+
+    #[test]
+    fn chunk_packet_carries_edited_blocks() {
+        let mut server = flat();
+        assert!(server.set_block(0, -61, 0, 1234));
+        let packet = server.chunk_packet(0, 0);
+        let mut client = World::new(Dimension::OVERWORLD);
+        client.load_chunk(&packet).unwrap();
+        assert_eq!(client.block(0, -61, 0), Some(1234));
+        assert_eq!(client.block(1, -61, 0), Some(FlatBlocks::default().grass));
+    }
+
+    #[test]
+    fn many_distinct_states_use_the_direct_palette() {
+        let mut server = flat();
+        for i in 0..300u32 {
+            let x = (i % 16) as i32;
+            let z = ((i / 16) % 16) as i32;
+            let y = -64 + (i / 256) as i32;
+            assert!(server.set_block(x, y, z, 100 + i));
+        }
+        let packet = server.chunk_packet(0, 0);
+        let mut client = World::new(Dimension::OVERWORLD);
+        client.load_chunk(&packet).unwrap();
+        for i in 0..300u32 {
+            let x = (i % 16) as i32;
+            let z = ((i / 16) % 16) as i32;
+            let y = -64 + (i / 256) as i32;
+            assert_eq!(client.block(x, y, z), Some(100 + i));
+        }
+    }
+
+    #[test]
+    fn light_is_full_above_the_surface_and_dark_below() {
+        let mut server = flat();
+        let packet = server.chunk_packet(0, 0);
+        let mut client = World::new(Dimension::OVERWORLD);
+        client.load_chunk(&packet).unwrap();
+        assert_eq!(client.sky_light(5, -60, 5), Some(15));
+        assert_eq!(client.sky_light(5, 100, 5), Some(15));
+        assert_eq!(client.sky_light(5, -62, 5), Some(0));
+        assert_eq!(client.sky_light(5, 330, 5), Some(15));
+    }
+
+    #[test]
+    fn heightmap_marks_the_first_free_block() {
+        let mut server = flat();
+        let packet = server.chunk_packet(0, 0);
+        assert_eq!(packet.heightmaps.len(), 2);
+        let (_, longs) = &packet.heightmaps[1];
+        assert_eq!(longs.len(), 37);
+        assert_eq!(longs[0] & 0x1ff, 4);
+        assert_eq!((longs[0] >> 9) & 0x1ff, 4);
+    }
+}

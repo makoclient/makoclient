@@ -62,6 +62,7 @@ pub struct HeldQuad {
 pub struct HeldModel {
     pub quads: Vec<HeldQuad>,
     pub block: bool,
+    pub frame_turned: bool,
     pub third_person: ItemDisplay,
     pub first_person: ItemDisplay,
 }
@@ -284,6 +285,7 @@ impl VersionJar {
             let held = HeldModel {
                 quads,
                 block: false,
+                frame_turned: false,
                 third_person,
                 first_person,
             };
@@ -313,6 +315,7 @@ impl VersionJar {
         let held = HeldModel {
             quads: held_quads,
             block: true,
+            frame_turned: false,
             third_person,
             first_person,
         };

@@ -18,7 +18,7 @@ type Pos = [i32; 3];
 
 const RANDOM_RADIUS: i32 = 4;
 const MIN_RADIUS: i32 = 2;
-const MAX_RADIUS: i32 = 64;
+const MAX_RADIUS: i32 = 32;
 const RANDOM_PICKS: usize = 3;
 const MAX_SCHEDULED_PER_TICK: usize = 1000;
 const RANDOM_BLOCKS: &[u16] = &[2, 6, 18, 161, 59, 60, 81, 83, 141, 142];
@@ -388,6 +388,8 @@ mod tests {
         assert_eq!(ticks.radius, MIN_RADIUS);
         ticks.set_radius(200);
         assert_eq!(ticks.radius, MAX_RADIUS);
+        ticks.set_radius(64);
+        assert_eq!(ticks.radius, 32);
     }
 
     #[test]

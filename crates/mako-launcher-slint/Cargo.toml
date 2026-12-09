@@ -1,0 +1,33 @@
+[package]
+name = "mako-launcher-slint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+png.workspace = true
+slint = { version = "1.19.1", default-features = false, features = [
+    "std",
+    "compat-1-2",
+    "backend-winit",
+    "renderer-femtovg",
+    "renderer-software",
+    "software-renderer-path",
+    "accessibility",
+] }
+
+[build-dependencies]
+serde_json.workspace = true
+slint-build = "1.19.1"
+
+# Same as the workspace lints, but `deny` instead of `forbid` for unsafe code:
+# the code slint-build generates allows it locally.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"

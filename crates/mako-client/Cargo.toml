@@ -26,10 +26,12 @@ mako-mods.workspace = true
 mako-peakstone = { workspace = true, features = ["http"] }
 mako-particles.workspace = true
 mako-physics.workspace = true
+mako-physics-v774.workspace = true
 mako-protocol.workspace = true
 mako-render.workspace = true
 mako-sysmem.workspace = true
 mako-world.workspace = true
+mako-world-v774.workspace = true
 peakstone-host.workspace = true
 getrandom = "0.4"
 if-addrs = "0.13"

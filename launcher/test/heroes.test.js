@@ -11,10 +11,10 @@ function banner() {
   return { dataset: {}, art, querySelector: () => art };
 }
 
-test("the ocean picture is the default and every hero has a style", () => {
+test("the reef picture is the default and every hero has a style", () => {
   const ids = HEROES.map((hero) => hero.id);
-  assert.deepEqual(ids, ["ocean", "glow", "grid", "plain"]);
-  assert.equal(DEFAULT_HERO, "ocean");
+  assert.deepEqual(ids, ["reef", "ocean", "glow", "grid", "plain"]);
+  assert.equal(DEFAULT_HERO, "reef");
   for (const hero of HEROES) {
     const rule = hero.art
       ? `[data-art="${hero.art}"]`

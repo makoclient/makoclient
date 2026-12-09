@@ -62,6 +62,8 @@ Sources: [Rust 2026 fast builds roadmap](https://rust-lang.github.io/rust-projec
 
 Switches: the `Dev build` workflow (`v3` and `pgo` inputs, both on by default) builds the Windows Dev installer and a Linux AppImage. `tools/package-launcher-windows.ps1` takes `-V3` and `-Pgo`, `tools/package-launcher-linux.sh` takes `--v3` and `--pgo` (both off by default). `release-linux.yml` reads its inputs, or for a published release the repository variables `MAKO_RELEASE_V3` and `MAKO_RELEASE_PGO`, so an official release gets them only after the founder confirms the Dev build.
 
+Fast Dev build for UI checks: the `Dev build (fast)` workflow (`dev-build-fast.yml`, manual start only) runs on the self-hosted Proxmox runner `proxmox-dev-build` (LXC 110 `mako-runner`, label `mako-dev-build`, service `actions.runner.makoclient-makoclient.proxmox-dev-build`). `tools/package-launcher-windows-cross.sh` cross-compiles the Windows x64 Dev installer on Linux (`x86_64-pc-windows-gnu`, mingw-w64 from `tools/mingw-w64.sh`, NSIS `makensis`, Tauri's experimental cross bundling). The release profile there has no LTO, 16 codegen units and incremental builds, and the target folder stays in `~/.cache/mako/target-dev-windows` on the runner, so a launcher-only change rebuilds in a few minutes (first cold build about 5 minutes on 8 cores). The game in this installer is slower than in the `Dev build` one, so FPS checks use that one. The repository requires approval before workflows of outside contributors run, and no workflow that pull requests trigger uses the `mako-dev-build` label.
+
 ## Code rules for speed
 
 - No allocation per frame or per packet in hot paths; reuse buffers.

@@ -25,7 +25,7 @@ use mako_protocol::play::{
 use mako_render::crack::Crack;
 use mako_render::first_person::{Bobbing, HandUse, camera_bob, nausea_warp, view_roll};
 use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell, wobble_degrees};
-use mako_render::player_model::first_person_display_matrix;
+use mako_render::player_model::display_matrix;
 use mako_render::screen_overlay::{FIRE_ALPHA, FireView, OverlayView, PortalView, portal_alpha};
 use mako_render::{
     Boxes, Camera, Cape, CartTilt, CloudSettings, DayClock, Dimension, EntityMesh, FrameContent,
@@ -7031,7 +7031,7 @@ impl App {
             _ => self.item_icons.held(worn),
         };
         if let Some(held) = held {
-            let matrix = pose.item() * first_person_display_matrix(&held.model.first_person);
+            let matrix = pose.item() * display_matrix(&held.model.first_person);
             mesh.hand_item(matrix, &held, light);
         }
     }

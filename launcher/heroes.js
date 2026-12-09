@@ -1,11 +1,12 @@
 export const HEROES = [
+  { id: "reef", name: "Reef", art: "reef" },
   { id: "ocean", name: "Night ocean", art: "ocean", focus: "240,110", top: 30 },
   { id: "glow", name: "Glow" },
   { id: "grid", name: "Grid" },
   { id: "plain", name: "Plain" },
 ];
 
-export const DEFAULT_HERO = "ocean";
+export const DEFAULT_HERO = "reef";
 
 export function heroById(id) {
   return (

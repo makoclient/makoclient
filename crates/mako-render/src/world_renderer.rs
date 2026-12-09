@@ -20,7 +20,7 @@ use crate::queue_gate::GatedQueue;
 use crate::vertex::PackedVertex;
 use crate::visibility::{facing_mask, for_each_run, layout_mask};
 
-pub const MAX_TILES: usize = 1024;
+pub const MAX_TILES: usize = 4096;
 pub const MAX_SECTION_SLOTS: usize = 1 << 18;
 const CUTOUT: usize = 1;
 const TRANSLUCENT: usize = 2;
@@ -281,6 +281,7 @@ pub struct WorldRenderer {
     index_buffer: wgpu::Buffer,
     section_ids: wgpu::Buffer,
     atlas: BlockAtlas,
+    tile_override: Option<Vec<[f32; 4]>>,
     terrain: TerrainSettings,
     pages: Vec<Page>,
     spare_page: Option<std::sync::mpsc::Receiver<wgpu::Buffer>>,
@@ -577,7 +578,7 @@ impl WorldRenderer {
         let statics_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("statics"),
             contents: bytemuck::bytes_of(&statics),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
         let origin_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("section origins"),
@@ -611,7 +612,16 @@ impl WorldRenderer {
             label: Some("world"),
             entries: &[
                 uniform_entry(0),
-                uniform_entry(1),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
                 wgpu::BindGroupLayoutEntry {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
@@ -754,6 +764,7 @@ impl WorldRenderer {
             index_buffer,
             section_ids: instance_ids(device, MAX_SECTION_SLOTS as u32),
             atlas: atlas.clone(),
+            tile_override: None,
             terrain,
             pages: Vec::new(),
             spare_page: None,
@@ -1094,10 +1105,23 @@ impl WorldRenderer {
         self.atlas_view = view;
     }
 
+    pub fn set_tile_table(&mut self, tiles: Vec<[f32; 4]>) {
+        self.tile_override = Some(tiles);
+        self.update_tiles();
+    }
+
     fn update_tiles(&mut self) {
-        let statics = StaticsUniform {
-            tiles: tile_table(&self.atlas, self.terrain.fancy),
+        let tiles = match &self.tile_override {
+            Some(table) => {
+                let mut out = [table.first().copied().unwrap_or([0.0, 0.0, 1.0, 1.0]); MAX_TILES];
+                for (slot, rect) in out.iter_mut().zip(table) {
+                    *slot = *rect;
+                }
+                out
+            }
+            None => tile_table(&self.atlas, self.terrain.fancy),
         };
+        let statics = StaticsUniform { tiles };
         self.queue
             .write_buffer(&self.statics_buffer, 0, bytemuck::bytes_of(&statics));
     }
@@ -2243,6 +2267,14 @@ mod tests {
             ..s
         });
         r.set_terrain_settings(r.terrain_settings());
+    }
+
+    #[test]
+    fn shader_tile_table_matches_the_cpu_table() {
+        let src = include_str!("shader.wgsl");
+        assert!(src.contains(&format!("array<vec4<f32>, {MAX_TILES}>")));
+        assert!(src.contains("var<storage, read> statics"));
+        assert_eq!(MAX_TILES, 1 << 12);
     }
 
     #[test]

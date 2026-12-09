@@ -259,14 +259,14 @@ impl ItemIcons {
         if stack.item != ITEM_BANNER {
             return None;
         }
-        self.spec_shift(&BannerSpec::from_stack(stack)?)
+        self.spec_shift(&BannerSpec::from_stack(stack))
     }
 
     fn worn_banner_shift(&self, worn: &Worn) -> Option<[f32; 2]> {
         if worn.item != ITEM_BANNER {
             return None;
         }
-        self.spec_shift(&BannerSpec::from_look(worn.banner.as_ref()?)?)
+        self.spec_shift(&BannerSpec::from_worn(worn))
     }
 
     fn spec_shift(&self, spec: &BannerSpec) -> Option<[f32; 2]> {

@@ -34,7 +34,7 @@ pub const VERSIONS: &[GameVersion] = &[
         name: "Minecraft 1.21.11",
         summary: "Modern SMP",
         protocol: Some(774),
-        available: false,
+        available: crate::account::DEV_BUILD,
     },
     upcoming!("1.21.10"),
     upcoming!("1.21.9"),
@@ -79,10 +79,10 @@ mod tests {
             Some(Some(47))
         );
         assert!(find("1.21.11").is_some());
-        assert!(playable("1.21.11").is_none());
+        assert_eq!(playable("1.21.11").is_some(), crate::account::DEV_BUILD);
         assert_eq!(
             VERSIONS.iter().filter(|version| version.available).count(),
-            1
+            1 + usize::from(crate::account::DEV_BUILD)
         );
         assert!(find("26.3").is_some());
         assert!(playable("26.3").is_none());

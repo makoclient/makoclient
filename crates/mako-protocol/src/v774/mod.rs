@@ -14,5 +14,6 @@ pub mod slot;
 
 pub use chat_sign::ChatKeys;
 pub use session::{
-    ConfiguredSession, ConnectOptions, GameProfile, PlayEvent, PlaySession, SessionIo, connect,
+    ConfiguredSession, ConnectOptions, GameProfile, PlayEvent, PlaySender, PlaySession, SessionIo,
+    SharedWriter, connect,
 };

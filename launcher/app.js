@@ -57,6 +57,12 @@ const invoke = window.__TAURI__?.core?.invoke;
 const preview = !invoke;
 const previewOptions = new URLSearchParams(location.search);
 const appWindow = window.__TAURI__?.window?.getCurrentWindow?.();
+let moveSettle;
+appWindow?.onMoved?.(() => {
+  document.body.dataset.moving = "true";
+  clearTimeout(moveSettle);
+  moveSettle = setTimeout(() => delete document.body.dataset.moving, 300);
+});
 const PAGES = ["play", "mods", "packs", "settings"];
 const LOG_POLL = 1000;
 const STATE_POLL = 1500;

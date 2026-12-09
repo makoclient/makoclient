@@ -1,0 +1,48 @@
+{
+ "name": "strafe_turns",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -30,
+    3,
+    -30
+   ],
+   "to": [
+    30,
+    3,
+    30
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 25,
+   "keys": "WA",
+   "yaw": 37.5,
+   "pitch": 12.25
+  },
+  {
+   "ticks": 20,
+   "keys": "SD",
+   "yaw": -120
+  },
+  {
+   "ticks": 20,
+   "keys": "WDJ",
+   "yaw": 200.125,
+   "pitch": -30
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

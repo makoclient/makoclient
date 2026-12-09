@@ -7,7 +7,7 @@ use glam::Vec3;
 use mako_physics::{ClickEnv, ClickInput, Clicker, Pick, Player};
 use mako_render::first_person::{HandPose, HandStyle, HandUse};
 use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell};
-use mako_render::player_model::first_person_display_matrix;
+use mako_render::player_model::display_matrix;
 use mako_render::{
     ARMOUR_SLOTS, CAPE_SEGMENTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, Dimension,
     FrameContent, HandArm, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance, MobKind,
@@ -1803,7 +1803,7 @@ fn hand_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, textured: 
     };
     if let Some(held) = held {
         mesh.hand_item(
-            pose.item() * first_person_display_matrix(&held.model.first_person),
+            pose.item() * display_matrix(&held.model.first_person),
             &held,
             light,
         );
@@ -1840,7 +1840,11 @@ fn banner_showcase() -> [Worn; 4] {
 }
 
 fn warm_banners(icons: &ItemIcons, atlas: &mako_assets::BlockAtlas, renderer: &Renderer) {
-    for worn in banner_showcase() {
+    let plain = [1, 4, 11, 15].map(|damage| Worn {
+        damage,
+        ..Worn::plain(425)
+    });
+    for worn in banner_showcase().into_iter().chain(plain) {
         icons.held(&worn);
     }
     let view = crate::tile_view::TileView::load(atlas, renderer);
@@ -2476,7 +2480,8 @@ fn trees_world(second: bool) -> SceneStart {
     (world, (0.5, 62.0, -10.0, 0.0, 5.0))
 }
 
-const OBJECT_SCENES: [&str; 12] = [
+const OBJECT_SCENES: [&str; 13] = [
+    "objects-banners",
     "objects-skulls",
     "objects-maps",
     "objects-projectiles",
@@ -2894,6 +2899,29 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                 toward,
                 day,
             );
+        }
+        "objects-banners" => {
+            for (i, worn) in banner_showcase().into_iter().enumerate() {
+                let Some(item) = icons.held(&worn) else {
+                    continue;
+                };
+                let dx = x - 2.5 + i as f32 * 1.6;
+                mesh.item_frame(
+                    Vec3::new(dx, lift + 1.2, z + 5.0),
+                    2,
+                    FrameContent::Item(&item),
+                    0,
+                    day,
+                );
+                mesh.item_entity(
+                    Vec3::new(dx, lift - 0.4, z + 4.0),
+                    0.4 * i as f32,
+                    0.1,
+                    1,
+                    &item,
+                    day,
+                );
+            }
         }
         "objects-skulls" => {
             let skull = |damage: i16| {
@@ -3734,6 +3762,18 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     if let Some(name @ ("singleplayer-mobs" | "singleplayer-mobs-night")) = scene.name {
         local_mobs_scene(&mut renderer, &mut world, spawn, name.ends_with("night"));
     }
+    if matches!(
+        scene.name,
+        Some(
+            "players-banner"
+                | "hand-banner"
+                | "hand-banner-pattern"
+                | "objects-banners"
+                | "tile-items"
+        )
+    ) {
+        warm_banners(&icons, &atlas, &renderer);
+    }
     if let Some(name) = mob_scene {
         if OBJECT_SCENES.contains(&name) {
             objects_scene(&mut renderer, &icons, name, textured);
@@ -3797,9 +3837,6 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     }
     if scene.name == Some("players-armour") {
         armour_scene(&mut renderer, &icons, textured);
-    }
-    if matches!(scene.name, Some("players-banner" | "hand-banner-pattern")) {
-        warm_banners(&icons, &atlas, &renderer);
     }
     if scene.name == Some("players-banner") {
         banner_players_scene(&mut renderer, &icons, textured);

@@ -24,7 +24,7 @@ pub struct PlayerAttributes {
 impl Default for PlayerAttributes {
     fn default() -> Self {
         Self {
-            movement_speed: 0.1,
+            movement_speed: 0.100_000_001_490_116_12,
             gravity: 0.08,
             jump_strength: 0.42,
             step_height: 0.6,

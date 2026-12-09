@@ -540,14 +540,10 @@ fn display_transform(display: &ItemDisplay) -> Mat4 {
 }
 
 pub fn display_matrix(display: &ItemDisplay) -> Mat4 {
-    display_transform(display) * Mat4::from_translation(Vec3::splat(-0.5))
-}
-
-pub fn first_person_display_matrix(display: &ItemDisplay) -> Mat4 {
-    display_matrix(&ItemDisplay {
+    display_transform(&ItemDisplay {
         translation: display.translation.map(|offset| offset * 2.0),
         ..*display
-    })
+    }) * Mat4::from_translation(Vec3::splat(-0.5))
 }
 
 const OLD_HELD_SCALE: f32 = 1.18;
@@ -691,19 +687,19 @@ mod tests {
     }
 
     #[test]
-    fn first_person_display_doubles_the_offset_in_block_units() {
+    fn a_held_display_doubles_the_offset_in_block_units() {
         let display = ItemDisplay {
             rotation: [0.0, -135.0, 25.0],
             translation: [0.0, 0.25, 0.125],
             scale: [1.7, 1.7, 1.7],
         };
-        let first = first_person_display_matrix(&display);
-        let span = first.transform_point3(Vec3::ONE) - first.transform_point3(Vec3::ZERO);
-        let full = display_matrix(&display).transform_point3(Vec3::ONE)
-            - display_matrix(&display).transform_point3(Vec3::ZERO);
+        let held = display_matrix(&display);
+        let span = held.transform_point3(Vec3::ONE) - held.transform_point3(Vec3::ZERO);
+        let plain = display_transform(&display);
+        let full = plain.transform_point3(Vec3::ONE) - plain.transform_point3(Vec3::ZERO);
         assert!(close(span, full), "{span} {full}");
         assert!(close(
-            first.transform_point3(Vec3::splat(0.5)),
+            held.transform_point3(Vec3::splat(0.5)),
             Vec3::new(0.0, 0.5, 0.25)
         ));
     }
@@ -948,7 +944,11 @@ mod tests {
             translation: [0.0, 1.25 / 16.0, -3.5 / 16.0],
             scale: [0.85; 3],
         };
-        let m = hand_matrix(root, &skeleton) * display_matrix(&display);
+        let hand = hand_matrix(root, &skeleton);
+        let m = hand * display_matrix(&display);
+        let reach = m.transform_point3(Vec3::splat(0.5)) - hand.transform_point3(Vec3::ZERO);
+        let vanilla = Vec3::new(0.0, 2.5, -7.0).length() * PIXEL * MODEL_SCALE;
+        assert!((reach.length() - vanilla).abs() < 1e-4, "{reach}");
         let hilt = m.transform_point3(Vec3::new(0.0, 0.0, 0.5));
         let tip = m.transform_point3(Vec3::new(1.0, 1.0, 0.5));
         assert!(tip.z < hilt.z - 0.8, "{hilt} {tip}");

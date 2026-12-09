@@ -1,0 +1,47 @@
+name: Dev build (fast)
+
+# Quick Windows x64 Dev installer for UI checks, built on the self-hosted Proxmox runner (label mako-dev-build).
+# Cross-compiled from Linux with mingw-w64 and NSIS. The target folder stays on the runner between runs and the
+# release profile here has no LTO and 16 codegen units, so a small change rebuilds in minutes. The game is a bit
+# slower than the `Dev build` workflow's installer (fat LTO, PGO, v3): use that one for FPS checks.
+# Only workflow_dispatch: pull requests never run on this runner.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build-fast
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '1'
+  CARGO_PROFILE_RELEASE_LTO: 'false'
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+  CARGO_PROFILE_RELEASE_INCREMENTAL: 'true'
+
+jobs:
+  windows:
+    runs-on: [self-hosted, mako-dev-build]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-gnu
+      - run: tools/mingw-w64.sh >> "$GITHUB_PATH"
+        timeout-minutes: 8
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2
+      - name: Build the Dev installer
+        run: CARGO_TARGET_DIR="$HOME/.cache/mako/target-dev-windows" bash tools/package-launcher-windows-cross.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dev-windows-x64
+          path: |
+            .local/launcher-windows/MakoClient-Dev-*-setup.exe
+            .local/launcher-windows/MakoClient-Dev-*.zip
+          retention-days: 14

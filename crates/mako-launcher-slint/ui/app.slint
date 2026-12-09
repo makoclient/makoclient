@@ -1,0 +1,266 @@
+import { Theme } from "theme.slint";
+import { PlayPage } from "pages/play.slint";
+import { ModsPage } from "pages/mods.slint";
+import { PacksPage } from "pages/packs.slint";
+import { ServersPage } from "pages/servers.slint";
+import { SettingsPage } from "pages/settings.slint";
+
+export { Theme }
+
+export enum Page { play, mods, packs, servers, settings }
+
+component Brand inherits Rectangle {
+    callback clicked;
+    property <length> mark-width: 2.5 * Theme.rem;
+    width: mark.width + gap.width + mako.preferred-width + client.preferred-width;
+    accessible-role: button;
+    accessible-label: "Mako Launcher home";
+    accessible-action-default => { root.clicked(); }
+
+    mark := Image {
+        x: -1px;
+        width: root.mark-width;
+        height: root.mark-width * 302 / 462;
+        source: @image-url("../../../launcher/assets/mark.svg");
+    }
+
+    gap := Rectangle {
+        x: mark.x + mark.width;
+        width: 0.875 * Theme.rem;
+    }
+
+    mako := Text {
+        x: gap.x + gap.width;
+        y: (root.height - self.height) / 2 + 1px;
+        height: Theme.rem;
+        text: "MAKO ";
+        color: Theme.text;
+        font-family: Theme.brand-font;
+        font-size: Theme.rem;
+        font-weight: Theme.bold;
+        letter-spacing: 0.2 * Theme.rem;
+        vertical-alignment: center;
+    }
+
+    client := Text {
+        x: mako.x + mako.preferred-width;
+        y: mako.y;
+        height: mako.height;
+        text: "CLIENT";
+        color: Theme.accent-bright;
+        font-family: Theme.brand-font;
+        font-size: Theme.rem;
+        font-weight: Theme.bold;
+        letter-spacing: 0.2 * Theme.rem;
+        vertical-alignment: center;
+    }
+
+    TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active;
+    in property <length> padding-x: 1.125 * Theme.rem;
+    callback clicked;
+    width: label-text.preferred-width + 2 * root.padding-x;
+    height: 2.25 * Theme.rem;
+    border-radius: 9px;
+    accessible-role: tab;
+    accessible-label: root.label;
+    accessible-item-selected: root.active;
+    accessible-action-default => { root.clicked(); }
+
+    label-text := Text {
+        x: root.padding-x;
+        height: root.height;
+        text: root.label;
+        font-size: Theme.font-size;
+        font-weight: Theme.semibold;
+        color: root.active ? Theme.white : touch.has-hover ? Theme.text : Theme.muted;
+        vertical-alignment: center;
+        animate color { duration: Theme.fast; }
+    }
+
+    touch := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component WindowButton inherits Rectangle {
+    in property <string> label;
+    in property <string> icon;
+    in property <bool> close;
+    callback clicked;
+    width: 46px;
+    height: 32px;
+    background: !touch.has-hover ? transparent : root.close ? Theme.close-hover : Theme.window-hover;
+    animate background { duration: Theme.window-fast; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { root.clicked(); }
+
+    Path {
+        width: 0.875 * Theme.rem;
+        height: 0.875 * Theme.rem;
+        viewbox-width: 24;
+        viewbox-height: 24;
+        commands: root.icon;
+        stroke: !touch.has-hover ? Theme.soft : root.close ? Theme.white : Theme.text;
+        stroke-width: 1.5px * 14 / 24;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+        animate stroke { duration: Theme.window-fast; }
+    }
+
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    in property <string> version;
+    in property <bool> show-servers: false;
+    in-out property <Page> page: Page.play;
+    property <length> inline: Theme.inline(root.width);
+
+    title: "Mako Launcher";
+    icon: @image-url("../../../launcher/assets/mark.svg");
+    no-frame: true;
+    resize-border-width: 6px;
+    preferred-width: 1180px;
+    preferred-height: 780px;
+    min-width: 1024px;
+    min-height: 640px;
+    background: Theme.bg;
+    default-font-family: Theme.font;
+    default-font-size: Theme.font-size;
+    default-font-weight: Theme.regular;
+
+    title-bar := Rectangle {
+        y: 0;
+        height: Theme.bar;
+
+        WindowMoveArea {
+            TouchArea {
+                double-clicked => { root.maximized = !root.maximized; }
+            }
+        }
+
+        Brand {
+            x: root.inline;
+            height: parent.height;
+            clicked => { root.page = Page.play; }
+        }
+
+        nav := HorizontalLayout {
+            x: (root.width + root.inline - self.preferred-width) / 2;
+            y: (parent.height - 2.25 * Theme.rem) / 2;
+            height: 2.25 * Theme.rem;
+            spacing: 0.25 * Theme.rem;
+            accessible-role: tab-list;
+            accessible-label: "Main navigation";
+
+            NavItem {
+                label: "Play";
+                padding-x: root.width <= 1100px ? Theme.rem : 1.125 * Theme.rem;
+                active: root.page == Page.play;
+                clicked => { root.page = Page.play; }
+            }
+            NavItem {
+                label: "Mods";
+                padding-x: root.width <= 1100px ? Theme.rem : 1.125 * Theme.rem;
+                active: root.page == Page.mods;
+                clicked => { root.page = Page.mods; }
+            }
+            NavItem {
+                label: "Packs";
+                padding-x: root.width <= 1100px ? Theme.rem : 1.125 * Theme.rem;
+                active: root.page == Page.packs;
+                clicked => { root.page = Page.packs; }
+            }
+            if root.show-servers: NavItem {
+                label: "Servers";
+                padding-x: root.width <= 1100px ? Theme.rem : 1.125 * Theme.rem;
+                active: root.page == Page.servers;
+                clicked => { root.page = Page.servers; }
+            }
+            NavItem {
+                label: "Settings";
+                padding-x: root.width <= 1100px ? Theme.rem : 1.125 * Theme.rem;
+                active: root.page == Page.settings;
+                clicked => { root.page = Page.settings; }
+            }
+        }
+
+        HorizontalLayout {
+            x: root.width - self.preferred-width;
+            y: 0;
+            height: 32px;
+
+            WindowButton {
+                label: "Minimize";
+                icon: "M5 12h14";
+                clicked => { root.minimized = true; }
+            }
+            WindowButton {
+                label: "Maximize";
+                icon: "M7 5h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z";
+                clicked => { root.maximized = !root.maximized; }
+            }
+            WindowButton {
+                label: "Close";
+                icon: "M5 5l14 14M19 5L5 19";
+                close: true;
+                clicked => { root.close(); }
+            }
+        }
+    }
+
+    main := Rectangle {
+        x: root.inline;
+        y: title-bar.height;
+        width: root.width - 2 * root.inline;
+        height: root.height - title-bar.height - footer.height;
+
+        if root.page == Page.play: PlayPage { }
+        if root.page == Page.mods: ModsPage { }
+        if root.page == Page.packs: PacksPage { }
+        if root.page == Page.servers: ServersPage { }
+        if root.page == Page.settings: SettingsPage { }
+    }
+
+    footer := Rectangle {
+        y: root.height - self.height;
+        height: Theme.footer-height;
+
+        Text {
+            x: root.inline;
+            y: Theme.rem;
+            height: Theme.rem;
+            text: "Mako Launcher " + root.version;
+            color: Theme.muted;
+            font-size: Theme.small-size;
+            vertical-alignment: center;
+        }
+
+        Text {
+            x: root.width - root.inline - self.width;
+            y: Theme.rem;
+            height: Theme.rem;
+            text: "Not affiliated with Mojang or Microsoft.";
+            color: Theme.muted;
+            font-size: Theme.small-size;
+            vertical-alignment: center;
+        }
+    }
+
+    Rectangle {
+        border-width: 1px;
+        border-color: Theme.frame-edge;
+    }
+}

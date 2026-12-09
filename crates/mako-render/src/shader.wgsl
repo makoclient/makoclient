@@ -7,11 +7,11 @@ struct Frame {
 };
 
 struct Statics {
-    tiles: array<vec4<f32>, 1024>,
+    tiles: array<vec4<f32>, 4096>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
-@group(0) @binding(1) var<uniform> statics: Statics;
+@group(0) @binding(1) var<storage, read> statics: Statics;
 @group(0) @binding(2) var atlas: texture_2d<f32>;
 @group(0) @binding(3) var atlas_sampler: sampler;
 @group(0) @binding(4) var<storage, read> origins: array<vec4<i32>>;

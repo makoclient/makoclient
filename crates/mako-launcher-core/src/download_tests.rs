@@ -507,3 +507,43 @@ fn percent_stays_within_bounds() {
     assert_eq!(at(DownloadPhase::AssetObjects, 500, 100), 100);
     assert_eq!(at(DownloadPhase::AssetObjects, 0, 0), 100);
 }
+
+#[test]
+fn version_1_21_11_is_ready_only_with_its_reports() {
+    let dir = scratch("modern");
+    let id = "1.21.11";
+    let version = dir.join("versions").join(id);
+    fs::create_dir_all(&version).unwrap();
+    fs::write(version.join(format!("{id}.jar")), jar_bytes()).unwrap();
+    fs::write(
+        version.join(format!("{id}.json")),
+        br#"{"assetIndex":{"id":"29"}}"#,
+    )
+    .unwrap();
+    let indexes = dir.join("assets").join("indexes");
+    fs::create_dir_all(&indexes).unwrap();
+    fs::write(indexes.join("29.json"), b"{}").unwrap();
+
+    let existing = MinecraftDir::at(&dir);
+    let empty = scratch("modern-empty");
+    assert!(!is_version_installed(&dir, id));
+    assert_eq!(
+        resolve_version(Some(&existing), &empty, id),
+        GameFiles::Missing
+    );
+
+    let reports = version.join("reports");
+    fs::create_dir_all(&reports).unwrap();
+    fs::write(reports.join("blocks.json"), b"{}").unwrap();
+    assert!(!is_version_installed(&dir, id));
+    fs::write(reports.join("items.json"), b"{}").unwrap();
+    assert!(is_version_installed(&dir, id));
+    assert_eq!(
+        resolve_version(Some(&existing), &empty, id),
+        GameFiles::Existing
+    );
+    assert_eq!(resolve_version(None, &dir, id), GameFiles::Own(dir.clone()));
+    for dir in [dir, empty] {
+        let _ = fs::remove_dir_all(dir);
+    }
+}

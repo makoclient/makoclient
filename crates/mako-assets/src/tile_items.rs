@@ -13,6 +13,7 @@ const SPAN: f32 = 64.0;
 const COPY_ROWS: u32 = 32;
 const SKULL_SCALE: f32 = 2.0;
 const SKULL_GUI_SCALE: f32 = 0.75;
+const BANNER_SCALE: f32 = 2.0 / 3.0;
 
 #[derive(Debug, Clone, Copy)]
 struct Slot {
@@ -118,6 +119,7 @@ struct Part {
     grow: f32,
     tinted: bool,
     scale: f32,
+    turned: bool,
 }
 
 fn element(part: &Part) -> Value {
@@ -137,6 +139,14 @@ fn element(part: &Part) -> Value {
         let k = 16.0 / SPAN;
         json!([x * k, y * k, (x + w) * k, (y + h) * k])
     };
+    let (from, to) = if part.turned {
+        (
+            [16.0 - to[0], from[1], 16.0 - to[2]],
+            [16.0 - from[0], to[1], 16.0 - from[2]],
+        )
+    } else {
+        (from, to)
+    };
     let face = |uv: Value| {
         let mut spec = json!({ "texture": "#t", "uv": uv });
         if part.tinted {
@@ -144,16 +154,34 @@ fn element(part: &Part) -> Value {
         }
         spec
     };
+    let mut sides = [
+        rect(tu + dz, tv + dz, dx, dy),
+        rect(tu + dz + dx + dz, tv + dz, dx, dy),
+        rect(tu + dz + dx, tv + dz, dz, dy),
+        rect(tu, tv + dz, dz, dy),
+    ];
+    if part.turned {
+        sides.swap(0, 1);
+        sides.swap(2, 3);
+    }
+    let [south, north, east, west] = sides;
+    let cap = |x: f32, y: f32| {
+        let mut spec = face(rect(x, y, dx, dz));
+        if part.turned {
+            spec["rotation"] = json!(180);
+        }
+        spec
+    };
     json!({
         "from": from,
         "to": to,
         "faces": {
-            "south": face(rect(tu + dz, tv + dz, dx, dy)),
-            "north": face(rect(tu + dz + dx + dz, tv + dz, dx, dy)),
-            "east": face(rect(tu + dz + dx, tv + dz, dz, dy)),
-            "west": face(rect(tu, tv + dz, dz, dy)),
-            "up": face(rect(tu + dz, tv, dx, dz)),
-            "down": face(rect(tu + dz + dx, tv, dx, dz)),
+            "south": face(south),
+            "north": face(north),
+            "east": face(east),
+            "west": face(west),
+            "up": cap(tu + dz, tv),
+            "down": cap(tu + dz + dx, tv),
         }
     })
 }
@@ -167,6 +195,7 @@ fn chest_parts(texture: &'static str) -> Vec<Part> {
         grow: 0.0,
         tinted: false,
         scale: 1.0,
+        turned: false,
     };
     vec![
         part([1.0, 6.0, 1.0], [14.0, 10.0, 14.0], [0.0, 19.0]),
@@ -184,6 +213,7 @@ fn skull_parts(texture: &'static str, hat: bool) -> Vec<Part> {
         grow: 0.0,
         tinted: false,
         scale: SKULL_SCALE,
+        turned: false,
     }];
     if hat {
         parts.push(Part {
@@ -194,6 +224,7 @@ fn skull_parts(texture: &'static str, hat: bool) -> Vec<Part> {
             grow: 0.25,
             tinted: false,
             scale: SKULL_SCALE,
+            turned: false,
         });
     }
     parts
@@ -207,11 +238,13 @@ fn banner_parts() -> Vec<Part> {
         offset,
         grow: 0.0,
         tinted,
-        scale: 1.0,
+        scale: BANNER_SCALE,
+        turned: true,
     };
     vec![
-        part([-2.0, -10.0, 7.0], [20.0, 40.0, 1.0], [0.0, 0.0], true),
-        part([-2.0, -10.0, 7.0], [20.0, 2.0, 2.0], [0.0, 42.0], false),
+        part([-2.0, -24.0, 6.0], [20.0, 40.0, 1.0], [0.0, 0.0], true),
+        part([-2.0, -24.0, 7.0], [20.0, 2.0, 2.0], [0.0, 42.0], false),
+        part([7.0, -22.0, 7.0], [2.0, 42.0, 2.0], [44.0, 0.0], false),
     ]
 }
 
@@ -236,12 +269,14 @@ fn bake(
     if gui.is_empty() || held.is_empty() {
         return None;
     }
+    let frame_turned = parts.iter().any(|part| part.turned);
     gui.sort_by(|a, b| a.1.total_cmp(&b.1));
     Some((
         ItemModel::Block(gui.into_iter().map(|(q, _)| q).collect()),
         HeldModel {
             quads: held,
             block: true,
+            frame_turned,
             third_person: ItemDisplay::from_json(display.get("thirdperson")),
             first_person: ItemDisplay::from_json(display.get("firstperson")),
         },
@@ -343,14 +378,28 @@ mod tests {
             }
         }
         assert_eq!(held.quads.len(), 18);
-        assert!(held.block);
+        assert!(held.block && !held.frame_turned);
     }
 
     #[test]
     fn banner_flag_is_tinted_and_bar_is_not() {
         let (_, held) = bake(&banner_parts(), &block_display(), &icons()).unwrap();
         assert_eq!(held.quads.iter().filter(|q| q.tint != 255).count(), 6);
-        assert_eq!(held.quads.len(), 12);
+        assert_eq!(held.quads.len(), 18);
+        assert!(held.frame_turned);
+    }
+
+    #[test]
+    fn banner_item_stands_on_its_pole_with_the_cloth_in_front() {
+        let (model, held) = bake(&banner_parts(), &block_display(), &icons()).unwrap();
+        let corners = || held.quads.iter().flat_map(|q| q.corners);
+        let low = corners().map(|c| c[1]).fold(f32::INFINITY, f32::min);
+        let high = corners().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
+        assert!(low.abs() < 1e-4, "{low}");
+        assert!((high - 11.0 / 6.0).abs() < 1e-4, "{high}");
+        let front = corners().map(|c| c[2]).fold(f32::INFINITY, f32::min);
+        assert!((front - 5.0 / 12.0).abs() < 1e-4, "{front}");
+        assert!(matches!(model, ItemModel::Block(_)));
     }
 
     #[test]

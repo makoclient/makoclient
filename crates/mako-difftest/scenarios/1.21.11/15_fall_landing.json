@@ -1,0 +1,36 @@
+{
+ "name": "fall_landing",
+ "start": {
+  "x": 0.5,
+  "y": 12,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "fall": true,
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": ""
+  },
+  {
+   "ticks": 10,
+   "keys": "W"
+  }
+ ]
+}

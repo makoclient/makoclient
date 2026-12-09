@@ -1491,6 +1491,7 @@ mod tests {
         let model = mako_assets::HeldModel {
             quads: vec![quad(0.5)],
             block: false,
+            frame_turned: false,
             third_person: Default::default(),
             first_person: Default::default(),
         };

@@ -1,0 +1,65 @@
+{
+ "name": "slab_step",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -6,
+    4,
+    5
+   ],
+   "to": [
+    6,
+    4,
+    5
+   ],
+   "state": "minecraft:stone_slab[type=bottom,waterlogged=false]"
+  },
+  {
+   "from": [
+    -6,
+    4,
+    9
+   ],
+   "to": [
+    6,
+    4,
+    9
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": "W"
+  },
+  {
+   "ticks": 20,
+   "keys": "WJ"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

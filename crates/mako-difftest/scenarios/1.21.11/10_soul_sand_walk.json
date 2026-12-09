@@ -1,0 +1,39 @@
+{
+ "name": "soul_sand_walk",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    60
+   ],
+   "state": "minecraft:soul_sand"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": "W"
+  },
+  {
+   "ticks": 20,
+   "keys": "WJ"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

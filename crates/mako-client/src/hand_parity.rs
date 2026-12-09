@@ -7,7 +7,7 @@ use glam::Vec3;
 use mako_mods::OldAnimations;
 use mako_physics::{ClickAction, ClickEnv, ClickInput, Clicker, Input, Pick, SPRINT_UUID};
 use mako_render::first_person::{Bobbing, HandUse};
-use mako_render::player_model::first_person_display_matrix;
+use mako_render::player_model::display_matrix;
 use mako_render::{
     Camera, CloudSettings, Dimension, HandArm, MapCard, MapCardIcon, Renderer, SkyState,
     mesh_sections,
@@ -447,8 +447,7 @@ impl Rig {
                         _ => icons.held(worn),
                     };
                     if let Some(held) = held {
-                        let matrix =
-                            pose.item() * first_person_display_matrix(&held.model.first_person);
+                        let matrix = pose.item() * display_matrix(&held.model.first_person);
                         mesh.hand_item(matrix, &held, light);
                     }
                 }

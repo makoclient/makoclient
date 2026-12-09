@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use mako_assets::{BANNER_CELL, BANNER_SLOTS, Image, TILE_BANNER_SLOTS, TileSheet};
 use mako_protocol::nbt::{Nbt, read_root};
 use mako_render::tile_mesh::{dye_color, pattern_file};
-use mako_world::{BannerLook, ItemStack};
+use mako_world::{BannerLook, ItemStack, Worn};
 
 const MAX_LAYERS: usize = 16;
 const BASE_MASK: &str = "base";
@@ -15,27 +15,37 @@ pub struct BannerSpec {
 }
 
 impl BannerSpec {
-    pub fn from_stack(stack: &ItemStack) -> Option<Self> {
-        let mut raw = stack.raw_tag.as_deref()?;
-        let nbt = read_root(&mut raw).ok().flatten()?;
-        let tag = nbt.get("BlockEntityTag")?;
-        let list = tag.get("Patterns").and_then(Nbt::as_list)?;
-        let layers: Vec<(&'static str, u8)> = list
-            .iter()
-            .filter_map(|entry| {
-                let file = pattern_file(entry.str("Pattern")?)?;
-                let color = u8::try_from(entry.int("Color")? & 15).ok()?;
-                Some((file, color))
+    pub fn from_stack(stack: &ItemStack) -> Self {
+        let nbt = stack
+            .raw_tag
+            .as_deref()
+            .and_then(|mut raw| read_root(&mut raw).ok().flatten());
+        let tag = nbt.as_ref().and_then(|nbt| nbt.get("BlockEntityTag"));
+        let layers = tag
+            .and_then(|tag| tag.get("Patterns"))
+            .and_then(Nbt::as_list)
+            .map(|list| {
+                list.iter()
+                    .filter_map(|entry| {
+                        let file = pattern_file(entry.str("Pattern")?)?;
+                        let color = u8::try_from(entry.int("Color")? & 15).ok()?;
+                        Some((file, color))
+                    })
+                    .take(MAX_LAYERS)
+                    .collect()
             })
-            .take(MAX_LAYERS)
-            .collect();
-        if layers.is_empty() {
-            return None;
-        }
+            .unwrap_or_default();
         let base = tag
-            .int("Base")
+            .and_then(|tag| tag.int("Base"))
             .map_or((stack.damage & 15) as u8, |base| (base & 15) as u8);
-        Some(Self { base, layers })
+        Self { base, layers }
+    }
+
+    pub fn from_worn(worn: &Worn) -> Self {
+        worn.banner.as_ref().map_or_else(
+            || Self::placed((worn.damage & 15) as u8, &[]),
+            Self::from_look,
+        )
     }
 
     pub fn placed(base: u8, patterns: &[(String, u8)]) -> Self {
@@ -50,20 +60,17 @@ impl BannerSpec {
         }
     }
 
-    pub fn from_look(look: &BannerLook) -> Option<Self> {
-        let layers: Vec<(&'static str, u8)> = (0..usize::from(look.count))
+    fn from_look(look: &BannerLook) -> Self {
+        let layers = (0..usize::from(look.count))
             .filter_map(|index| {
                 let file = pattern_file(look.layer_code(index)?)?;
                 Some((file, look.layer_color(index)))
             })
             .collect();
-        if layers.is_empty() {
-            return None;
-        }
-        Some(Self {
+        Self {
             base: look.base,
             layers,
-        })
+        }
     }
 
     pub fn key(&self) -> u64 {
@@ -250,33 +257,35 @@ mod tests {
     }
 
     #[test]
-    fn plain_banners_have_no_spec() {
-        assert!(BannerSpec::from_stack(&ItemStack::new(425, 1, 4)).is_none());
-        assert!(BannerSpec::from_stack(&tagged(&[], None)).is_none());
+    fn plain_banners_take_their_colour_from_the_damage_value() {
+        let stack = ItemStack::new(425, 1, 4);
+        let plain = BannerSpec::from_stack(&stack);
+        assert_eq!(plain, BannerSpec::placed(4, &[]));
+        assert_eq!(BannerSpec::from_stack(&tagged(&[], None)), plain);
+        assert_eq!(BannerSpec::from_worn(&Worn::from_stack(&stack)), plain);
     }
 
     #[test]
     fn spec_reads_patterns_and_the_base() {
-        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1), ("zz", 2), ("cr", 7)], Some(9)))
-            .expect("patterns");
+        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1), ("zz", 2), ("cr", 7)], Some(9)));
         assert_eq!(spec.base, 9);
         assert_eq!(spec.layers.len(), 2);
-        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None)).expect("patterns");
+        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None));
         assert_eq!(spec.base, 4);
     }
 
     #[test]
     fn a_worn_banner_gives_the_same_spec_as_the_stack() {
         let stack = tagged(&[("bs", 1), ("zz", 2), ("cr", 7)], Some(9));
-        let look = mako_world::Worn::from_stack(&stack).banner.expect("look");
-        assert_eq!(BannerSpec::from_look(&look), BannerSpec::from_stack(&stack));
+        let worn = Worn::from_stack(&stack);
+        assert_eq!(BannerSpec::from_worn(&worn), BannerSpec::from_stack(&stack));
     }
 
     #[test]
     fn keys_differ_by_pattern_and_colour() {
-        let a = BannerSpec::from_stack(&tagged(&[("bs", 1)], None)).unwrap();
-        let b = BannerSpec::from_stack(&tagged(&[("bs", 2)], None)).unwrap();
-        let c = BannerSpec::from_stack(&tagged(&[("ts", 1)], None)).unwrap();
+        let a = BannerSpec::from_stack(&tagged(&[("bs", 1)], None));
+        let b = BannerSpec::from_stack(&tagged(&[("bs", 2)], None));
+        let c = BannerSpec::from_stack(&tagged(&[("ts", 1)], None));
         assert_ne!(a.key(), b.key());
         assert_ne!(a.key(), c.key());
         assert_eq!(a.key(), a.clone().key());
@@ -395,7 +404,7 @@ mod tests {
     #[test]
     fn slots_queue_once_and_recycle_round_robin() {
         let mut slots = BannerSlots::default();
-        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None)).unwrap();
+        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None));
         assert!(slots.lookup(&spec).is_none());
         assert!(slots.lookup(&spec).is_none());
         let pending = slots.take_pending();
@@ -413,7 +422,7 @@ mod tests {
     #[test]
     fn failed_uploads_are_not_requeued() {
         let mut slots = BannerSlots::default();
-        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None)).unwrap();
+        let spec = BannerSpec::from_stack(&tagged(&[("bs", 1)], None));
         slots.lookup(&spec);
         let key = slots.take_pending()[0].0;
         let slot = slots.claim(key);

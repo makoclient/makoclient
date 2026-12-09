@@ -2408,6 +2408,7 @@ mod tests {
         HeldModel {
             quads: vec![quad(0.53, 0), quad(0.47, TINT_NONE)],
             block: false,
+            frame_turned: false,
             third_person: Default::default(),
             first_person: Default::default(),
         }

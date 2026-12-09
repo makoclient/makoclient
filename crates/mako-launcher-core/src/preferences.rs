@@ -231,10 +231,12 @@ mod tests {
         }
         preferences.player_name = "Jan_1k".into();
         assert!(preferences.validate().is_ok());
-        for version in ["1.21.11", "--connect", "", "1.8"] {
+        for version in ["1.21.10", "--connect", "", "1.8"] {
             preferences.game_version = version.into();
             assert!(preferences.validate().is_err(), "{version}");
         }
+        preferences.game_version = "1.21.11".into();
+        assert_eq!(preferences.validate().is_ok(), DEV_BUILD);
         preferences.game_version = "1.8.9".into();
         preferences.enabled_mods = vec![ModKey {
             source: mods::Source::Builtin,
@@ -285,7 +287,7 @@ mod tests {
         fs::create_dir_all(&directory)?;
         fs::write(
             &path,
-            r#"{"game_version":"1.21.11","enabled_mods":[{"source":"peakstone","id":"x"},{"source":"builtin","id":"cps"}]}"#,
+            r#"{"game_version":"1.21.10","enabled_mods":[{"source":"peakstone","id":"x"},{"source":"builtin","id":"cps"}]}"#,
         )?;
         let loaded = load(&path)?;
         assert_eq!(loaded.game_version, "1.8.9");
