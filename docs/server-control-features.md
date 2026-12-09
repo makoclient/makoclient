@@ -70,7 +70,7 @@ The table is generated from the client's mod registry and checked by the `mako-m
 | `kill_sounds` | Kill sounds | Plays a sound of your choice on your screen when a player you just hit dies. Only you hear it. | Off |
 | `scroll_tooltips` | Scrollable tooltips | Scroll item tooltips that are taller than the screen with the mouse wheel. | Off |
 | `environment` | Environment | Sets your own time of day, weather, fog and clouds. Only you see it. | Off |
-| `custom_sky` | Custom sky | Draws a new sky: a built-in one or the sky from your resource pack. Only you see it. | Off |
+| `custom_sky` | Custom sky | Draws a new sky: a built-in one, your own picture or the sky from your resource pack. Only you see it. | Off |
 | `fullbright` | Fullbright | Lights up dark caves and nights so you can see everything. | Off |
 | `waypoints` | Waypoints | Marks places you save yourself, with a name, a color, the distance and a beacon line. Saved per server and per world. | Off |
 | `smooth_swap` | Smooth item swap | Your held item dips and rises smoothly when you switch items, instead of in straight steps. | Off |
