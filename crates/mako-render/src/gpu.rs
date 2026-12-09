@@ -1495,13 +1495,18 @@ impl Renderer {
     }
 
     fn animate_hd_capes(&mut self, now: Instant) {
+        let hold = self.gui_entities.holds_capes();
         for (index, cape) in &mut self.hd_capes {
             if !self.entities.uses_hd_cape(*index) && !self.gui_entities.uses_hd_cape(*index) {
                 continue;
             }
             let ticks =
                 now.saturating_duration_since(cape.started).as_nanos() / cape.frame.as_nanos();
-            let shown = (ticks % cape.faces.len() as u128) as usize;
+            let shown = if hold {
+                0
+            } else {
+                (ticks % cape.faces.len() as u128) as usize
+            };
             if cape.shown != Some(shown)
                 && let Some(face) = cape.faces.get(shown)
             {

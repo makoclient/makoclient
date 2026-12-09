@@ -8,7 +8,7 @@ use super::{
     outline, poly, ring,
 };
 use crate::cosmetics::{self, CapeChoice};
-use crate::mod_preview::{FloatCape, FloatHat, LockerPreview};
+use crate::mod_preview::{FloatHat, LockerPreview};
 use crate::mods::Mods;
 use crate::store::{CAPE_H, CAPE_W, Offer};
 use crate::widgets::Rect;
@@ -38,9 +38,6 @@ pub(super) const COIN_RIM: u32 = 0xc98f12;
 const ENTER_CODE_W: f32 = 70.0;
 const BOB: f32 = 0.035;
 const SWAY_DEGREES: f32 = 55.0;
-const WAVE_PIXELS: f32 = 0.9;
-const HOVER_SECONDS: f32 = 0.18;
-const MAX_HOVER_ENTRIES: usize = 64;
 const SERVER_NOTE: &str = "This server turns cosmetics off. Others will not see yours here.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,11 +191,6 @@ pub(super) fn category_icon(ui: &mut Ui, kind: usize, (cx, cy): (f32, f32), r: f
     }
 }
 
-fn cape_unit(ui: &Ui, height: f32) -> f32 {
-    let scale = ui.scale().max(1.0);
-    ((height * scale / CAPE_H as f32).floor() / scale).max(1.0 / scale)
-}
-
 pub(super) fn cape_art(
     ui: &mut Ui,
     choice: CapeChoice,
@@ -221,16 +213,17 @@ pub(super) fn cape_art(
         );
         return;
     }
-    let unit = cape_unit(ui, height);
+    let unit = height / CAPE_H as f32;
     let left = center.0 - unit * CAPE_W as f32 / 2.0;
-    let top = center.1 - unit * CAPE_H as f32 / 2.0;
+    let top = center.1 - height / 2.0;
     for &(px, py, span, color) in choice.thumbnail().iter() {
-        let size = unit * f32::from(span);
+        let x = snap(left + f32::from(px) * unit);
+        let y = snap(top + f32::from(py) * unit);
         ui.rect(
-            snap(left + f32::from(px) * unit),
-            snap(top + f32::from(py) * unit),
-            size,
-            size,
+            x,
+            y,
+            snap(left + f32::from(px + span) * unit) - x,
+            snap(top + f32::from(py + span) * unit) - y,
             rgba(color, opacity),
             0.0,
         );
@@ -274,62 +267,17 @@ pub(super) struct CapeRow<'a> {
 }
 
 impl ModMenu {
-    pub(super) fn hovered_cape(&self) -> Option<CapeChoice> {
-        match self.hovered {
-            Some(Hit::Cape(choice)) => Some(choice),
-            Some(Hit::StoreCard(index)) => crate::store::items().get(index).and_then(|i| i.cape),
-            _ => None,
-        }
-    }
-
-    pub(super) fn step_cape_hover(&mut self, dt: f32) {
+    pub(super) fn step_menu_clock(&mut self, dt: f32) {
         self.cape_clock = (self.cape_clock + dt) % 3600.0;
-        let hot = self.hovered_cape();
-        for (choice, amount) in &mut self.cape_hover {
-            let target = if Some(*choice) == hot { 1.0 } else { 0.0 };
-            let step = dt / HOVER_SECONDS;
-            *amount = if *amount < target {
-                (*amount + step).min(target)
-            } else {
-                (*amount - step).max(target)
-            };
-        }
     }
 
-    fn cape_hover_of(&mut self, choice: CapeChoice) -> f32 {
-        if let Some((_, amount)) = self.cape_hover.iter().find(|(c, _)| *c == choice) {
-            return *amount;
+    pub(super) fn cape_thumb(&self, ui: &mut Ui, choice: CapeChoice, rect: Rect) {
+        let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
+        if choice.thumbnail().is_empty() && choice.hd().is_none() {
+            cosmetics_icon(ui, center, (rect.h * 0.16).max(3.0), self.palette.muted);
+        } else {
+            cape_art(ui, choice, center, rect.h * 0.92, 1.0);
         }
-        if self.cape_hover.len() < MAX_HOVER_ENTRIES {
-            self.cape_hover.push((choice, 0.0));
-        }
-        0.0
-    }
-
-    pub(super) fn float_cape(
-        &mut self,
-        ui: &Ui,
-        choice: CapeChoice,
-        center: (f32, f32),
-        height: f32,
-        phase: f32,
-        gui_scale: f32,
-    ) {
-        let hover = self.cape_hover_of(choice);
-        let clock = self.cape_clock;
-        let bob = (clock * 1.3 + phase).sin() * height * BOB;
-        let sway = (clock * 0.55 + phase).sin() * SWAY_DEGREES * (1.0 - hover);
-        let wave = WAVE_PIXELS * (1.0 - 0.6 * hover);
-        self.float_capes.push(FloatCape::new(
-            ui,
-            (center.0, center.1 + bob),
-            height,
-            180.0 + sway,
-            clock + phase,
-            wave,
-            choice,
-            gui_scale,
-        ));
     }
 
     pub(super) fn hat_thumb(
@@ -402,34 +350,6 @@ impl ModMenu {
             phase: n as f32 * 1.7 + 0.8,
         };
         self.draw_cape_row(ui, row, view, &spec, gui_scale);
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn cape_thumb(
-        &mut self,
-        ui: &mut Ui,
-        choice: CapeChoice,
-        rect: Rect,
-        view: Rect,
-        phase: f32,
-        gui_scale: f32,
-        open: bool,
-    ) {
-        let center = (rect.x + rect.w / 2.0, rect.y + rect.h / 2.0);
-        let no_art = choice.thumbnail().is_empty() && choice.hd().is_none();
-        if no_art {
-            cosmetics_icon(ui, center, (rect.h * 0.16).max(3.0), self.palette.muted);
-        } else if rect.y >= view.y && rect.y + rect.h <= view.y + view.h {
-            self.float_cape(ui, choice, center, rect.h * 0.92, phase, gui_scale);
-        } else {
-            cape_art(
-                ui,
-                choice,
-                center,
-                rect.h * 0.85,
-                if open { 1.0 } else { 0.4 },
-            );
-        }
     }
 
     pub(super) fn draw_pill(&self, ui: &mut Ui, right: f32, cy: f32, pill: &Pill<'_>) -> f32 {
@@ -530,15 +450,7 @@ impl ModMenu {
         if let Some(hat) = &spec.hat {
             self.hat_thumb(ui, hat, thumb, view, (spec.phase, hot), gui_scale);
         } else {
-            self.cape_thumb(
-                ui,
-                spec.choice,
-                thumb,
-                view,
-                spec.phase,
-                gui_scale,
-                spec.open,
-            );
+            self.cape_thumb(ui, spec.choice, thumb);
         }
         if !spec.open {
             lock_icon(
@@ -568,7 +480,7 @@ impl ModMenu {
             Weight::Regular,
             (right - text_x).max(0.0),
         );
-        let sy = y + (10.0 - ui.line_height(state_size)) / 2.0 + 0.2;
+        let sy = y + (10.0 - ui.line_height(state_size)) / 2.0;
         ui.text(
             text_x,
             sy,

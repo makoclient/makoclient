@@ -16,11 +16,11 @@ use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot, VIEW_UNIFORM_SIZE};
 use crate::hearts::{self, HeartBar};
 use crate::player_model::{
-    ARMOUR_OVERLAY_GROW, ARMOUR_SLOTS, ArmPose, CAPE_BOX, CapeSwing, INVENTORY_DEPTH,
-    InventoryLook, MODEL_LIFT, MODEL_SCALE, PARTS, PIXEL, PartKind, PlayerPose, Skeleton, SkinBox,
-    armour_boxes, armour_layer, box_faces, cape_matrix, corpse_root_matrix, display_matrix,
-    entity_shade, hand_matrix, inventory_light, inventory_matrix, old_held_matrix, render_feet,
-    root_matrix, skin_boxes, sleep_root_matrix,
+    ARMOUR_OVERLAY_GROW, ARMOUR_SLOTS, ArmPose, CAPE_BOX, CAPE_SEGMENTS, CapeShape,
+    INVENTORY_DEPTH, InventoryLook, MODEL_LIFT, MODEL_SCALE, PARTS, PIXEL, PartKind, PlayerPose,
+    Skeleton, SkinBox, armour_boxes, armour_layer, box_faces, cape_rows, corpse_root_matrix,
+    display_matrix, entity_shade, hand_matrix, inventory_light, inventory_matrix, old_held_matrix,
+    render_feet, root_matrix, skin_boxes, sleep_root_matrix,
 };
 use crate::queue_gate::GatedQueue;
 use crate::ui::Color;
@@ -42,20 +42,7 @@ const BANNER_TOP: u32 = MAP_TOP + MAP_AREA_HEIGHT;
 pub const SHEET_HEIGHT: u32 = BANNER_TOP + BANNER_BAND_HEIGHT;
 const _: () = assert!(SHEET_HEIGHT <= 8192);
 pub const HD_CAPES: u16 = 3;
-const FLOATING_CAPE_STRIPS: usize = 8;
 const FLOATING_MODEL_TILT: f32 = 24.0;
-const FLOATING_CAPE_HALF: f32 = 0.5;
-const FLOATING_CAPE_BACK: f32 = 0.125;
-
-#[derive(Debug, Clone, Copy)]
-pub struct FloatingCape {
-    pub slot: u16,
-    pub anchor: (f32, f32),
-    pub height: f32,
-    pub yaw: f32,
-    pub time: f32,
-    pub wave: f32,
-}
 
 pub const HD_CAPE_SCALE: u32 = 15;
 pub const HD_CAPE_WIDTH: u32 = 22 * HD_CAPE_SCALE;
@@ -223,7 +210,7 @@ pub(crate) struct Batch {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cape {
     pub slot: u16,
-    pub swing: CapeSwing,
+    pub shape: CapeShape,
 }
 
 /// A model cosmetic a player wears, with the slot of its texture in the cosmetic band of the entity sheet.
@@ -376,6 +363,7 @@ pub struct EntityMesh {
     armour_hurt: bool,
     ghost: bool,
     hd_capes: u8,
+    still_capes: bool,
     worn: Vec<WornModel>,
     /// 3D skin layers per skin slot, classic and slim (`skin_mesh`).
     skin_meshes:
@@ -398,6 +386,7 @@ impl Default for EntityMesh {
             armour_hurt: false,
             ghost: false,
             hd_capes: 0,
+            still_capes: false,
             worn: Vec::new(),
             skin_meshes: std::collections::HashMap::new(),
             eye: None,
@@ -504,6 +493,7 @@ impl EntityMesh {
     pub fn clear(&mut self) {
         self.lamp = [1.0; 3];
         self.hd_capes = 0;
+        self.still_capes = false;
         self.worn.clear();
         for batch in &mut self.batches {
             batch.vertices.clear();
@@ -587,6 +577,10 @@ impl EntityMesh {
 
     pub fn uses_hd_cape(&self, index: u16) -> bool {
         self.hd_capes & (1 << index) != 0
+    }
+
+    pub fn holds_capes(&self) -> bool {
+        self.still_capes
     }
 
     #[cfg(test)]
@@ -816,70 +810,6 @@ impl EntityMesh {
         self.cosmetic_model(&worn.model, worn.texture, matrix, inventory_light(), 0.0);
     }
 
-    pub fn floating_cape(&mut self, cape: &FloatingCape) {
-        let look = InventoryLook {
-            body_yaw: cape.yaw,
-            head_yaw: 0.0,
-            head_pitch: 0.0,
-            tilt: 0.0,
-        };
-        let gui = inventory_matrix(
-            cape.anchor.0,
-            cape.anchor.1,
-            cape.height / MODEL_SCALE,
-            look,
-        );
-        let centre = Mat4::from_translation(Vec3::new(
-            0.0,
-            MODEL_LIFT - FLOATING_CAPE_HALF,
-            -FLOATING_CAPE_BACK,
-        ));
-        let m = cape_matrix(
-            gui * root_matrix(Vec3::ZERO, cape.yaw, false) * centre,
-            CapeSwing::default(),
-            false,
-        );
-        let (origin, scale) = if let Some(index) = hd_cape_index(cape.slot) {
-            self.hd_capes |= 1 << index;
-            (hd_cape_origin(index), HD_CAPE_SCALE as f32)
-        } else {
-            (slot_origin(cape.slot), 1.0)
-        };
-        let light = inventory_light();
-        let faces = box_faces(&CAPE_BOX);
-        let strips = FLOATING_CAPE_STRIPS as f32;
-        for face in &faces[..4] {
-            let normal = m.transform_vector3(face.normal).normalize_or_zero();
-            let shade = entity_shade(light * normal);
-            let color = [shade, shade, shade, 1.0];
-            let [u0, v0, u1, v1] = face.uv.map(|c| c * scale);
-            let [c0, c1, c2, c3] = face.corners;
-            let row = |t: f32| {
-                let sway = cape.wave * t * (cape.time * 1.7 + t * 4.2).sin();
-                let at = |a: Vec3, b: Vec3| {
-                    let p = a + (b - a) * t;
-                    Vec3::new(p.x, p.y, p.z + sway)
-                };
-                (at(c0, c3), at(c1, c2))
-            };
-            for strip in 0..FLOATING_CAPE_STRIPS {
-                let (ta, tb) = (strip as f32 / strips, (strip + 1) as f32 / strips);
-                let (left_a, right_a) = row(ta);
-                let (left_b, right_b) = row(tb);
-                let corners =
-                    [left_a, right_a, right_b, left_b].map(|c| m.transform_point3(c * PIXEL));
-                let (va, vb) = (v0 + (v1 - v0) * ta, v0 + (v1 - v0) * tb);
-                let uv = [
-                    sheet_uv(origin, u0, va),
-                    sheet_uv(origin, u1, va),
-                    sheet_uv(origin, u1, vb),
-                    sheet_uv(origin, u0, vb),
-                ];
-                self.quad(Layer::Model, corners, uv, color, [1.0, 0.0]);
-            }
-        }
-    }
-
     pub fn showcase_player(
         &mut self,
         player: &PlayerInstance,
@@ -893,6 +823,7 @@ impl EntityMesh {
             head_pitch: 0.0,
             tilt: 0.0,
         };
+        self.still_capes = true;
         self.posed_player(player, anchor, look, scale, None, None);
     }
 
@@ -974,22 +905,14 @@ impl EntityMesh {
             );
         }
         if let Some(cape) = player.cape {
-            let m = cape_matrix(cape_root, cape.swing, player.pose.sneaking);
+            let rows = cape_rows(cape_root, &cape.shape, player.pose.sneaking);
             let (origin, scale) = if let Some(index) = hd_cape_index(cape.slot) {
                 self.hd_capes |= 1 << index;
                 (hd_cape_origin(index), HD_CAPE_SCALE as f32)
             } else {
                 (slot_origin(cape.slot), 1.0)
             };
-            self.scaled_box(
-                Layer::Model,
-                &CAPE_BOX,
-                m,
-                light,
-                (origin, scale),
-                [1.0; 4],
-                [1.0, 0.0],
-            );
+            self.cape_cloth(&rows, light, (origin, scale));
         }
         let armour_hurt = if self.armour_hurt { hurt } else { 0.0 };
         self.armour_set(&player.armour, &skeleton, root, light, armour_hurt);
@@ -1269,6 +1192,55 @@ impl EntityMesh {
             if self.glint_on {
                 let local = face.corners.map(|c| c * PIXEL);
                 self.glint_quad(corners, local, uv);
+            }
+        }
+    }
+
+    fn cape_cloth(
+        &mut self,
+        rows: &[Mat4; CAPE_SEGMENTS + 1],
+        light: Mat3,
+        (origin, scale): ((u32, u32), f32),
+    ) {
+        let segments = CAPE_SEGMENTS as f32;
+        for face in box_faces(&CAPE_BOX) {
+            let [u0, v0, u1, v1] = face.uv.map(|c| c * scale);
+            let [c0, c1, c2, c3] = face.corners;
+            let flat = face.normal.y != 0.0;
+            let strips = if flat { 1 } else { CAPE_SEGMENTS };
+            for strip in 0..strips {
+                let (near, far) = match (flat, face.normal.y > 0.0) {
+                    (true, false) => (0, 0),
+                    (true, true) => (CAPE_SEGMENTS, CAPE_SEGMENTS),
+                    (false, _) => (strip, strip + 1),
+                };
+                let normal = rows[near]
+                    .transform_vector3(face.normal)
+                    .normalize_or_zero();
+                let shade = entity_shade(light * normal);
+                let color = [
+                    shade * self.lamp[0],
+                    shade * self.lamp[1],
+                    shade * self.lamp[2],
+                    1.0,
+                ];
+                let corners = [(c0, near), (c1, near), (c2, far), (c3, far)]
+                    .map(|(c, row)| rows[row].transform_point3(Vec3::new(c.x, 0.0, c.z) * PIXEL));
+                let (va, vb) = if flat {
+                    (v0, v1)
+                } else {
+                    (
+                        v0 + (v1 - v0) * strip as f32 / segments,
+                        v0 + (v1 - v0) * (strip + 1) as f32 / segments,
+                    )
+                };
+                let uv = [
+                    sheet_uv(origin, u0, va),
+                    sheet_uv(origin, u1, va),
+                    sheet_uv(origin, u1, vb),
+                    sheet_uv(origin, u0, vb),
+                ];
+                self.quad(Layer::Model, corners, uv, color, [1.0, 0.0]);
             }
         }
     }
@@ -3096,11 +3068,11 @@ mod tests {
             layers: 0,
             cape: Some(Cape {
                 slot: 3,
-                swing: CapeSwing::default(),
+                shape: Default::default(),
             }),
             ..player(SkinModel::Classic, true)
         });
-        assert_eq!(mesh.quad_count(), 7 * 6);
+        assert_eq!(mesh.quad_count(), 6 * 6 + 4 * CAPE_SEGMENTS + 2);
         let cape = &mesh.batches[0].vertices[6 * 24..];
         assert!(in_cell(cape, slot_origin(3), 22.0, 17.0));
     }
@@ -3127,7 +3099,7 @@ mod tests {
             layers: 0,
             cape: Some(Cape {
                 slot: hd_cape_slot(1),
-                swing: CapeSwing::default(),
+                shape: Default::default(),
             }),
             ..player(SkinModel::Classic, true)
         });

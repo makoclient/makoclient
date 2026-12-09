@@ -22,7 +22,7 @@ use crate::hud_mods::{self, HudFrame};
 use crate::importer::{self, Importer, Status};
 use crate::keybinds::{RESERVED_CODE, bind_label, code_label};
 use crate::menu_theme::Palette;
-use crate::mod_preview::{self, FloatCape, FloatHat, HealthPreview, LockerPreview};
+use crate::mod_preview::{self, FloatHat, HealthPreview, LockerPreview};
 use crate::mods::Mods;
 use crate::peakstone_mods::{self, Area};
 use crate::smooth_scroll::{SmoothScroll, wheel_lines};
@@ -1113,12 +1113,10 @@ pub struct ModMenu {
     locker_tab: usize,
     locker_preview: Option<LockerPreview>,
     sky_preview: Option<SkyPreview>,
-    float_capes: Vec<FloatCape>,
     float_hats: Vec<FloatHat>,
     locker_hat: Option<Arc<str>>,
     preview_hat: Option<Arc<str>>,
     cape_clock: f32,
-    cape_hover: Vec<(CapeChoice, f32)>,
     drawer_pinned: bool,
     drawer_hover: bool,
     rail: Rect,
@@ -1502,6 +1500,8 @@ fn ring(ui: &mut Ui, (cx, cy): (f32, f32), r: f32, width: f32, from: f32, to: f3
     }
 }
 
+const CARET_HEIGHT: f32 = 1.25;
+
 struct TextBox<'a> {
     edit: &'a TextEdit,
     text: &'a str,
@@ -1534,16 +1534,18 @@ impl TextBox<'_> {
                 .map(|c| ui.text_width(c.encode_utf8(&mut buf), size, Weight::Regular))
                 .sum::<f32>()
         };
+        let mark_h = size * CARET_HEIGHT;
+        let mark_y = rect.y + (rect.h - mark_h) / 2.0;
         if let Some((from, to)) = self.edit.selection() {
             let start = prefix(ui, self.text, from);
             let end = prefix(ui, self.text, to);
             let fill = alpha(palette.accent, 0.4);
-            ui.rect(x + start, ty, end - start, line, fill, 1.0);
+            ui.rect(x + start, mark_y, end - start, mark_h, fill, 1.0);
         }
         ui.text(x, ty, self.text, size, Weight::Regular, rgb(TEXT));
         if self.caret {
             let caret = x + prefix(ui, self.text, self.edit.cursor());
-            ui.rect(caret, ty, 0.8, line, palette.accent, 0.0);
+            ui.rect(caret, mark_y, 0.8, mark_h, palette.accent, 0.0);
         }
     }
 }
@@ -2292,12 +2294,10 @@ impl ModMenu {
             locker_tab: 0,
             locker_preview: None,
             sky_preview: None,
-            float_capes: Vec::new(),
             float_hats: Vec::new(),
             locker_hat: None,
             preview_hat: None,
             cape_clock: 0.0,
-            cape_hover: Vec::new(),
             drawer_pinned: false,
             drawer_hover: false,
             rail: Rect::new(0.0, 0.0, 0.0, 0.0),
@@ -2394,10 +2394,6 @@ impl ModMenu {
 
     pub fn set_locker_tab(&mut self, tab: usize) {
         self.locker_tab = tab;
-    }
-
-    pub fn floating_capes(&self) -> &[FloatCape] {
-        &self.float_capes
     }
 
     pub fn locker_preview(&self) -> Option<LockerPreview> {
@@ -2911,7 +2907,7 @@ impl ModMenu {
                 self.tab_anim = approach(self.tab_anim, tab, dt / TAB_SECONDS);
                 self.locker_anim = approach(self.locker_anim, locker, dt / TAB_SECONDS);
                 self.peakstone_anim = approach(self.peakstone_anim, peakstone, dt / TAB_SECONDS);
-                self.step_cape_hover(dt);
+                self.step_menu_clock(dt);
                 if self.page == Page::Store && self.store_view == StoreView::Home {
                     self.store_slide_time += dt;
                     if self.store_slide_time >= shop::SLIDE_SECONDS {
@@ -4170,7 +4166,6 @@ impl ModMenu {
     ) -> Option<HealthPreview> {
         self.locker_preview = None;
         self.sky_preview = None;
-        self.float_capes.clear();
         self.float_hats.clear();
         self.preview_hat = None;
         if !self.open {
@@ -4633,7 +4628,7 @@ impl ModMenu {
         for (target, label) in sliders {
             ui.text(
                 panel.x + 8.0,
-                row + 1.0,
+                row + 1.5,
                 label,
                 4.6,
                 Weight::Regular,

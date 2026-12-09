@@ -128,7 +128,6 @@ impl SelfModel {
             .head_look(SELF_ID, angle_byte(player.head_yaw));
         self.entities
             .set_flags(SELF_ID, if player.sneaking { FLAG_SNEAKING } else { 0 });
-        self.animator.set_local(SELF_ID);
         self.animator.track(&self.entities);
         self.animator.advance(dt, &self.entities);
     }
