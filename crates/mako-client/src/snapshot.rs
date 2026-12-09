@@ -1997,6 +1997,8 @@ fn push_players(renderer: &mut Renderer, scene: &Scene, textured: bool) -> Resul
     Ok(())
 }
 
+const CAPE_SCENE_LIFT: f32 = 30.0;
+
 fn cape_scene(renderer: &mut Renderer, textured: bool) -> Result<()> {
     let cape = crate::cosmetics::CapeChoice::from_item("mako_beta")
         .unwrap_or_default()
@@ -2030,7 +2032,7 @@ fn cape_scene(renderer: &mut Renderer, textured: bool) -> Result<()> {
             cloth.tick(feet, yaw + turn, false);
         }
         let mut player = snapshot_player(
-            Vec3::new(x + dx, y, z + 4.0),
+            Vec3::new(x + dx, y + CAPE_SCENE_LIFT, z + 4.0),
             yaw,
             SkinModel::Classic,
             (None, slot),
@@ -3790,6 +3792,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         hud.border_warning = 0.8;
     }
     if scene.name == Some("players-cape") {
+        camera.position.y += CAPE_SCENE_LIFT;
         cape_scene(&mut renderer, textured)?;
     }
     if scene.name == Some("players-armour") {
