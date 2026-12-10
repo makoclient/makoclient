@@ -29,7 +29,7 @@ const GRAVITY: f64 = 0.08;
 const AIR_DRAG: f64 = 0.98;
 const AIR_FRICTION: f64 = 0.91;
 const JUMP_SPEED: f64 = 0.42;
-const FLOAT_SPEED: f64 = 0.05;
+const FLOAT_SPEED: f64 = 0.08;
 const VOID_DEPTH: f64 = 64.0;
 const TURN_SPEED: f32 = 25.0;
 
@@ -47,6 +47,10 @@ const KNOCKBACK_LIFT: f64 = 0.4;
 const MELEE_REACH: f64 = 1.7;
 const MELEE_HEIGHT: f64 = 1.6;
 const MELEE_COOLDOWN: u32 = 20;
+const MELEE_STOP: f64 = 0.9;
+const SWIM_SPEED: f64 = 0.1;
+const SEPARATION: f64 = 0.5;
+const SEPARATION_PUSH: f64 = 0.04;
 const MELEE_KNOCKBACK: f64 = 0.4;
 const SKELETON_KEEP_AWAY: f64 = 5.0;
 const CREEPER_TRIGGER: f64 = 3.0;
@@ -266,6 +270,7 @@ pub struct Mob {
     pub dying: Option<u32>,
     pub panic: u32,
     pub fuse: Option<u32>,
+    swim_to: Option<f64>,
     invulnerable: u32,
     last_damage: f32,
     stun: u32,
@@ -336,6 +341,7 @@ impl Mob {
             dying: None,
             panic: 0,
             fuse: None,
+            swim_to: None,
             invulnerable: 0,
             last_damage: 0.0,
             stun: 0,
@@ -499,7 +505,9 @@ impl Mob {
             self.velocity[axis] *= friction;
         }
         if in_liquid {
-            self.velocity[1] = self.velocity[1] * 0.8 + FLOAT_SPEED;
+            self.velocity[1] = self
+                .swim_to
+                .map_or(FLOAT_SPEED, |dy| (dy * 0.3).clamp(-SWIM_SPEED, SWIM_SPEED));
         } else {
             self.velocity[1] = (self.velocity[1] - GRAVITY) * AIR_DRAG;
         }
@@ -525,6 +533,7 @@ fn walking(yaw: f32, speed: f64) -> [f64; 2] {
 
 fn think(mob: &mut Mob, rng: &mut Rng, tick: &mut Tick<'_>) -> Option<[f64; 2]> {
     mob.cooldown = mob.cooldown.saturating_sub(1);
+    mob.swim_to = None;
     if mob.kind.hostile()
         && let Some(drive) = hunt(mob, tick)
     {
@@ -568,8 +577,10 @@ fn hunt(mob: &mut Mob, tick: &mut Tick<'_>) -> Option<Option<[f64; 2]>> {
         .min_by(|a, b| a.1.2.total_cmp(&b.1.2));
     let Some((player, (dx, dz, length))) = nearest else {
         mob.fuse = None;
+        mob.swim_to = None;
         return None;
     };
+    mob.swim_to = Some(player.position[1] - mob.position[1]);
     if length > 1.0e-6 {
         mob.yaw = turn(mob.yaw, yaw_toward(dx, dz), TURN_SPEED * 2.0);
     }
@@ -586,7 +597,12 @@ fn hunt(mob: &mut Mob, tick: &mut Tick<'_>) -> Option<Option<[f64; 2]>> {
                     knockback: MELEE_KNOCKBACK,
                 });
             }
-            Some(chase)
+            let level = dy > -1.0;
+            Some(if length < MELEE_STOP && level {
+                None
+            } else {
+                chase
+            })
         }
         MobKind::Skeleton => Some(if length > SKELETON_KEEP_AWAY {
             chase
@@ -856,7 +872,8 @@ impl Mobs {
             gone: Vec::new(),
         };
         let Self { list, rng, .. } = self;
-        for mob in list.iter_mut() {
+        let pushes = separations(list);
+        for (mob, push) in list.iter_mut().zip(pushes) {
             let near_player = players.iter().any(|player| {
                 (player.position[0] - mob.position[0]).abs() <= reach
                     && (player.position[2] - mob.position[2]).abs() <= reach
@@ -885,7 +902,11 @@ impl Mobs {
                 tick.gone.push(mob.id);
                 continue;
             }
-            let drive = think(mob, rng, &mut tick);
+            let drive = match (think(mob, rng, &mut tick), push) {
+                (Some(drive), push) => Some([drive[0] + push[0], drive[1] + push[1]]),
+                (None, push) if push != [0.0; 2] => Some(push),
+                (None, _) => None,
+            };
             if let Some(left) = mob.fuse {
                 if left <= 1 {
                     explode(mob, &mut tick);
@@ -1007,6 +1028,30 @@ impl Mobs {
         }
         payloads
     }
+}
+
+/// A small push away from other mobs standing almost on the same spot, so a
+/// crowd spreads out around its target instead of merging into one.
+fn separations(list: &[Mob]) -> Vec<[f64; 2]> {
+    list.iter()
+        .map(|mob| {
+            let mut push = [0.0; 2];
+            for other in list.iter().filter(|other| other.id != mob.id) {
+                let (dx, dz, length) = horizontal(other.position, mob.position);
+                if length < SEPARATION && (mob.position[1] - other.position[1]).abs() < 1.0 {
+                    let (ux, uz) = if length > 1.0e-6 {
+                        (dx / length, dz / length)
+                    } else {
+                        let angle = f64::from(mob.id) * 2.399;
+                        (angle.cos(), angle.sin())
+                    };
+                    push[0] += ux * SEPARATION_PUSH;
+                    push[1] += uz * SEPARATION_PUSH;
+                }
+            }
+            push
+        })
+        .collect()
 }
 
 fn despawns(mob: &Mob, players: &[PlayerTarget], day: bool, rng: &mut Rng) -> bool {
@@ -1565,5 +1610,149 @@ mod tests {
         let reach = cow.reach_from(eye);
         assert!((reach - (3.0 - 0.5 - 0.45)).abs() < 1.0e-6, "{reach}");
         assert_eq!(cow.reach_from([0.5, rig.ground + 0.5, 0.5]), 0.0);
+    }
+
+    const WATER: u32 = 11;
+
+    fn rig_with_water() -> Rig {
+        let mut rig = Rig::new();
+        rig.blocks = BlockRegistry::from_blocks_report(
+            br#"{
+            "minecraft:air": {"states": [{"id": 0, "default": true}]},
+            "minecraft:stone": {"states": [{"id": 1, "default": true}]},
+            "minecraft:grass_block": {"states": [{"id": 9, "default": true}]},
+            "minecraft:dirt": {"states": [{"id": 10, "default": true}]},
+            "minecraft:water": {"states": [{"id": 11, "default": true}]},
+            "minecraft:bedrock": {"states": [{"id": 85, "default": true}]}
+        }"#,
+        )
+        .unwrap();
+        rig
+    }
+
+    #[test]
+    fn a_zombie_dives_to_a_player_standing_under_water_and_hits() {
+        let mut rig = rig_with_water();
+        let g = rig.ground as i32;
+        for x in -6..=6 {
+            for z in -6..=6 {
+                for y in g..g + 3 {
+                    rig.world.set_block(x, y, z, WATER);
+                }
+            }
+        }
+        let payloads = rig
+            .mobs
+            .spawn(MobKind::Zombie, [4.5, rig.ground + 2.0, 0.5], 0.0);
+        assert!(!payloads.is_empty());
+        let target = [player(0.5, 0.5, rig.ground)];
+        let mut hits = 0;
+        for _ in 0..300 {
+            hits += rig.tick(&target, NIGHT, false).hits.len();
+        }
+        assert!(hits >= 3, "the zombie reaches the diver: {hits}");
+        let zombie = rig.mobs.iter().next().unwrap();
+        assert!(zombie.position[1] < rig.ground + 1.0, "{zombie:?}");
+    }
+
+    #[test]
+    fn passive_mobs_float_at_the_surface_instead_of_sinking_or_shooting_up() {
+        let mut rig = rig_with_water();
+        let g = rig.ground as i32;
+        for x in -6..=6 {
+            for z in -6..=6 {
+                for y in g..g + 3 {
+                    rig.world.set_block(x, y, z, WATER);
+                }
+            }
+        }
+        rig.mobs.spawn(MobKind::Cow, [0.5, rig.ground, 0.5], 0.0);
+        let near = [PlayerTarget {
+            vulnerable: false,
+            ..player(10.0, 0.5, rig.ground)
+        }];
+        for _ in 0..200 {
+            rig.tick(&near, DAY, false);
+            let cow = rig.mobs.iter().next().unwrap();
+            assert!(cow.position[1] <= rig.ground + 3.6, "{cow:?}");
+        }
+        let cow = rig.mobs.iter().next().unwrap();
+        assert!(cow.position[1] > rig.ground + 1.5, "{cow:?}");
+    }
+
+    #[test]
+    fn zombies_on_a_dune_come_down_to_the_player_and_hit() {
+        let mut rig = Rig::new();
+        let g = rig.ground as i32;
+        for x in 1..14 {
+            for z in -8..8 {
+                for y in g..g + 2 {
+                    rig.world.set_block(x, y, z, STONE);
+                }
+            }
+        }
+        for _ in 0..4 {
+            rig.mobs
+                .spawn(MobKind::Zombie, [8.5, rig.ground + 2.0, 0.5], 0.0);
+        }
+        let target = [player(0.5, 0.5, rig.ground)];
+        let mut hits = 0;
+        for _ in 0..400 {
+            hits += rig.tick(&target, NIGHT, false).hits.len();
+        }
+        assert!(hits >= 4, "{hits}");
+        for zombie in rig.mobs.iter() {
+            assert!(
+                (zombie.position[1] - rig.ground).abs() < 1.0e-6,
+                "{zombie:?}"
+            );
+            let distance = (zombie.position[0] - 0.5).hypot(zombie.position[2] - 0.5);
+            assert!(distance < 2.0, "{distance}");
+        }
+    }
+
+    #[test]
+    fn a_zombie_never_hits_through_two_blocks_of_height() {
+        let mut rig = Rig::new();
+        let g = rig.ground as i32;
+        for x in -4..=4 {
+            for z in -4..=4 {
+                for y in g..g + 2 {
+                    rig.world.set_block(x, y, z, STONE);
+                }
+            }
+        }
+        rig.mobs
+            .spawn(MobKind::Zombie, [0.5, rig.ground + 2.0, 1.5], 0.0);
+        let target = [player(0.5, 0.5, rig.ground)];
+        for _ in 0..20 {
+            let hits = rig.tick(&target, NIGHT, false).hits;
+            assert!(
+                hits.is_empty(),
+                "a zombie two blocks above cannot hit: {hits:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_crowd_of_zombies_spreads_out_around_the_player() {
+        let mut rig = Rig::new();
+        for i in 0..6 {
+            rig.mobs.spawn(
+                MobKind::Zombie,
+                [0.5, rig.ground, 6.0 + f64::from(i) * 0.01],
+                0.0,
+            );
+        }
+        let target = [player(0.5, 0.5, rig.ground)];
+        for _ in 0..200 {
+            rig.tick(&target, NIGHT, false);
+        }
+        let spots: Vec<[f64; 3]> = rig.mobs.iter().map(|mob| mob.position).collect();
+        for (i, a) in spots.iter().enumerate() {
+            for b in &spots[i + 1..] {
+                assert!((a[0] - b[0]).hypot(a[2] - b[2]) > 0.15, "{a:?} {b:?}");
+            }
+        }
     }
 }
