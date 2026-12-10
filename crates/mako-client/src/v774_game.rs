@@ -33,6 +33,7 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 use crate::game_options::GameOptions;
 use crate::keybinds::{Action, Bind};
 use crate::net::{Target, parse_uuid};
+use crate::v774_blocks::{self, block_screen};
 use crate::v774_chat::ChatOverlay;
 use crate::v774_controls::Controls;
 use crate::v774_crafting::{draw_table, menu_click, table_icons, table_open, table_slot_at};
@@ -52,6 +53,8 @@ use crate::v774_pause::{Pause, PauseAction};
 use crate::v774_player::{LocalPlayer, Outgoing};
 use crate::v774_sounds::Sounds;
 use crate::v774_worlds::{WorldAction, WorldScreen};
+use mako_protocol::v774::metadata::EntityDataValue;
+use mako_protocol::v774::metadata::clientbound::SetEntityData;
 
 mod entities;
 use entities::EntitiesV774Client;
@@ -61,6 +64,8 @@ pub(crate) const VERSION_ID: &str = "1.21.11";
 const ACTION_DROP_STACK: i32 = 3;
 const ACTION_DROP_ITEM: i32 = 4;
 const ACTION_SWAP_HANDS: i32 = 6;
+const ENTITY_POSE: u8 = 6;
+const POSE_SLEEPING: i32 = 2;
 const EYE_HEIGHT: f64 = 1.62;
 const FLY_SPEED: f32 = 10.0;
 const FAST_FLY_FACTOR: f32 = 4.0;
@@ -493,6 +498,8 @@ impl Game {
         let size = (width as f32 / scale, height as f32 / scale);
         let menu = if table_open(&self.world.inventory) {
             table_slot_at(logical, size.0, size.1)
+        } else if let Some(screen) = block_screen(&self.world.inventory) {
+            v774_blocks::slot_at(screen, logical, size.0, size.1)
         } else {
             inventory_slot_at(logical, size.0, size.1)
         };
@@ -507,6 +514,18 @@ impl Game {
             self.shift,
         );
         self.send(&packet, "a container click");
+    }
+
+    /// Lying down in a bed locks the controls until the server says the pose
+    /// is standing again.
+    fn apply_own_pose(&mut self, data: &SetEntityData) {
+        for entry in &data.entries {
+            if entry.index == ENTITY_POSE
+                && let EntityDataValue::Pose(pose) = entry.value
+            {
+                self.local.set_sleeping(pose == POSE_SLEEPING);
+            }
+        }
     }
 
     /// Leaves the inventory or crafting screen; the server hands the crafting
@@ -718,7 +737,9 @@ impl Game {
             }
             PlayEvent::OpenScreen(screen) => {
                 self.world.inventory.open_screen(&screen);
-                if table_open(&self.world.inventory) {
+                if table_open(&self.world.inventory)
+                    || block_screen(&self.world.inventory).is_some()
+                {
                     self.inventory_open = true;
                     self.creative = None;
                     self.set_grab(false);
@@ -773,6 +794,9 @@ impl Game {
             }
             PlayEvent::SetEntityData(p) => {
                 self.world.entities.apply_metadata(&p);
+                if p.entity_id == self.local.entity_id() {
+                    self.apply_own_pose(&p);
+                }
             }
             PlayEvent::SetEquipment(p) => {
                 self.world.entities.apply_equipment(&p);
@@ -1188,6 +1212,19 @@ impl Game {
                     &mut resolve,
                 )
             });
+            let block = block_screen(&self.world.inventory)
+                .filter(|_| self.inventory_open)
+                .map(|screen| {
+                    let icons = v774_blocks::icons(
+                        screen,
+                        &self.world.inventory,
+                        &self.world.registries,
+                        &self.assets.items,
+                        &mut resolve,
+                    );
+                    let progress = v774_blocks::furnace_progress(&self.world.inventory);
+                    (screen, icons, progress)
+                });
             self.hud.advance(dt, &input);
             self.death.advance(dt);
             let (width, height) = gfx.renderer.size();
@@ -1219,9 +1256,12 @@ impl Game {
                         &icons[MENU_HOTBAR_FIRST..MENU_HOTBAR_END],
                         carried,
                     ),
-                    None => match &table {
-                        Some(table) => draw_table(ui, table, carried, mouse),
-                        None => draw_inventory(ui, &icons, carried, mouse),
+                    None => match (&table, &block) {
+                        (Some(table), _) => draw_table(ui, table, carried, mouse),
+                        (None, Some((screen, block_icons, progress))) => {
+                            v774_blocks::draw(ui, *screen, block_icons, carried, mouse, *progress);
+                        }
+                        (None, None) => draw_inventory(ui, &icons, carried, mouse),
                     },
                 }
             }
@@ -1519,6 +1559,9 @@ impl Game {
         if !pressed {
             if action == Action::Attack && !self.freecam {
                 self.local.release_attack(&mut self.outgoing);
+            }
+            if action == Action::Use && !self.freecam {
+                self.local.release_use(&mut self.outgoing);
             }
             return;
         }

@@ -13,6 +13,7 @@ use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::play::clientbound::{self as play_cb, BlockUpdate, KeepAlive};
 use mako_world_v774::{BlockState, menu_index_to_player_inventory_slot};
 
+use super::containers::{BlockEntities, property, with_property};
 use super::items::{ItemDrop, ItemEntities};
 use super::registries::{self, item_blocks};
 use super::save::{ItemPatch, PlayerDataV774, SaveTarget, SavedItemV774, SavedSlotV774};
@@ -275,6 +276,7 @@ fn player_data(game_mode: GameMode, target: &SaveTarget, session: &Session) -> P
         pitch: session.pitch(),
     });
     data.selected = i64::from(session.inventory().held_slot);
+    data.spawn = session.bed_spawn().map(|bed| [bed.x, bed.y, bed.z]);
     for (menu, slot) in session.inventory().player_slots.iter().enumerate() {
         if slot.is_empty() {
             continue;
@@ -554,6 +556,7 @@ impl State {
                         .is_some_and(|p| p.session.phase() == Phase::Play);
                 self.broadcast(&out.broadcast);
                 self.spawn_drops(std::mem::take(&mut out.drops));
+                self.apply_time(out.time_of_day);
                 if let Some(peer) = self.peers.get(&id) {
                     for payload in out.own {
                         if peer.tx.send(payload).is_err() {
@@ -569,6 +572,64 @@ impl State {
             Err(_) => {
                 self.peers.remove(&id);
             }
+        }
+    }
+
+    /// A night's sleep moved the clock: every player gets the new time.
+    fn apply_time(&mut self, time_of_day: Option<i64>) {
+        let Some(time_of_day) = time_of_day else {
+            return;
+        };
+        self.time_of_day = time_of_day;
+        for peer in self.peers.values_mut() {
+            peer.session.set_time(self.world_age, time_of_day);
+        }
+        if let Ok(payload) = (play_cb::UpdateTime {
+            world_age: self.world_age,
+            time_of_day,
+            tick_day_time: true,
+        })
+        .encode()
+        {
+            self.broadcast(&[payload]);
+        }
+    }
+
+    /// Runs the furnaces and shows the ones that lit up or went out.
+    fn tick_furnaces(&mut self) {
+        let changes = self
+            .world
+            .entities
+            .tick_furnaces(&self.config.recipes, &self.config.items);
+        let mut payloads = Vec::new();
+        for (pos, lit) in changes {
+            let Some(state) = self.world.block(pos.x, pos.y, pos.z) else {
+                continue;
+            };
+            let blocks = &self.config.blocks;
+            if blocks.short_name(state) != Some(super::containers::FURNACE)
+                || property(blocks, state, "lit") == Some(if lit { "true" } else { "false" })
+            {
+                continue;
+            }
+            let Some(next) =
+                with_property(blocks, state, "lit", if lit { "true" } else { "false" })
+            else {
+                continue;
+            };
+            if self.world.set_block(pos.x, pos.y, pos.z, next) {
+                payloads.extend(
+                    (BlockUpdate {
+                        location: pos,
+                        block_state: next as i32,
+                    })
+                    .encode()
+                    .ok(),
+                );
+            }
+        }
+        if !payloads.is_empty() {
+            self.broadcast(&payloads);
         }
     }
 
@@ -627,6 +688,10 @@ impl State {
             first_error.get_or_insert(error);
         }
         if let Err(error) = target.write_item_entities(&self.items.to_saved(&self.config.items)) {
+            first_error.get_or_insert(error);
+        }
+        let block_entities = self.world.entities.to_saved(&self.config.items);
+        if let Err(error) = target.write_block_entities(&block_entities) {
             first_error.get_or_insert(error);
         }
         target.meta.time_of_day = self.time_of_day;
@@ -703,6 +768,7 @@ impl State {
                 }
             }
         }
+        self.tick_furnaces();
         self.tick_entities();
         self.tick_items();
         if self.tick.is_multiple_of(KEEP_ALIVE_TICKS)
@@ -716,9 +782,12 @@ impl State {
         let mut sends: Vec<(u64, Vec<Vec<u8>>)> = Vec::new();
         let mut broadcasts = Vec::new();
         let mut drops = Vec::new();
+        let mut time_of_day = None;
         for (id, peer) in &mut self.peers {
             let mut out = Output::default();
-            if peer.session.tick(&mut out).is_err() {
+            if peer.session.tick(&mut out).is_err()
+                || peer.session.world_tick(&mut self.world, &mut out).is_err()
+            {
                 continue;
             }
             if !out.own.is_empty() {
@@ -726,6 +795,7 @@ impl State {
             }
             broadcasts.extend(out.broadcast);
             drops.extend(out.drops);
+            time_of_day = out.time_of_day.or(time_of_day);
         }
         for (id, payloads) in sends {
             if let Some(peer) = self.peers.get(&id) {
@@ -736,6 +806,7 @@ impl State {
         }
         self.broadcast(&broadcasts);
         self.spawn_drops(drops);
+        self.apply_time(time_of_day);
         if self.tick.is_multiple_of(AUTOSAVE_TICKS) && self.save.is_some() {
             let result = self.save_world();
             self.record_save_result(result);
@@ -781,9 +852,12 @@ impl State {
 fn thread_main(
     rx: Receiver<Inbound>,
     config: ServerConfig,
-    world: ServerWorld,
+    mut world: ServerWorld,
     save: Option<SaveTarget>,
 ) -> Option<SaveError> {
+    if let Some(target) = &save {
+        world.entities = BlockEntities::restore(&target.block_entities, &config.items);
+    }
     let items = save.as_ref().map_or_else(ItemEntities::new, |target| {
         ItemEntities::restore(&target.item_entities, &config.items)
     });

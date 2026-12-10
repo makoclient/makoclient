@@ -12,11 +12,32 @@ use crate::registry::{ItemRegistry, RegistryLookups};
 pub const PLAYER_MENU_SLOTS: usize = 46;
 /// The menu type of a crafting table in the `minecraft:menu` registry.
 pub const MENU_CRAFTING: i32 = 12;
+/// The menu type of a chest: three rows of nine slots.
+pub const MENU_GENERIC_9X3: i32 = 2;
+/// The menu type of a furnace.
+pub const MENU_FURNACE: i32 = 14;
+/// Menu slots a chest has before the player's storage.
+pub const CHEST_MENU_SLOTS: usize = 27;
+/// Menu slots a furnace has before the player's storage: input, fuel, output.
+pub const FURNACE_MENU_SLOTS: usize = 3;
 /// Slots of a crafting table menu: result, 3x3 grid, then the player's 36 storage slots.
 pub const CRAFTING_TABLE_SLOTS: usize = 46;
 /// Menu slots before the player's storage in a crafting table menu.
 pub const CRAFTING_TABLE_CRAFT_SLOTS: usize = 10;
 
+/// Menu slots before the player's storage in the menu of type `kind`, for the
+/// menus that share the player's storage slots.
+pub const fn menu_own_slots(kind: i32) -> Option<usize> {
+    match kind {
+        MENU_CRAFTING => Some(CRAFTING_TABLE_CRAFT_SLOTS),
+        MENU_GENERIC_9X3 => Some(CHEST_MENU_SLOTS),
+        MENU_FURNACE => Some(FURNACE_MENU_SLOTS),
+        _ => None,
+    }
+}
+
+const STORAGE_SLOTS: usize = 36;
+const PLAYER_STORAGE_FIRST: usize = 9;
 const HOTBAR_START: usize = 36;
 const OFFHAND_SLOT: usize = 45;
 const MENU_FIRST_STORAGE: i16 = 5;
@@ -186,8 +207,8 @@ impl InventoryState {
             open.state_id = p.state_id;
             open.slots = p.items.clone();
             self.cursor = p.carried_item.clone();
-            for index in CRAFTING_TABLE_CRAFT_SLOTS..CRAFTING_TABLE_SLOTS {
-                self.mirror_table_slot(index);
+            for index in 0..MAX_CONTAINER_SLOTS {
+                self.mirror_storage_slot(index);
             }
             return true;
         }
@@ -231,27 +252,26 @@ impl InventoryState {
             }
             open.state_id = p.state_id;
             open.slots[idx] = p.item.clone();
-            self.mirror_table_slot(idx);
+            self.mirror_storage_slot(idx);
             return true;
         }
         false
     }
 
-    /// A crafting table menu shares the player's storage slots: they sit in
-    /// menu slots 10 and up, one above the player menu index.
-    fn mirror_table_slot(&mut self, index: usize) {
-        if !(CRAFTING_TABLE_CRAFT_SLOTS..CRAFTING_TABLE_SLOTS).contains(&index) {
-            return;
-        }
-        let Some(open) = self
-            .open_container
-            .as_ref()
-            .filter(|open| open.kind == MENU_CRAFTING)
-        else {
+    /// A block menu shares the player's storage slots: they follow the
+    /// menu's own slots, so menu slot `own + n` is player menu slot `9 + n`.
+    fn mirror_storage_slot(&mut self, index: usize) {
+        let Some(open) = &self.open_container else {
             return;
         };
+        let Some(own) = menu_own_slots(open.kind) else {
+            return;
+        };
+        if !(own..own + STORAGE_SLOTS).contains(&index) {
+            return;
+        }
         if let Some(slot) = open.slots.get(index) {
-            self.player_slots[index - 1] = slot.clone();
+            self.player_slots[index - own + PLAYER_STORAGE_FIRST] = slot.clone();
         }
     }
 

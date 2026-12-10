@@ -85,17 +85,20 @@ pub fn open_world(folder: &str, config: HostConfig) -> Result<Hosted> {
 
 pub fn start(config: HostConfig) -> Result<Hosted> {
     let (flat, server_config) = match read_registries() {
-        Some((blocks, items)) => (
-            FlatBlocks::from_registry(&blocks),
-            ServerConfig {
-                item_blocks: items
-                    .as_ref()
-                    .map(|items| item_blocks(items, &blocks))
-                    .unwrap_or_default(),
-                recipes: Arc::new(items.as_ref().map_or_else(RecipeBook::empty, read_recipes)),
-                ..ServerConfig::default()
-            },
-        ),
+        Some((blocks, items)) => {
+            let items = Arc::new(items.unwrap_or_else(ItemRegistry::empty));
+            let blocks = Arc::new(blocks);
+            (
+                FlatBlocks::from_registry(&blocks),
+                ServerConfig {
+                    item_blocks: item_blocks(&items, &blocks),
+                    recipes: Arc::new(read_recipes(&items)),
+                    items,
+                    blocks,
+                    ..ServerConfig::default()
+                },
+            )
+        }
         None => {
             log::warn!("no 1.21.11 reports found; the world uses default block ids");
             (FlatBlocks::default(), ServerConfig::default())

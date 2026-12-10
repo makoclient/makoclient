@@ -122,8 +122,8 @@ pub fn menu_click(
     shift: bool,
 ) -> ContainerClick {
     let (container_id, state_id, table) = match &inventory.open_container {
-        Some(open) if open.kind == MENU_CRAFTING => (open.id, open.state_id, true),
-        _ => (0, inventory.player_state_id, false),
+        Some(open) => (open.id, open.state_id, true),
+        None => (0, inventory.player_state_id, false),
     };
     let mut changed_slots = Vec::new();
     if !shift && !table && slot >= FIRST_CLICKABLE_PLAYER_SLOT {

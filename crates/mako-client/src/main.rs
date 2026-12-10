@@ -134,6 +134,7 @@ mod trade_ui;
 mod turn_trace;
 mod ui_style;
 mod unicode_font;
+mod v774_blocks;
 mod v774_chat;
 mod v774_controls;
 mod v774_crafting;

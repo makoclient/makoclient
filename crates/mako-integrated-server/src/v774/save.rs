@@ -16,12 +16,19 @@ use crate::save::{now_ms, write_atomic};
 pub const FORMAT_VERSION: u32 = 1;
 pub const PLAYER_FORMAT: u32 = 1;
 pub const ENTITY_FORMAT: u32 = 1;
+pub const BLOCK_ENTITY_FORMAT: u32 = 1;
 
 const META_FILE: &str = "world.json";
 const CHUNK_FILE: &str = "chunks.bin";
 const PLAYER_DIR: &str = "players";
 const LOCK_FILE: &str = "session.lock";
 const ENTITY_FILE: &str = "entities.json";
+const BLOCK_ENTITY_FILE: &str = "block_entities.json";
+const MAX_BLOCK_ENTITY_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_SAVED_BLOCK_ENTITIES: usize = 65_536;
+const MAX_BLOCK_COORDINATE: i32 = 30_000_000;
+const MAX_BLOCK_HEIGHT: i32 = 4096;
+const MAX_FURNACE_TICKS: i64 = 1_000_000;
 const MAX_ENTITY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SAVED_ITEM_ENTITIES: usize = 4096;
 const MAGIC: &[u8; 4] = b"M774";
@@ -157,6 +164,9 @@ pub struct PlayerDataV774 {
     pub selected: i64,
     #[serde(default)]
     pub inventory: Vec<SavedSlotV774>,
+    /// The bed the player respawns at.
+    #[serde(default)]
+    pub spawn: Option<[i32; 3]>,
 }
 
 impl Default for PlayerDataV774 {
@@ -174,6 +184,7 @@ impl PlayerDataV774 {
             position: None,
             selected: 0,
             inventory: Vec::new(),
+            spawn: None,
         }
     }
 
@@ -190,6 +201,12 @@ impl PlayerDataV774 {
         }
         if !(0..9).contains(&self.selected) {
             return Err(SaveError::damaged(WHAT, "the selected slot is not valid"));
+        }
+        if self
+            .spawn
+            .is_some_and(|[x, y, z]| !valid_block_position(x, y, z))
+        {
+            return Err(SaveError::damaged(WHAT, "the respawn point is not valid"));
         }
         Ok(())
     }
@@ -220,6 +237,56 @@ impl SavedItemEntityV774 {
             && self.stack.is_valid()
             && self.stack.patch.version == ENTITY_FORMAT
     }
+}
+
+fn valid_block_position(x: i32, y: i32, z: i32) -> bool {
+    x.abs() <= MAX_BLOCK_COORDINATE
+        && z.abs() <= MAX_BLOCK_COORDINATE
+        && y.abs() <= MAX_BLOCK_HEIGHT
+}
+
+/// The contents of a chest or furnace.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedBlockEntityV774 {
+    pub position: [i32; 3],
+    pub kind: String,
+    #[serde(default)]
+    pub slots: Vec<SavedSlotV774>,
+    #[serde(default)]
+    pub burn_left: i64,
+    #[serde(default)]
+    pub burn_total: i64,
+    #[serde(default)]
+    pub cook: i64,
+    #[serde(default)]
+    pub cook_total: i64,
+}
+
+impl SavedBlockEntityV774 {
+    fn is_valid(&self) -> bool {
+        let slot_count = match self.kind.as_str() {
+            "chest" => 27,
+            "furnace" => 3,
+            _ => return false,
+        };
+        let [x, y, z] = self.position;
+        valid_block_position(x, y, z)
+            && self.slots.len() <= slot_count
+            && self.slots.iter().all(|slot| {
+                (0..slot_count as i64).contains(&slot.slot)
+                    && slot.stack.is_valid()
+                    && slot.stack.patch.version == BLOCK_ENTITY_FORMAT
+            })
+            && [self.burn_left, self.burn_total, self.cook, self.cook_total]
+                .iter()
+                .all(|ticks| (0..=MAX_FURNACE_TICKS).contains(ticks))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct BlockEntityFileV774 {
+    format: u32,
+    entities: Vec<SavedBlockEntityV774>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -546,6 +613,7 @@ pub struct SaveTarget {
     pub meta: WorldMetaV774,
     pub chunks: ChunkStoreV774,
     pub item_entities: Vec<SavedItemEntityV774>,
+    pub block_entities: Vec<SavedBlockEntityV774>,
     pub blocks: Arc<BlockRegistry>,
     pub items: Arc<ItemRegistry>,
     _lock: SaveLock,
@@ -592,6 +660,31 @@ impl SaveTarget {
 
     pub fn write_item_entities(&self, items: &[SavedItemEntityV774]) -> Result<(), SaveError> {
         write_item_entities(&self.dir, items)
+    }
+
+    pub fn write_block_entities(&self, entities: &[SavedBlockEntityV774]) -> Result<(), SaveError> {
+        write_block_entities(&self.dir, entities)
+    }
+}
+
+/// A damaged block entity file is kept as `block_entities.json.damaged` and
+/// the world opens with empty chests and furnaces.
+fn load_block_entities(dir: &Path) -> Vec<SavedBlockEntityV774> {
+    match read_block_entities(dir) {
+        Ok(entities) => entities,
+        Err(error) => {
+            let path = dir.join(BLOCK_ENTITY_FILE);
+            let aside = path.with_extension("json.damaged");
+            log::error!(
+                "block entity file {} is damaged ({error}); keeping it as {}",
+                path.display(),
+                aside.display()
+            );
+            if let Err(error) = fs::rename(&path, &aside) {
+                log::error!("cannot move the damaged block entity file aside: {error}");
+            }
+            Vec::new()
+        }
     }
 }
 
@@ -730,11 +823,13 @@ impl SavesV774 {
         let chunks = read_chunks(&dir, &blocks)?;
         let lock = SaveLock::acquire(&dir)?;
         let item_entities = load_item_entities(&dir);
+        let block_entities = load_block_entities(&dir);
         Ok(SaveTarget {
             dir,
             meta,
             chunks,
             item_entities,
+            block_entities,
             blocks,
             items,
             _lock: lock,
@@ -902,6 +997,69 @@ pub fn write_item_entities(dir: &Path, items: &[SavedItemEntityV774]) -> Result<
     })
     .map_err(|_| SaveError::damaged("entity file", "it cannot be written"))?;
     write_atomic(&path, &bytes, "entity file")
+}
+
+pub fn read_block_entities(dir: &Path) -> Result<Vec<SavedBlockEntityV774>, SaveError> {
+    const WHAT: &str = "block entity file";
+    let file = match fs::File::open(dir.join(BLOCK_ENTITY_FILE)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(SaveError::io(WHAT)(error)),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_BLOCK_ENTITY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(SaveError::io(WHAT))?;
+    if bytes.len() as u64 > MAX_BLOCK_ENTITY_BYTES {
+        return Err(SaveError::damaged(WHAT, "it is too large"));
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        format: u32,
+    }
+    let header: Header = serde_json::from_slice(&bytes)
+        .map_err(|_| SaveError::damaged(WHAT, "it cannot be read"))?;
+    if header.format > BLOCK_ENTITY_FORMAT {
+        return Err(SaveError::Newer {
+            what: WHAT,
+            found: header.format,
+        });
+    }
+    if header.format != BLOCK_ENTITY_FORMAT {
+        return Err(SaveError::Unknown {
+            what: WHAT,
+            found: header.format,
+        });
+    }
+    let file: BlockEntityFileV774 = serde_json::from_slice(&bytes)
+        .map_err(|_| SaveError::damaged(WHAT, "it cannot be read"))?;
+    if file.entities.len() > MAX_SAVED_BLOCK_ENTITIES {
+        return Err(SaveError::damaged(WHAT, "too many block entities"));
+    }
+    let mut entities = file.entities;
+    entities.retain(SavedBlockEntityV774::is_valid);
+    Ok(entities)
+}
+
+pub fn write_block_entities(
+    dir: &Path,
+    entities: &[SavedBlockEntityV774],
+) -> Result<(), SaveError> {
+    let path = dir.join(BLOCK_ENTITY_FILE);
+    if entities.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(SaveError::io("block entity file")(error))
+            }
+            _ => Ok(()),
+        };
+    }
+    let bytes = serde_json::to_vec(&BlockEntityFileV774 {
+        format: BLOCK_ENTITY_FORMAT,
+        entities: entities.to_vec(),
+    })
+    .map_err(|_| SaveError::damaged("block entity file", "it cannot be written"))?;
+    write_atomic(&path, &bytes, "block entity file")
 }
 
 pub fn read_chunks(dir: &Path, registry: &BlockRegistry) -> Result<ChunkStoreV774, SaveError> {

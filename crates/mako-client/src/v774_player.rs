@@ -36,6 +36,7 @@ const ABILITY_FLYING: i8 = 1 << 1;
 const ABILITY_MAY_FLY: i8 = 1 << 2;
 const ABILITY_INSTABUILD: i8 = 1 << 3;
 // Player Command actions since 1.21.6 (sneaking moved into Player Input).
+const COMMAND_LEAVE_BED: i32 = 0;
 const COMMAND_START_SPRINTING: i32 = 1;
 const COMMAND_STOP_SPRINTING: i32 = 2;
 // Entity data indices of the player's own entity (Entity, then Player).
@@ -227,6 +228,8 @@ pub struct LocalPlayer {
     frozen_ticks: i32,
     eyes_in_water: bool,
     status: BTreeMap<i32, ActiveEffect>,
+    sleeping: bool,
+    leave_bed_sent: bool,
 }
 
 impl LocalPlayer {
@@ -258,6 +261,8 @@ impl LocalPlayer {
             frozen_ticks: 0,
             eyes_in_water: false,
             status: BTreeMap::new(),
+            sleeping: false,
+            leave_bed_sent: false,
         }
     }
 
@@ -700,6 +705,21 @@ impl LocalPlayer {
         self.interact(packets, out);
     }
 
+    /// The use button was let go: the server stops a meal.
+    pub fn release_use(&mut self, out: &mut Vec<Outgoing>) {
+        if self.dead {
+            return;
+        }
+        out.push(Outgoing::Interact(self.interactor.release_use()));
+    }
+
+    /// The server changed the player's pose: lying down in a bed locks the
+    /// controls until the player gets up.
+    pub fn set_sleeping(&mut self, sleeping: bool) {
+        self.sleeping = sleeping;
+        self.leave_bed_sent = false;
+    }
+
     pub fn select_slot(&mut self, slot: i16, out: &mut Vec<Outgoing>) {
         if self.dead {
             return;
@@ -723,7 +743,20 @@ impl LocalPlayer {
         // While dead the keyboard belongs to the death screen: movement input
         // reads as zero and the body stays where it died. The physics tick
         // and its packets keep their usual cadence; the server ignores them.
-        let input = if self.dead { Input::default() } else { input };
+        let wants_up = self.sleeping && input.shift;
+        let input = if self.dead || self.sleeping {
+            Input::default()
+        } else {
+            input
+        };
+        if wants_up && !self.leave_bed_sent {
+            self.leave_bed_sent = true;
+            out.push(Outgoing::PlayerCommand(PlayerCommand {
+                entity_id: self.entity_id,
+                action: COMMAND_LEAVE_BED,
+                jump_boost: 0,
+            }));
+        }
         self.clock += dt;
         let mut ticks = 0;
         while self.clock >= TICK_SECONDS {

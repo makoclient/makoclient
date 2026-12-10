@@ -1,7 +1,8 @@
-//! Crafting recipes read at runtime from the player's own game data: the
-//! shaped and shapeless crafting recipes of the data pack and the item tags
-//! their ingredients name. Special recipes (dyeing, fireworks, banners and so
-//! on) are not loaded. Nothing from the game data is stored in the repository.
+//! Crafting and smelting recipes read at runtime from the player's own game
+//! data: the shaped and shapeless crafting recipes and the furnace recipes of
+//! the data pack, and the item tags their ingredients name. Special recipes
+//! (dyeing, fireworks, banners and so on) are not loaded. Nothing from the
+//! game data is stored in the repository.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,6 +12,9 @@ use serde::Deserialize;
 
 const RECIPE_SHAPED: &str = "minecraft:crafting_shaped";
 const RECIPE_SHAPELESS: &str = "minecraft:crafting_shapeless";
+const RECIPE_SMELTING: &str = "minecraft:smelting";
+const DEFAULT_COOK_TICKS: i32 = 200;
+const MAX_COOK_TICKS: i32 = 72_000;
 const MAX_TAG_DEPTH: u32 = 8;
 const MAX_PATTERN: usize = 3;
 const MAX_INGREDIENTS: usize = 9;
@@ -45,6 +49,8 @@ struct RawRecipe {
     key: HashMap<String, RawIngredient>,
     #[serde(default)]
     ingredients: Vec<RawIngredient>,
+    ingredient: Option<RawIngredient>,
+    cookingtime: Option<i32>,
     result: Option<RawResult>,
 }
 
@@ -95,9 +101,24 @@ pub struct Crafted {
     pub count: i32,
 }
 
+/// What a furnace makes from one input item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Smelted {
+    pub item_id: i32,
+    pub count: i32,
+    pub cook_ticks: i32,
+}
+
+#[derive(Debug, Clone)]
+struct Smelting {
+    ingredient: Ingredient,
+    result: Smelted,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RecipeBook {
     recipes: Vec<Recipe>,
+    smelting: Vec<Smelting>,
 }
 
 struct Resolver<'a> {
@@ -176,6 +197,25 @@ impl Resolver<'_> {
             shape,
             item_id,
             count: result.count,
+        })
+    }
+
+    fn smelting(&mut self, raw: RawRecipe) -> Option<Smelting> {
+        let result = raw.result?;
+        if result.components.is_some() || !(1..=MAX_RESULT_COUNT).contains(&result.count) {
+            return None;
+        }
+        let cook_ticks = raw.cookingtime.unwrap_or(DEFAULT_COOK_TICKS);
+        if !(1..=MAX_COOK_TICKS).contains(&cook_ticks) {
+            return None;
+        }
+        Some(Smelting {
+            ingredient: self.ingredient(raw.ingredient.as_ref()?)?,
+            result: Smelted {
+                item_id: i32::from(self.items.index(&result.id)?),
+                count: result.count,
+                cook_ticks,
+            },
         })
     }
 
@@ -312,13 +352,27 @@ impl RecipeBook {
             read_tag,
             tags: HashMap::new(),
         };
-        let recipes = recipe_files
+        let mut recipes = Vec::new();
+        let mut smelting = Vec::new();
+        for raw in recipe_files
             .iter()
             .filter_map(|bytes| serde_json::from_slice::<RawRecipe>(bytes).ok())
-            .filter(|raw| raw.kind == RECIPE_SHAPED || raw.kind == RECIPE_SHAPELESS)
-            .filter_map(|raw| resolver.recipe(raw))
-            .collect();
-        Self { recipes }
+        {
+            match raw.kind.as_str() {
+                RECIPE_SHAPED | RECIPE_SHAPELESS => recipes.extend(resolver.recipe(raw)),
+                RECIPE_SMELTING => smelting.extend(resolver.smelting(raw)),
+                _ => {}
+            }
+        }
+        Self { recipes, smelting }
+    }
+
+    /// What a furnace makes from `item_id`, if it smelts.
+    pub fn smelt(&self, item_id: i32) -> Option<Smelted> {
+        self.smelting
+            .iter()
+            .find(|recipe| recipe.ingredient.accepts(item_id))
+            .map(|recipe| recipe.result)
     }
 
     pub fn len(&self) -> usize {
@@ -582,5 +636,49 @@ mod tests {
         );
         assert_eq!(crafted(&RecipeBook::empty(), &[plank], 1), None);
         assert_eq!(crafted(&book, &[], 0), None);
+    }
+
+    #[test]
+    fn smelting_recipes_map_one_input_to_a_result_and_a_cook_time() {
+        let items = items();
+        let log = id(&items, "minecraft:oak_log");
+        let charcoal = id(&items, "minecraft:charcoal");
+        let plain = r#"{"type":"minecraft:smelting","ingredient":"minecraft:oak_log","result":{"id":"minecraft:charcoal"}}"#;
+        let quick = r###"{"type":"minecraft:smelting","cookingtime":100,"ingredient":"#minecraft:planks","result":{"id":"minecraft:coal","count":2}}"###;
+        let blasting = r#"{"type":"minecraft:blasting","ingredient":"minecraft:flint","result":{"id":"minecraft:diamond"}}"#;
+        let book = book(&[plain, quick, blasting]);
+        assert_eq!(
+            book.smelt(log),
+            Some(Smelted {
+                item_id: charcoal,
+                count: 1,
+                cook_ticks: 200
+            })
+        );
+        assert_eq!(
+            book.smelt(id(&items, "minecraft:birch_planks")),
+            Some(Smelted {
+                item_id: id(&items, "minecraft:coal"),
+                count: 2,
+                cook_ticks: 100
+            })
+        );
+        assert_eq!(
+            book.smelt(id(&items, "minecraft:flint")),
+            None,
+            "blast furnace only"
+        );
+        assert_eq!(book.smelt(id(&items, "minecraft:coal")), None);
+        assert_eq!(book.len(), 0, "smelting recipes are not crafting recipes");
+    }
+
+    #[test]
+    fn broken_smelting_recipes_are_skipped() {
+        let items = items();
+        let no_input = r#"{"type":"minecraft:smelting","result":{"id":"minecraft:charcoal"}}"#;
+        let zero_time = r#"{"type":"minecraft:smelting","cookingtime":0,"ingredient":"minecraft:oak_log","result":{"id":"minecraft:charcoal"}}"#;
+        let unknown = r#"{"type":"minecraft:smelting","ingredient":"minecraft:oak_log","result":{"id":"minecraft:nothing"}}"#;
+        let book = book(&[no_input, zero_time, unknown]);
+        assert_eq!(book.smelt(id(&items, "minecraft:oak_log")), None);
     }
 }

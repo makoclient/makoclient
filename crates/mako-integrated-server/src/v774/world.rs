@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 
+use super::containers::BlockEntities;
 use mako_protocol::codec::{write_i16, write_i64, write_u8, write_var_int};
 use mako_protocol::v774::chunk::{ChunkData, LIGHT_ARRAY_BYTES, LightData, SECTION_BLOCKS};
 use mako_world_v774::{AIR, BlockRegistry, BlockRenderClass, BlockState, Dimension, Section};
@@ -398,14 +399,29 @@ fn light_data(dimension: Dimension, mut sky: Vec<Vec<u8>>) -> LightData {
     }
 }
 
-pub enum ServerWorld {
+enum WorldKind {
     Flat(FlatWorld),
     Generated(super::terrain::TerrainWorld),
 }
 
+pub struct ServerWorld {
+    kind: WorldKind,
+    pub entities: BlockEntities,
+}
+
 impl ServerWorld {
+    fn new(kind: WorldKind) -> Self {
+        Self {
+            kind,
+            entities: BlockEntities::default(),
+        }
+    }
+
     pub fn flat(dimension: Dimension, blocks: FlatBlocks) -> Self {
-        Self::Flat(FlatWorld::new(dimension, blocks.classic_layers()))
+        Self::new(WorldKind::Flat(FlatWorld::new(
+            dimension,
+            blocks.classic_layers(),
+        )))
     }
 
     pub fn generated(
@@ -413,11 +429,13 @@ impl ServerWorld {
         blocks: super::terrain::TerrainBlocks,
         seed: i64,
     ) -> Self {
-        Self::Generated(super::terrain::TerrainWorld::new(dimension, blocks, seed))
+        Self::new(WorldKind::Generated(super::terrain::TerrainWorld::new(
+            dimension, blocks, seed,
+        )))
     }
 
     pub fn is_flat(&self) -> bool {
-        matches!(self, Self::Flat(_))
+        matches!(self.kind, WorldKind::Flat(_))
     }
 
     /// Fresh sky light for one chunk column, sent after a block change.
@@ -435,81 +453,81 @@ impl ServerWorld {
     }
 
     pub fn set_light_opacity(&mut self, opacity: LightOpacity) {
-        match self {
-            Self::Flat(world) => world.set_light_opacity(opacity),
-            Self::Generated(world) => world.set_light_opacity(opacity),
+        match &mut self.kind {
+            WorldKind::Flat(world) => world.set_light_opacity(opacity),
+            WorldKind::Generated(world) => world.set_light_opacity(opacity),
         }
     }
 
     pub fn dimension(&self) -> Dimension {
-        match self {
-            Self::Flat(world) => world.dimension(),
-            Self::Generated(world) => world.dimension(),
+        match &self.kind {
+            WorldKind::Flat(world) => world.dimension(),
+            WorldKind::Generated(world) => world.dimension(),
         }
     }
 
     pub fn surface_y(&self) -> i32 {
-        match self {
-            Self::Flat(world) => world.surface_y(),
-            Self::Generated(world) => world.surface_y(),
+        match &self.kind {
+            WorldKind::Flat(world) => world.surface_y(),
+            WorldKind::Generated(world) => world.surface_y(),
         }
     }
 
     /// Where players appear: feet position in the middle of the spawn block.
     pub fn spawn_point(&self) -> [f64; 3] {
-        let (x, y, z) = match self {
-            Self::Flat(world) => (0, world.surface_y(), 0),
-            Self::Generated(world) => world.spawn_block(),
+        let (x, y, z) = match &self.kind {
+            WorldKind::Flat(world) => (0, world.surface_y(), 0),
+            WorldKind::Generated(world) => world.spawn_block(),
         };
         [f64::from(x) + 0.5, f64::from(y), f64::from(z) + 0.5]
     }
 
     pub fn loaded_chunks(&self) -> usize {
-        match self {
-            Self::Flat(world) => world.loaded_chunks(),
-            Self::Generated(world) => world.loaded_chunks(),
+        match &self.kind {
+            WorldKind::Flat(world) => world.loaded_chunks(),
+            WorldKind::Generated(world) => world.loaded_chunks(),
         }
     }
 
     pub fn block(&mut self, x: i32, y: i32, z: i32) -> Option<BlockState> {
-        match self {
-            Self::Flat(world) => world.block(x, y, z),
-            Self::Generated(world) => world.block(x, y, z),
+        match &mut self.kind {
+            WorldKind::Flat(world) => world.block(x, y, z),
+            WorldKind::Generated(world) => world.block(x, y, z),
         }
     }
 
     pub fn set_block(&mut self, x: i32, y: i32, z: i32, state: BlockState) -> bool {
-        match self {
-            Self::Flat(world) => world.set_block(x, y, z, state),
-            Self::Generated(world) => world.set_block(x, y, z, state),
+        match &mut self.kind {
+            WorldKind::Flat(world) => world.set_block(x, y, z, state),
+            WorldKind::Generated(world) => world.set_block(x, y, z, state),
         }
     }
 
     pub fn chunk_packet(&mut self, cx: i32, cz: i32) -> ChunkData {
-        match self {
-            Self::Flat(world) => world.chunk_packet(cx, cz),
-            Self::Generated(world) => world.chunk_packet(cx, cz),
+        match &mut self.kind {
+            WorldKind::Flat(world) => world.chunk_packet(cx, cz),
+            WorldKind::Generated(world) => world.chunk_packet(cx, cz),
         }
     }
 
     pub fn chunk_positions(&self) -> Vec<(i32, i32)> {
-        match self {
-            Self::Flat(world) => world.chunk_positions().collect(),
-            Self::Generated(world) => world.chunk_positions().collect(),
+        match &self.kind {
+            WorldKind::Flat(world) => world.chunk_positions().collect(),
+            WorldKind::Generated(world) => world.chunk_positions().collect(),
         }
     }
 
     pub fn chunk_diff(&self, cx: i32, cz: i32) -> Option<Vec<(u8, Section)>> {
-        match self {
-            Self::Flat(world) => world.chunk_diff(cx, cz),
-            Self::Generated(world) => world.chunk_diff(cx, cz),
+        match &self.kind {
+            WorldKind::Flat(world) => world.chunk_diff(cx, cz),
+            WorldKind::Generated(world) => world.chunk_diff(cx, cz),
         }
     }
 
     pub fn apply_chunk(&mut self, cx: i32, cz: i32, sections: &[(u8, Section)]) -> bool {
-        match self {
-            Self::Flat(world) => world.apply_chunk(cx, cz, sections),
-            Self::Generated(world) => world.apply_chunk(cx, cz, sections),
+        match &mut self.kind {
+            WorldKind::Flat(world) => world.apply_chunk(cx, cz, sections),
+            WorldKind::Generated(world) => world.apply_chunk(cx, cz, sections),
         }
     }
 }

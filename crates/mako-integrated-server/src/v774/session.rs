@@ -19,7 +19,7 @@ use mako_protocol::v774::entities::clientbound::{
     AcknowledgeBlockChange, HurtAnimation, OpenScreen,
 };
 use mako_protocol::v774::entities::serverbound::{
-    CloseContainer, ContainerClick, PlayerAction, UseItemOn,
+    CloseContainer, ContainerClick, PlayerAction, PlayerCommand, UseItem, UseItemOn,
 };
 use mako_protocol::v774::hud::clientbound as hud_cb;
 use mako_protocol::v774::login::{LoginAcknowledged, LoginStart, LoginSuccess};
@@ -32,20 +32,30 @@ use mako_protocol::v774::slot::clientbound::{
     ContainerSetContent, ContainerSetSlot, SetCursorItem,
 };
 use mako_protocol::v774::slot::serverbound::SetCreativeModeSlot;
-use mako_world_v774::inventory::{MENU_CRAFTING, PLAYER_MENU_SLOTS};
+use mako_world_v774::inventory::{
+    MENU_CRAFTING, MENU_FURNACE, MENU_GENERIC_9X3, PLAYER_MENU_SLOTS,
+};
 use mako_world_v774::{
     AIR, BlockRegistry, Dimension, InventoryState, ItemRegistry,
     player_inventory_slot_to_menu_index,
 };
 use thiserror::Error;
 
-use super::crafting::Crafting;
+use super::containers::{BlockEntity, CHEST, FURNACE, property, with_property};
+use super::crafting::{Crafting, Kind};
 use super::recipes::RecipeBook;
 use super::registries;
 use super::save::SaveTarget;
 use super::vitals::{Vitals, VitalsChange};
 use super::world::ServerWorld;
 use crate::save::GameMode;
+
+mod eating;
+mod menus;
+mod sleeping;
+
+use eating::Eating;
+use sleeping::Sleeping;
 
 const BRAND_CHANNEL: &str = "minecraft:brand";
 const MAX_BRAND_CHARS: usize = 256;
@@ -67,7 +77,10 @@ const ACTION_STOP_DESTROY: i32 = 2;
 const MIN_DIG_FRACTION: f32 = 0.7;
 const ACTION_DROP_STACK: i32 = 3;
 const ACTION_DROP_ITEM: i32 = 4;
+const ACTION_RELEASE_USE_ITEM: i32 = 5;
 const ACTION_PERFORM_RESPAWN: i32 = 0;
+const COMMAND_LEAVE_BED: i32 = 0;
+const INPUT_SNEAK: u8 = 0x20;
 const HOTBAR_MENU_FIRST: usize = 36;
 const MAIN_HAND: i32 = 0;
 const EYE_HEIGHT: f64 = 1.62;
@@ -96,6 +109,7 @@ const LOADOUT_ITEMS: [&str; 9] = [
 ];
 const STARTING_LOADOUT_COUNT: i32 = 64;
 const CRAFTING_TABLE: &str = "crafting_table";
+const BED_SUFFIX: &str = "_bed";
 const CRAFTING_TITLE: &str = "Crafting";
 
 #[derive(Debug, Error)]
@@ -176,6 +190,8 @@ pub struct Output {
     pub broadcast: Vec<Vec<u8>>,
     /// Items the player's actions put into the world.
     pub drops: Vec<ItemDrop>,
+    /// A new time of day the server should apply, after a night's sleep.
+    pub time_of_day: Option<i64>,
 }
 
 impl Output {
@@ -217,6 +233,10 @@ pub struct Session {
     ticks: u64,
     digging: Option<(BlockPos, u64)>,
     rng: Rng,
+    sneaking: bool,
+    eating: Option<Eating>,
+    sleeping: Option<Sleeping>,
+    bed_spawn: Option<BlockPos>,
 }
 
 impl Session {
@@ -247,6 +267,10 @@ impl Session {
             ticks: 0,
             digging: None,
             rng: Rng::new(0),
+            sneaking: false,
+            eating: None,
+            sleeping: None,
+            bed_spawn: None,
         }
     }
 
@@ -320,11 +344,36 @@ impl Session {
 
     pub fn tick(&mut self, out: &mut Output) -> Result<(), SessionError> {
         self.ticks += 1;
-        if self.phase != Phase::Play || self.config.game_mode != GameMode::Survival {
+        if self.phase != Phase::Play {
             return Ok(());
         }
+        self.tick_sleeping(out)?;
+        if self.config.game_mode != GameMode::Survival {
+            return Ok(());
+        }
+        self.tick_eating(out)?;
         let change = self.vitals.tick();
         self.send_vitals_change(change, out)
+    }
+
+    /// The per-tick work that needs the world: keeping an open chest or
+    /// furnace menu in step with the block, and ending sleep in a bed that
+    /// is gone.
+    pub fn world_tick(
+        &mut self,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        if self.phase != Phase::Play {
+            return Ok(());
+        }
+        self.sync_menu(world, out)?;
+        self.check_bed(world, out)
+    }
+
+    /// The block the player respawns next to, set by using a bed.
+    pub fn bed_spawn(&self) -> Option<BlockPos> {
+        self.bed_spawn
     }
 
     pub fn handle(
@@ -530,6 +579,7 @@ impl Session {
             };
         }
         self.inventory.set_held_slot(data.selected as i32);
+        self.bed_spawn = data.spawn.map(|[x, y, z]| BlockPos { x, y, z });
     }
 
     fn starting_loadout(&mut self) {
@@ -714,7 +764,7 @@ impl Session {
         out: &mut Output,
     ) -> Result<(), SessionError> {
         self.vitals.respawn();
-        self.position = world.spawn_point();
+        self.position = self.respawn_position(world, out)?;
         self.yaw = 0.0;
         self.pitch = 0.0;
         self.center = (
@@ -820,7 +870,7 @@ impl Session {
             self.yaw = yaw;
             self.pitch = pitch;
         }
-        if self.vitals.dead {
+        if self.vitals.dead || self.sleeping.is_some() {
             return Ok(());
         }
         if self.config.game_mode == GameMode::Survival {
@@ -901,19 +951,43 @@ impl Session {
             }
             play_sb::SetHeldSlot::ID => {
                 let held = play_sb::SetHeldSlot::decode(payload)?;
-                self.inventory.set_held_slot(i32::from(held.slot));
+                if self.inventory.set_held_slot(i32::from(held.slot)) {
+                    self.cancel_eating(out)?;
+                }
                 Ok(())
+            }
+            play_sb::PlayerInput::ID => {
+                let input = play_sb::PlayerInput::decode(payload)?;
+                self.sneaking = input.inputs & INPUT_SNEAK != 0;
+                Ok(())
+            }
+            PlayerCommand::ID => {
+                let command = PlayerCommand::decode(payload)?;
+                if command.action == COMMAND_LEAVE_BED {
+                    self.wake_up(false, out)?;
+                }
+                Ok(())
+            }
+            UseItem::ID => {
+                let action = UseItem::decode(payload)?;
+                if self.vitals.dead {
+                    return Ok(());
+                }
+                self.use_held_item(action.hand, out)?;
+                out.send(&AcknowledgeBlockChange {
+                    sequence: action.sequence,
+                })
             }
             ContainerClick::ID => {
                 let click = ContainerClick::decode(payload)?;
                 if !self.vitals.dead {
-                    self.click_container(&click, out)?;
+                    self.click_container(&click, world, out)?;
                 }
                 Ok(())
             }
             CloseContainer::ID => {
                 let close = CloseContainer::decode(payload)?;
-                self.close_container(&close, out)
+                self.close_container(&close, world, out)
             }
             UseItemOn::ID => {
                 let action = UseItemOn::decode(payload)?;
@@ -938,80 +1012,6 @@ impl Session {
             }
             _ => Ok(()),
         }
-    }
-
-    fn click_container(
-        &mut self,
-        click: &ContainerClick,
-        out: &mut Output,
-    ) -> Result<(), SessionError> {
-        if click.container_id != self.crafting.container_id() {
-            return Ok(());
-        }
-        if click.state_id != self.crafting.state_id(&self.inventory) {
-            return self.send_menu(out);
-        }
-        let changed = self.crafting.click(
-            &mut self.inventory,
-            &self.config.recipes,
-            &self.config.items,
-            click.slot,
-            click.button,
-            click.mode,
-        );
-        if changed.is_empty() {
-            return Ok(());
-        }
-        let state_id = self.crafting.bump_state_id(&mut self.inventory);
-        for slot in changed {
-            out.send(&ContainerSetSlot {
-                container_id: self.crafting.container_id(),
-                state_id,
-                slot: slot as i16,
-                item: self.crafting.slot(&self.inventory, slot),
-            })?;
-        }
-        out.send(&SetCursorItem {
-            item: self.inventory.cursor.clone(),
-        })
-    }
-
-    fn send_menu(&mut self, out: &mut Output) -> Result<(), SessionError> {
-        out.send(&ContainerSetContent {
-            container_id: self.crafting.container_id(),
-            state_id: self.crafting.state_id(&self.inventory),
-            items: self.crafting.contents(&self.inventory),
-            carried_item: self.inventory.cursor.clone(),
-        })
-    }
-
-    fn close_container(
-        &mut self,
-        close: &CloseContainer,
-        out: &mut Output,
-    ) -> Result<(), SessionError> {
-        if close.container_id != self.crafting.container_id() {
-            return Ok(());
-        }
-        let rest = self.crafting.close(&mut self.inventory, &self.config.items);
-        self.throw_all(rest, out);
-        self.send_inventory(out)
-    }
-
-    fn is_crafting_table(&self, state: u32) -> bool {
-        self.config.blocks.short_name(state) == Some(CRAFTING_TABLE)
-    }
-
-    fn open_crafting_table(&mut self, out: &mut Output) -> Result<(), SessionError> {
-        let rest = self.crafting.close(&mut self.inventory, &self.config.items);
-        self.throw_all(rest, out);
-        let container_id = self.crafting.open_table();
-        out.send(&OpenScreen {
-            container_id,
-            kind: MENU_CRAFTING,
-            title: Nbt::String(CRAFTING_TITLE.into()),
-        })?;
-        self.send_menu(out)
     }
 
     fn within_reach(&self, pos: BlockPos) -> bool {
@@ -1063,6 +1063,8 @@ impl Session {
         match world.block(pos.x, pos.y, pos.z) {
             Some(state) if state != AIR && self.within_reach(pos) => {
                 self.change_block(pos, AIR, world, out)?;
+                self.break_bed_half(pos, state, world, out)?;
+                self.spill_block_entity(pos, world, out);
                 out.send_all(&hud_cb::LevelEvent {
                     event: LEVEL_EVENT_BLOCK_BREAK,
                     location: pos,
@@ -1122,6 +1124,7 @@ impl Session {
                 }
                 out.send(&ack)
             }
+            (_, ACTION_RELEASE_USE_ITEM) => self.cancel_eating(out),
             (_, ACTION_DROP_STACK) => self.drop_held(true, out),
             (_, ACTION_DROP_ITEM) => self.drop_held(false, out),
             _ => Ok(()),
@@ -1199,6 +1202,16 @@ impl Session {
         let Some(item) = self.config.items.index(&name) else {
             return;
         };
+        let stack = Slot {
+            count,
+            item_id: i32::from(item),
+            added: Vec::new(),
+            removed: Vec::new(),
+        };
+        self.spill(stack, pos, out);
+    }
+
+    fn spill(&mut self, stack: Slot, pos: BlockPos, out: &mut Output) {
         let position = [
             f64::from(pos.x) + 0.5 + self.rng.spread(0.25),
             f64::from(pos.y) + 0.5 - ITEM_HALF_HEIGHT + self.rng.spread(0.25),
@@ -1206,12 +1219,7 @@ impl Session {
         ];
         let velocity = [self.rng.spread(0.1), 0.2, self.rng.spread(0.1)];
         out.drops.push(ItemDrop {
-            stack: Slot {
-                count,
-                item_id: i32::from(item),
-                added: Vec::new(),
-                removed: Vec::new(),
-            },
+            stack,
             position,
             velocity,
             pickup_delay: BLOCK_PICKUP_DELAY,
@@ -1334,14 +1342,16 @@ impl Session {
         world: &mut ServerWorld,
         out: &mut Output,
     ) -> Result<(), SessionError> {
+        let ack = AcknowledgeBlockChange {
+            sequence: action.sequence,
+        };
         let clicked = world.block(action.location.x, action.location.y, action.location.z);
-        if clicked.is_some_and(|state| self.is_crafting_table(state))
+        if let Some(state) = clicked
             && self.within_reach(action.location)
+            && self.interacts_with_blocks()
+            && self.interact_block(action.location, state, world, out)?
         {
-            self.open_crafting_table(out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return out.send(&ack);
         }
         let (dx, dy, dz) = match action.direction {
             0 => (0, -1, 0),
@@ -1359,19 +1369,77 @@ impl Session {
         };
         let free = world.block(target.x, target.y, target.z) == Some(AIR);
         let state = self.held_state(action.hand);
-        if let Some(state) = state
-            && free
-            && self.within_reach(target)
-            && !self.would_enclose_player(target, state)
-        {
-            self.change_block(target, state, world, out)?;
+        let placed = match state {
+            Some(state) if free && self.within_reach(target) => {
+                self.place_held(state, target, world, out)?
+            }
+            _ => false,
+        };
+        if placed {
             self.consume_held(out)?;
         } else {
             self.resend_block(target, world, out)?;
+            if state.is_none() {
+                self.use_held_item(action.hand, out)?;
+            }
         }
-        out.send(&AcknowledgeBlockChange {
-            sequence: action.sequence,
-        })
+        out.send(&ack)
+    }
+
+    /// Puts the held block at `target`. Returns whether it was placed.
+    fn place_held(
+        &mut self,
+        state: u32,
+        target: BlockPos,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<bool, SessionError> {
+        let name = self.config.blocks.short_name(state);
+        if name.is_some_and(|name| name.ends_with(BED_SUFFIX)) {
+            return self.place_bed(state, target, world, out);
+        }
+        let entity = name.and_then(BlockEntity::for_block);
+        if self.would_enclose_player(target, state) {
+            return Ok(false);
+        }
+        let state = self.oriented(state);
+        self.change_block(target, state, world, out)?;
+        if let Some(entity) = entity {
+            world.entities.insert(target, entity);
+        }
+        Ok(true)
+    }
+
+    /// A bed lies along the player's look direction: the foot goes at
+    /// `target` and the head in front of it, and both cells must be free.
+    fn place_bed(
+        &mut self,
+        state: u32,
+        target: BlockPos,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<bool, SessionError> {
+        let facing = menus::horizontal_facing(self.yaw);
+        let Some((dx, dz)) = menus::facing_delta(facing) else {
+            return Ok(false);
+        };
+        let head = BlockPos {
+            x: target.x + dx,
+            y: target.y,
+            z: target.z + dz,
+        };
+        let blocks = &self.config.blocks;
+        let foot_state = with_property(blocks, state, "facing", facing).unwrap_or(state);
+        let Some(head_state) = with_property(blocks, foot_state, "part", "head") else {
+            return Ok(false);
+        };
+        let free = world.block(head.x, head.y, head.z) == Some(AIR);
+        if !free || !self.within_reach(head) {
+            return Ok(false);
+        }
+        self.change_block(target, foot_state, world, out)?;
+        self.change_block(head, head_state, world, out)?;
+        Ok(true)
     }
 
     /// Vanilla refuses a solid block whose cell overlaps the player's
@@ -3209,5 +3277,892 @@ mod tests {
                 .iter()
                 .any(|p| packet_id(p).unwrap() == OpenScreen::ID)
         );
+    }
+
+    mod blocks {
+        use mako_protocol::v774::entities::clientbound::CloseContainer as ClosedContainer;
+        use mako_protocol::v774::metadata::clientbound::SetEntityData;
+        use mako_protocol::v774::metadata::{EntityDataEntry, EntityDataValue};
+        use mako_protocol::v774::slot::clientbound::ContainerSetData;
+
+        use super::*;
+        use crate::v774::containers::{FURNACE_FUEL, FURNACE_INPUT, FURNACE_OUTPUT};
+
+        const BLOCK_ITEMS: &[u8] = br#"{
+            "minecraft:apple": {"components": {"minecraft:food": {"nutrition": 4, "saturation": 2.4}}},
+            "minecraft:golden_apple": {"components": {"minecraft:food": {"nutrition": 4, "saturation": 9.6, "can_always_eat": true}}},
+            "minecraft:dirt": {}, "minecraft:chest": {}, "minecraft:furnace": {},
+            "minecraft:red_bed": {"components": {"minecraft:max_stack_size": 1}},
+            "minecraft:raw_iron": {}, "minecraft:iron_ingot": {}, "minecraft:coal": {},
+            "minecraft:stick": {}
+        }"#;
+        const SMELTING: [&str; 1] = [
+            r#"{"type":"minecraft:smelting","ingredient":"minecraft:raw_iron","result":{"id":"minecraft:iron_ingot"}}"#,
+        ];
+        const FACINGS: [&str; 4] = ["north", "south", "west", "east"];
+        const CHEST_STATE: u32 = 300;
+        const FURNACE_STATE: u32 = 310;
+        const BED_STATE: u32 = 320;
+        const NIGHT: i64 = 14_000;
+        const CHEST_MENU_TYPE: i32 = 2;
+        const FURNACE_MENU_TYPE: i32 = 14;
+        const RELEASE_USE_ITEM: i32 = 5;
+
+        fn blocks_json() -> String {
+            let chest: Vec<String> = FACINGS
+                .iter()
+                .enumerate()
+                .map(|(i, facing)| {
+                    format!(
+                        r#"{{"id":{},"default":{},"properties":{{"facing":"{facing}","type":"single","waterlogged":"false"}}}}"#,
+                        300 + i,
+                        i == 0
+                    )
+                })
+                .collect();
+            let mut furnace = Vec::new();
+            let mut bed = Vec::new();
+            for (i, facing) in FACINGS.iter().enumerate() {
+                for lit in 0..2 {
+                    furnace.push(format!(
+                        r#"{{"id":{},"default":{},"properties":{{"facing":"{facing}","lit":"{}"}}}}"#,
+                        310 + i * 2 + lit,
+                        i == 0 && lit == 0,
+                        lit == 1
+                    ));
+                    bed.push(format!(
+                        r#"{{"id":{},"default":{},"properties":{{"facing":"{facing}","occupied":"false","part":"{}"}}}}"#,
+                        320 + i * 2 + lit,
+                        i == 0 && lit == 0,
+                        if lit == 1 { "head" } else { "foot" }
+                    ));
+                }
+            }
+            format!(
+                r#"{{"minecraft:air":{{"states":[{{"id":0,"default":true}}]}},
+                "minecraft:stone":{{"states":[{{"id":1,"default":true}}]}},
+                "minecraft:chest":{{"states":[{}]}},
+                "minecraft:furnace":{{"states":[{}]}},
+                "minecraft:red_bed":{{"states":[{}]}}}}"#,
+                chest.join(","),
+                furnace.join(","),
+                bed.join(",")
+            )
+        }
+
+        fn block_session(mode: GameMode) -> (Session, ServerWorld) {
+            let items = ItemRegistry::from_items_report(BLOCK_ITEMS).unwrap();
+            let blocks = BlockRegistry::from_blocks_report(blocks_json().as_bytes()).unwrap();
+            let files: Vec<Vec<u8>> = SMELTING.iter().map(|r| r.as_bytes().to_vec()).collect();
+            let recipes = RecipeBook::load(&items, &files, &mut |_| None);
+            let config = ServerConfig {
+                game_mode: mode,
+                item_blocks: registries::item_blocks(&items, &blocks),
+                items: Arc::new(items),
+                blocks: Arc::new(blocks),
+                recipes: Arc::new(recipes),
+                ..Default::default()
+            };
+            let mut session = Session::new(config);
+            let mut world = world();
+            join(&mut session, &mut world);
+            session.inventory.player_slots = vec![Slot::empty(); PLAYER_MENU_SLOTS];
+            move_to(&mut session, &mut world, 0.5, -60.0, 0.5, 1);
+            (session, world)
+        }
+
+        fn survivor() -> (Session, ServerWorld) {
+            block_session(GameMode::Survival)
+        }
+
+        fn all<P: Packet>(payloads: &[Vec<u8>]) -> Vec<P> {
+            payloads
+                .iter()
+                .filter(|p| packet_id(p).unwrap() == P::ID)
+                .map(|p| P::decode(p).unwrap())
+                .collect()
+        }
+
+        /// The values the packets in `payloads` set on entity metadata index `index`.
+        fn metadata(payloads: &[Vec<u8>], index: u8) -> Vec<EntityDataValue> {
+            all::<SetEntityData>(payloads)
+                .into_iter()
+                .flat_map(|data| data.entries)
+                .filter(|entry: &EntityDataEntry| entry.index == index)
+                .map(|entry| entry.value)
+                .collect()
+        }
+
+        fn tick_once(session: &mut Session) -> Output {
+            let mut out = Output::default();
+            session.tick(&mut out).unwrap();
+            out
+        }
+
+        fn tick_for(session: &mut Session, count: u32) -> Output {
+            let mut total = Output::default();
+            for _ in 0..count {
+                let out = tick_once(session);
+                total.own.extend(out.own);
+                total.broadcast.extend(out.broadcast);
+                total.drops.extend(out.drops);
+                total.time_of_day = out.time_of_day.or(total.time_of_day);
+            }
+            total
+        }
+
+        fn use_item(session: &mut Session, world: &mut ServerWorld) -> Output {
+            feed(
+                session,
+                world,
+                &UseItem {
+                    hand: 0,
+                    sequence: 9,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                },
+            )
+        }
+
+        fn release_use(session: &mut Session, world: &mut ServerWorld) -> Output {
+            action(session, world, RELEASE_USE_ITEM, pos(0, 0, 0), 0)
+        }
+
+        fn menu_id(session: &Session) -> i32 {
+            session.crafting.container_id()
+        }
+
+        fn menu_slot_of(player_menu: usize, own: usize) -> i16 {
+            (own + player_menu - 9) as i16
+        }
+
+        fn chat_texts(out: &Output) -> Vec<(String, bool)> {
+            all::<play_cb::SystemChat>(&out.own)
+                .into_iter()
+                .map(|chat| match chat.content {
+                    Nbt::String(text) => (text, chat.action_bar),
+                    other => panic!("not plain text: {other:?}"),
+                })
+                .collect()
+        }
+
+        #[test]
+        fn eating_takes_thirty_two_ticks_then_feeds_and_consumes_one_item() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            session.inventory.player_slots[36] = stack(apple, 3);
+            session.vitals.food = 10;
+            session.vitals.saturation = 0.0;
+            let out = use_item(&mut session, &mut world);
+            assert_eq!(
+                metadata(&out.broadcast, 8),
+                [EntityDataValue::Byte(1)],
+                "the hand is in use"
+            );
+            assert!(
+                out.own
+                    .iter()
+                    .any(|p| packet_id(p).unwrap() == AcknowledgeBlockChange::ID)
+            );
+            let out = tick_for(&mut session, 31);
+            assert!(out.own.is_empty() && out.broadcast.is_empty());
+            assert_eq!(session.vitals().food, 10);
+            assert_eq!(session.inventory().player_slots[36].count, 3);
+
+            let out = tick_once(&mut session);
+            assert_eq!(session.vitals().food, 14);
+            assert!((session.vitals().saturation - 2.4).abs() < 1e-5);
+            assert_eq!(session.inventory().player_slots[36].count, 2);
+            let health = all::<play_cb::SetHealth>(&out.own);
+            assert_eq!((health[0].food, health[0].health), (14, 20.0));
+            let updates = slot_updates(&out);
+            assert_eq!((updates[0].slot, updates[0].item.count), (36, 2));
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(0)]);
+
+            let out = tick_for(&mut session, 40);
+            assert!(out.own.is_empty(), "one meal per use");
+            assert_eq!(session.inventory().player_slots[36].count, 2);
+        }
+
+        #[test]
+        fn the_last_item_of_a_stack_is_used_up() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            session.inventory.player_slots[36] = stack(apple, 1);
+            session.vitals.food = 19;
+            session.vitals.saturation = 0.5;
+            use_item(&mut session, &mut world);
+            tick_for(&mut session, 32);
+            assert!(session.inventory().player_slots[36].is_empty());
+            assert_eq!(session.vitals().food, 20, "hunger is capped");
+            assert!(
+                session.vitals().saturation <= 20.0
+                    && (session.vitals().saturation - 2.9).abs() < 1e-5,
+                "saturation stays under the food level"
+            );
+        }
+
+        #[test]
+        fn releasing_the_use_button_cancels_the_meal() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            session.inventory.player_slots[36] = stack(apple, 3);
+            session.vitals.food = 10;
+            use_item(&mut session, &mut world);
+            tick_for(&mut session, 20);
+            let out = release_use(&mut session, &mut world);
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(0)]);
+            tick_for(&mut session, 40);
+            assert_eq!(session.vitals().food, 10);
+            assert_eq!(session.inventory().player_slots[36].count, 3);
+
+            let out = release_use(&mut session, &mut world);
+            assert!(out.broadcast.is_empty(), "nothing to cancel");
+            use_item(&mut session, &mut world);
+            tick_for(&mut session, 32);
+            assert_eq!(session.vitals().food, 14, "eating again works");
+        }
+
+        #[test]
+        fn changing_the_held_slot_or_the_item_cancels_the_meal() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            session.inventory.player_slots[36] = stack(apple, 3);
+            session.inventory.player_slots[37] = stack(apple, 3);
+            session.vitals.food = 10;
+            use_item(&mut session, &mut world);
+            tick_for(&mut session, 10);
+            let out = feed(&mut session, &mut world, &play_sb::SetHeldSlot { slot: 1 });
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(0)]);
+            tick_for(&mut session, 40);
+            assert_eq!(session.vitals().food, 10);
+
+            feed(&mut session, &mut world, &play_sb::SetHeldSlot { slot: 0 });
+            use_item(&mut session, &mut world);
+            tick_for(&mut session, 5);
+            session.inventory.player_slots[36] = Slot::empty();
+            let out = tick_once(&mut session);
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(0)]);
+            assert_eq!(session.vitals().food, 10);
+        }
+
+        #[test]
+        fn a_full_stomach_only_eats_always_edible_food() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            let golden = item(&session, "minecraft:golden_apple");
+            session.inventory.player_slots[36] = stack(apple, 1);
+            session.inventory.player_slots[37] = stack(golden, 1);
+            let out = use_item(&mut session, &mut world);
+            assert!(metadata(&out.broadcast, 8).is_empty());
+            feed(&mut session, &mut world, &play_sb::SetHeldSlot { slot: 1 });
+            let out = use_item(&mut session, &mut world);
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(1)]);
+            tick_for(&mut session, 32);
+            assert!(session.inventory().player_slots[37].is_empty());
+        }
+
+        #[test]
+        fn using_food_on_a_block_eats_and_creative_players_do_not() {
+            let (mut session, mut world) = survivor();
+            let apple = item(&session, "minecraft:apple");
+            session.inventory.player_slots[36] = stack(apple, 2);
+            session.vitals.food = 5;
+            let out = place(&mut session, &mut world, pos(2, -61, 0), 1, 4);
+            assert_eq!(metadata(&out.broadcast, 8), [EntityDataValue::Byte(1)]);
+            assert_eq!(world.block(2, -60, 0), Some(AIR));
+            tick_for(&mut session, 32);
+            assert_eq!(session.vitals().food, 9);
+
+            let (mut creative, mut world) = block_session(GameMode::Creative);
+            let apple = item(&creative, "minecraft:apple");
+            creative.inventory.player_slots[36] = stack(apple, 2);
+            let out = use_item(&mut creative, &mut world);
+            assert!(metadata(&out.broadcast, 8).is_empty());
+        }
+
+        fn put_chest(session: &mut Session, world: &mut ServerWorld) -> Output {
+            assert!(world.set_block(2, -60, 0, CHEST_STATE));
+            place(session, world, pos(2, -60, 0), 1, 1)
+        }
+
+        #[test]
+        fn a_placed_chest_faces_the_player_and_owns_an_empty_block_entity() {
+            let (mut session, mut world) = survivor();
+            let chest = item(&session, "minecraft:chest");
+            session.inventory.player_slots[36] = stack(chest, 2);
+            feed(
+                &mut session,
+                &mut world,
+                &play_sb::MovePlayerPosRot {
+                    x: 0.5,
+                    y: -60.0,
+                    z: 0.5,
+                    yaw: 90.0,
+                    pitch: 0.0,
+                    flags: 1,
+                },
+            );
+            place(&mut session, &mut world, pos(2, -61, 0), 1, 1);
+            assert_eq!(
+                world.block(2, -60, 0),
+                Some(CHEST_STATE + 3),
+                "looking west, the chest faces east"
+            );
+            let entity = world.entities.get(pos(2, -60, 0)).unwrap();
+            assert_eq!(entity.slots().len(), 27);
+            assert_eq!(session.inventory().player_slots[36].count, 1);
+        }
+
+        #[test]
+        fn using_a_chest_opens_a_three_row_menu_and_clicks_move_stacks() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            session.inventory.player_slots[36] = stack(dirt, 20);
+            let out = put_chest(&mut session, &mut world);
+            let screen = all::<OpenScreen>(&out.own);
+            assert_eq!(screen.len(), 1);
+            assert_eq!(screen[0].kind, CHEST_MENU_TYPE);
+            assert_eq!(screen[0].container_id, menu_id(&session));
+            let content = inventory_content(&out);
+            assert_eq!(content.items.len(), 63);
+            assert_eq!(content.items[54], stack(dirt, 20), "the hotbar is last");
+            let lid = all::<hud_cb::BlockEvent>(&out.broadcast);
+            assert_eq!((lid[0].b0, lid[0].b1), (1, 1), "the lid opens");
+            assert_eq!(lid[0].location, pos(2, -60, 0));
+
+            menu_click(&mut session, &mut world, 54, 0, MODE_PICKUP);
+            assert_eq!(session.inventory().cursor, stack(dirt, 20));
+            let out = menu_click(&mut session, &mut world, 4, 1, MODE_PICKUP);
+            let chest = world.entities.get(pos(2, -60, 0)).unwrap();
+            assert_eq!(
+                chest.slots()[4],
+                stack(dirt, 1),
+                "a right click puts one item"
+            );
+            assert!(!slot_updates(&out).is_empty());
+            menu_click(&mut session, &mut world, 7, 0, MODE_PICKUP);
+            let chest = world.entities.get(pos(2, -60, 0)).unwrap();
+            assert_eq!(chest.slots()[7], stack(dirt, 19));
+            assert!(session.inventory().cursor.is_empty());
+
+            menu_click(&mut session, &mut world, 7, 0, MODE_QUICK_MOVE);
+            assert!(world.entities.get(pos(2, -60, 0)).unwrap().slots()[7].is_empty());
+            assert_eq!(
+                session.inventory().player_slots[44],
+                stack(dirt, 19),
+                "shift clicks fill from the end of the hotbar"
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                menu_slot_of(44, 27),
+                0,
+                MODE_QUICK_MOVE,
+            );
+            assert_eq!(
+                world.entities.get(pos(2, -60, 0)).unwrap().slots()[4],
+                stack(dirt, 20),
+                "and into the matching chest stack"
+            );
+            assert!(session.inventory().player_slots[44].is_empty());
+        }
+
+        #[test]
+        fn closing_a_chest_shuts_the_lid_and_returns_the_cursor() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            session.inventory.player_slots[36] = stack(dirt, 5);
+            put_chest(&mut session, &mut world);
+            menu_click(&mut session, &mut world, 54, 0, MODE_PICKUP);
+            let id = menu_id(&session);
+            let out = feed(
+                &mut session,
+                &mut world,
+                &CloseContainer { container_id: id },
+            );
+            let lid = all::<hud_cb::BlockEvent>(&out.broadcast);
+            assert_eq!((lid[0].b0, lid[0].b1), (1, 0));
+            assert_eq!(menu_id(&session), 0);
+            assert_eq!(session.inventory().player_slots[36], stack(dirt, 5));
+            assert!(session.inventory().cursor.is_empty());
+        }
+
+        #[test]
+        fn breaking_a_chest_drops_everything_inside() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            let stick = item(&session, "minecraft:stick");
+            let chest = item(&session, "minecraft:chest");
+            put_chest(&mut session, &mut world);
+            let entity = world.entities.get_mut(pos(2, -60, 0)).unwrap();
+            entity.slots_mut()[0] = stack(dirt, 5);
+            entity.slots_mut()[20] = stack(stick, 3);
+            let id = menu_id(&session);
+            feed(
+                &mut session,
+                &mut world,
+                &CloseContainer { container_id: id },
+            );
+            let out = mine(&mut session, &mut world, pos(2, -60, 0), 8);
+            assert_eq!(world.block(2, -60, 0), Some(AIR));
+            assert!(world.entities.get(pos(2, -60, 0)).is_none());
+            let mut dropped: Vec<(i32, i32)> = out
+                .drops
+                .iter()
+                .map(|drop| (drop.stack.item_id, drop.stack.count))
+                .collect();
+            dropped.sort_unstable();
+            let mut expected = vec![(dirt, 5), (stick, 3), (chest, 1)];
+            expected.sort_unstable();
+            assert_eq!(dropped, expected);
+        }
+
+        #[test]
+        fn a_menu_whose_block_vanished_closes_on_the_next_tick() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            session.inventory.player_slots[36] = stack(dirt, 5);
+            put_chest(&mut session, &mut world);
+            menu_click(&mut session, &mut world, 54, 0, MODE_PICKUP);
+            let id = menu_id(&session);
+            let mut out = Output::default();
+            session.world_tick(&mut world, &mut out).unwrap();
+            assert!(out.own.is_empty(), "nothing changed");
+
+            world.set_block(2, -60, 0, AIR);
+            world.entities.remove(pos(2, -60, 0));
+            let mut out = Output::default();
+            session.world_tick(&mut world, &mut out).unwrap();
+            let closed = all::<ClosedContainer>(&out.own);
+            assert_eq!(closed[0].container_id, id);
+            assert_eq!(menu_id(&session), 0);
+            assert_eq!(session.inventory().player_slots[36], stack(dirt, 5));
+            let click = menu_click(&mut session, &mut world, 54, 0, MODE_PICKUP);
+            assert!(click.own.is_empty());
+        }
+
+        #[test]
+        fn another_player_changing_a_chest_updates_the_open_menu() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            put_chest(&mut session, &mut world);
+            world.entities.get_mut(pos(2, -60, 0)).unwrap().slots_mut()[3] = stack(dirt, 7);
+            let mut out = Output::default();
+            session.world_tick(&mut world, &mut out).unwrap();
+            let updates = slot_updates(&out);
+            assert_eq!((updates[0].slot, updates[0].item.count), (3, 7));
+            let mut out = Output::default();
+            session.world_tick(&mut world, &mut out).unwrap();
+            assert!(out.own.is_empty(), "sent once");
+        }
+
+        fn put_furnace(session: &mut Session, world: &mut ServerWorld) -> Output {
+            assert!(world.set_block(2, -60, 0, FURNACE_STATE));
+            place(session, world, pos(2, -60, 0), 1, 1)
+        }
+
+        fn run_furnaces(session: &mut Session, world: &mut ServerWorld, ticks: u32) -> Output {
+            let recipes = session.config.recipes.clone();
+            let items = session.config.items.clone();
+            let mut total = Output::default();
+            for _ in 0..ticks {
+                world.entities.tick_furnaces(&recipes, &items);
+                let mut out = Output::default();
+                session.world_tick(world, &mut out).unwrap();
+                total.own.extend(out.own);
+            }
+            total
+        }
+
+        fn furnace_slots(world: &ServerWorld) -> Vec<Slot> {
+            world.entities.get(pos(2, -60, 0)).unwrap().slots().to_vec()
+        }
+
+        #[test]
+        fn using_a_furnace_opens_its_menu_with_the_cook_time() {
+            let (mut session, mut world) = survivor();
+            let out = put_furnace(&mut session, &mut world);
+            let screen = all::<OpenScreen>(&out.own);
+            assert_eq!(screen[0].kind, FURNACE_MENU_TYPE);
+            assert_eq!(inventory_content(&out).items.len(), 39);
+            let data = all::<ContainerSetData>(&out.own);
+            assert_eq!(
+                data.iter()
+                    .map(|d| (d.property, d.value))
+                    .collect::<Vec<_>>(),
+                [(3, 200)],
+                "only what differs from zero is sent"
+            );
+        }
+
+        #[test]
+        fn a_furnace_smelts_with_fuel_and_reports_progress_to_the_menu() {
+            let (mut session, mut world) = survivor();
+            let raw = item(&session, "minecraft:raw_iron");
+            let ingot = item(&session, "minecraft:iron_ingot");
+            let coal = item(&session, "minecraft:coal");
+            session.inventory.player_slots[36] = stack(raw, 2);
+            session.inventory.player_slots[37] = stack(coal, 1);
+            put_furnace(&mut session, &mut world);
+            menu_click(
+                &mut session,
+                &mut world,
+                menu_slot_of(36, 3),
+                0,
+                MODE_QUICK_MOVE,
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                menu_slot_of(37, 3),
+                0,
+                MODE_QUICK_MOVE,
+            );
+            let slots = furnace_slots(&world);
+            assert_eq!(
+                slots[FURNACE_INPUT],
+                stack(raw, 2),
+                "smeltables go to the input"
+            );
+            assert_eq!(
+                slots[FURNACE_FUEL],
+                stack(coal, 1),
+                "fuel goes to the fuel slot"
+            );
+
+            let out = run_furnaces(&mut session, &mut world, 10);
+            let data: Vec<(i16, i16)> = all::<ContainerSetData>(&out.own)
+                .iter()
+                .map(|d| (d.property, d.value))
+                .collect();
+            assert!(data.contains(&(0, 1600)), "{data:?}");
+            assert!(data.contains(&(1, 1600)));
+            assert!(data.contains(&(0, 1591)));
+            assert_eq!(data.last(), Some(&(2, 10)));
+            assert!(
+                slot_updates(&out)
+                    .iter()
+                    .any(|u| u.slot == FURNACE_FUEL as i16)
+            );
+
+            let out = run_furnaces(&mut session, &mut world, 190);
+            assert_eq!(furnace_slots(&world)[FURNACE_OUTPUT], stack(ingot, 1));
+            assert_eq!(furnace_slots(&world)[FURNACE_INPUT], stack(raw, 1));
+            let updates = slot_updates(&out);
+            assert!(
+                updates
+                    .iter()
+                    .any(|u| u.slot == FURNACE_OUTPUT as i16 && u.item == stack(ingot, 1))
+            );
+            run_furnaces(&mut session, &mut world, 200);
+            assert_eq!(furnace_slots(&world)[FURNACE_OUTPUT], stack(ingot, 2));
+
+            let out = menu_click(
+                &mut session,
+                &mut world,
+                FURNACE_OUTPUT as i16,
+                0,
+                MODE_PICKUP,
+            );
+            assert_eq!(session.inventory().cursor, stack(ingot, 2));
+            assert!(furnace_slots(&world)[FURNACE_OUTPUT].is_empty());
+            assert!(!slot_updates(&out).is_empty());
+        }
+
+        #[test]
+        fn a_furnace_stops_when_the_fuel_runs_out() {
+            let (mut session, mut world) = survivor();
+            let raw = item(&session, "minecraft:raw_iron");
+            let stick = item(&session, "minecraft:stick");
+            put_furnace(&mut session, &mut world);
+            if let Some(crate::v774::containers::BlockEntity::Furnace(furnace)) =
+                world.entities.get_mut(pos(2, -60, 0))
+            {
+                furnace.slots[FURNACE_INPUT] = stack(raw, 2);
+                furnace.slots[FURNACE_FUEL] = stack(stick, 1);
+            }
+            run_furnaces(&mut session, &mut world, 400);
+            let slots = furnace_slots(&world);
+            assert!(slots[FURNACE_OUTPUT].is_empty(), "a stick is half a cook");
+            assert_eq!(slots[FURNACE_INPUT], stack(raw, 2));
+            let Some(crate::v774::containers::BlockEntity::Furnace(furnace)) =
+                world.entities.get(pos(2, -60, 0))
+            else {
+                panic!("the furnace is gone");
+            };
+            assert!(!furnace.lit());
+            assert_eq!(furnace.cook, 0, "the progress drained");
+        }
+
+        #[test]
+        fn the_fuel_slot_takes_only_fuel_and_the_output_slot_nothing() {
+            let (mut session, mut world) = survivor();
+            let dirt = item(&session, "minecraft:dirt");
+            let coal = item(&session, "minecraft:coal");
+            session.inventory.player_slots[36] = stack(dirt, 5);
+            session.inventory.player_slots[37] = stack(coal, 5);
+            put_furnace(&mut session, &mut world);
+            menu_click(
+                &mut session,
+                &mut world,
+                menu_slot_of(36, 3),
+                0,
+                MODE_PICKUP,
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                FURNACE_FUEL as i16,
+                0,
+                MODE_PICKUP,
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                FURNACE_OUTPUT as i16,
+                0,
+                MODE_PICKUP,
+            );
+            assert!(furnace_slots(&world)[FURNACE_FUEL].is_empty());
+            assert!(furnace_slots(&world)[FURNACE_OUTPUT].is_empty());
+            assert_eq!(session.inventory().cursor, stack(dirt, 5));
+            menu_click(
+                &mut session,
+                &mut world,
+                FURNACE_INPUT as i16,
+                0,
+                MODE_PICKUP,
+            );
+            assert_eq!(
+                furnace_slots(&world)[FURNACE_INPUT],
+                stack(dirt, 5),
+                "any input"
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                menu_slot_of(37, 3),
+                0,
+                MODE_PICKUP,
+            );
+            menu_click(
+                &mut session,
+                &mut world,
+                FURNACE_FUEL as i16,
+                0,
+                MODE_PICKUP,
+            );
+            assert_eq!(furnace_slots(&world)[FURNACE_FUEL], stack(coal, 5));
+        }
+
+        #[test]
+        fn breaking_a_furnace_drops_its_three_slots() {
+            let (mut session, mut world) = block_session(GameMode::Creative);
+            let raw = item(&session, "minecraft:raw_iron");
+            let coal = item(&session, "minecraft:coal");
+            let ingot = item(&session, "minecraft:iron_ingot");
+            put_furnace(&mut session, &mut world);
+            if let Some(crate::v774::containers::BlockEntity::Furnace(furnace)) =
+                world.entities.get_mut(pos(2, -60, 0))
+            {
+                furnace.slots[FURNACE_INPUT] = stack(raw, 4);
+                furnace.slots[FURNACE_FUEL] = stack(coal, 2);
+                furnace.slots[FURNACE_OUTPUT] = stack(ingot, 3);
+            }
+            let id = menu_id(&session);
+            feed(
+                &mut session,
+                &mut world,
+                &CloseContainer { container_id: id },
+            );
+            let out = dig(&mut session, &mut world, pos(2, -60, 0), 3);
+            assert_eq!(world.block(2, -60, 0), Some(AIR));
+            let mut dropped: Vec<(i32, i32)> = out
+                .drops
+                .iter()
+                .map(|drop| (drop.stack.item_id, drop.stack.count))
+                .collect();
+            dropped.sort_unstable();
+            let mut expected = vec![(raw, 4), (coal, 2), (ingot, 3)];
+            expected.sort_unstable();
+            assert_eq!(dropped, expected);
+            assert!(world.entities.is_empty());
+        }
+
+        fn put_bed(session: &mut Session, world: &mut ServerWorld) {
+            let bed = item(session, "minecraft:red_bed");
+            session.inventory.player_slots[36] = stack(bed, 1);
+            place(session, world, pos(2, -61, 0), 1, 1);
+        }
+
+        const HEAD: (i32, i32, i32) = (2, -60, 1);
+
+        #[test]
+        fn a_bed_is_two_blocks_along_the_look_direction() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            assert_eq!(world.block(2, -60, 0), Some(BED_STATE + 2), "south, foot");
+            assert_eq!(world.block(2, -60, 1), Some(BED_STATE + 3), "south, head");
+            assert!(session.inventory().player_slots[36].is_empty());
+        }
+
+        #[test]
+        fn a_bed_needs_room_for_both_halves() {
+            let (mut session, mut world) = survivor();
+            assert!(world.set_block(2, -60, 1, 1));
+            put_bed(&mut session, &mut world);
+            assert_eq!(world.block(2, -60, 0), Some(AIR));
+            assert_eq!(session.inventory().player_slots[36].count, 1);
+        }
+
+        #[test]
+        fn a_bed_by_day_sets_the_respawn_point_but_does_not_sleep() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            let out = place(&mut session, &mut world, pos(2, -60, 0), 1, 3);
+            assert_eq!(
+                chat_texts(&out),
+                [
+                    ("Respawn point set".to_string(), false),
+                    ("You can only sleep at night".to_string(), true)
+                ]
+            );
+            assert_eq!(
+                session.bed_spawn(),
+                Some(pos(HEAD.0, HEAD.1, HEAD.2)),
+                "the head of the bed"
+            );
+            assert!(metadata(&out.broadcast, 6).is_empty());
+            let out = place(&mut session, &mut world, pos(2, -60, 1), 1, 4);
+            assert_eq!(chat_texts(&out).len(), 1, "the point is already set");
+        }
+
+        #[test]
+        fn at_night_a_bed_puts_the_player_to_sleep_until_morning() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            session.set_time(NIGHT, NIGHT);
+            let out = place(&mut session, &mut world, pos(2, -60, 0), 1, 3);
+            assert_eq!(metadata(&out.broadcast, 6), [EntityDataValue::Pose(2)]);
+            assert_eq!(
+                metadata(&out.broadcast, 14),
+                [EntityDataValue::OptionalBlockPos(Some(pos(
+                    HEAD.0, HEAD.1, HEAD.2
+                )))]
+            );
+            assert!(
+                out.own
+                    .iter()
+                    .any(|p| packet_id(p).unwrap() == play_cb::SyncPosition::ID),
+                "the player is moved onto the bed"
+            );
+            let [x, y, z] = session.position();
+            assert_eq!((x, z), (2.5, 1.5));
+            assert!((y - (-60.0 + 0.5625)).abs() < 1e-9);
+
+            let out = tick_for(&mut session, 99);
+            assert_eq!(out.time_of_day, None);
+            let out = tick_once(&mut session);
+            assert_eq!(out.time_of_day, Some(24_000), "the next sunrise");
+            assert_eq!(metadata(&out.broadcast, 6), [EntityDataValue::Pose(0)]);
+            let out = tick_for(&mut session, 5);
+            assert_eq!(out.time_of_day, None);
+        }
+
+        #[test]
+        fn getting_up_early_does_not_skip_the_night() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            session.set_time(NIGHT, NIGHT);
+            place(&mut session, &mut world, pos(2, -60, 0), 1, 3);
+            tick_for(&mut session, 20);
+            let out = feed(
+                &mut session,
+                &mut world,
+                &PlayerCommand {
+                    entity_id: 1,
+                    action: 0,
+                    jump_boost: 0,
+                },
+            );
+            assert_eq!(metadata(&out.broadcast, 6), [EntityDataValue::Pose(0)]);
+            assert_eq!(out.time_of_day, None);
+            let out = tick_for(&mut session, 200);
+            assert_eq!(out.time_of_day, None);
+        }
+
+        #[test]
+        fn a_sleeper_ignores_movement_and_wakes_when_the_bed_is_broken() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            session.set_time(NIGHT, NIGHT);
+            place(&mut session, &mut world, pos(2, -60, 0), 1, 3);
+            let at = session.position();
+            move_to(&mut session, &mut world, 5.5, -60.0, 5.5, 1);
+            assert_eq!(session.position(), at);
+
+            world.set_block(2, -60, 1, AIR);
+            let mut out = Output::default();
+            session.world_tick(&mut world, &mut out).unwrap();
+            assert_eq!(metadata(&out.broadcast, 6), [EntityDataValue::Pose(0)]);
+        }
+
+        #[test]
+        fn a_bed_far_away_is_too_far_to_sleep_in() {
+            let (mut session, mut world) = survivor();
+            assert!(world.set_block(6, -60, 0, BED_STATE + 2));
+            assert!(world.set_block(6, -60, 1, BED_STATE + 3));
+            session.set_time(NIGHT, NIGHT);
+            let out = place(&mut session, &mut world, pos(6, -60, 0), 1, 3);
+            assert!(
+                chat_texts(&out)
+                    .iter()
+                    .any(|(text, overlay)| *overlay && text.contains("too far away"))
+            );
+            assert!(metadata(&out.broadcast, 6).is_empty());
+        }
+
+        #[test]
+        fn dying_respawns_next_to_the_bed_or_at_the_world_spawn_without_one() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            place(&mut session, &mut world, pos(2, -60, 0), 1, 3);
+            fatal_fall(&mut session, &mut world);
+            assert!(session.vitals().dead);
+            feed(
+                &mut session,
+                &mut world,
+                &play_sb::ClientCommand { action: 0 },
+            );
+            assert_eq!(session.position(), [3.5, -60.0, 1.5], "beside the head");
+
+            fatal_fall(&mut session, &mut world);
+            world.set_block(2, -60, 1, AIR);
+            let out = feed(
+                &mut session,
+                &mut world,
+                &play_sb::ClientCommand { action: 0 },
+            );
+            assert_eq!(session.position(), [0.5, -60.0, 0.5]);
+            assert_eq!(session.bed_spawn(), None, "a missing bed is forgotten");
+            assert!(
+                chat_texts(&out)
+                    .iter()
+                    .any(|(text, _)| text.contains("missing or obstructed"))
+            );
+        }
+
+        #[test]
+        fn breaking_one_half_of_a_bed_removes_the_other() {
+            let (mut session, mut world) = survivor();
+            put_bed(&mut session, &mut world);
+            let bed = item(&session, "minecraft:red_bed");
+            let out = mine(&mut session, &mut world, pos(2, -60, 1), 5);
+            assert_eq!(world.block(2, -60, 1), Some(AIR));
+            assert_eq!(world.block(2, -60, 0), Some(AIR), "the foot goes too");
+            assert_eq!(out.drops.len(), 1, "one bed");
+            assert_eq!(out.drops[0].stack, stack(bed, 1));
+        }
     }
 }

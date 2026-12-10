@@ -11,6 +11,7 @@ pub const HOTBAR_SLOTS: i16 = 9;
 const ACTION_START_DESTROY: i32 = 0;
 const ACTION_CANCEL_DESTROY: i32 = 1;
 const ACTION_STOP_DESTROY: i32 = 2;
+const ACTION_RELEASE_USE_ITEM: i32 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum InteractionPacket {
@@ -187,6 +188,16 @@ impl Interactor {
                 pitch,
             })],
         }
+    }
+
+    /// The use button was let go: stops eating or drawing a bow.
+    pub fn release_use(&mut self) -> InteractionPacket {
+        InteractionPacket::Action(PlayerAction {
+            status: ACTION_RELEASE_USE_ITEM,
+            location: BlockPos { x: 0, y: 0, z: 0 },
+            face: 0,
+            sequence: 0,
+        })
     }
 
     pub fn select_slot(&mut self, slot: i16) -> Option<InteractionPacket> {
@@ -438,6 +449,17 @@ mod tests {
         assert_eq!(packet.yaw, 15.0);
         assert_eq!(packet.pitch, 60.0);
         assert_eq!(packet.sequence, 1);
+    }
+
+    #[test]
+    fn releasing_use_sends_the_release_action_at_the_origin() {
+        let mut interactor = Interactor::new();
+        let InteractionPacket::Action(packet) = interactor.release_use() else {
+            panic!("expected an action");
+        };
+        assert_eq!(packet.status, 5);
+        assert_eq!(packet.location, BlockPos { x: 0, y: 0, z: 0 });
+        assert_eq!(packet.sequence, 0);
     }
 
     #[test]
