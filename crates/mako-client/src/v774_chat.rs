@@ -4,13 +4,16 @@ use std::time::{Duration, Instant};
 use mako_inventory::text_edit::TextEdit;
 use mako_protocol::Error;
 use mako_protocol::v774::PlaySender;
+use mako_protocol::v774::configuration::Registry;
 use mako_protocol::v774::hud::ChatTypeBound;
 use mako_protocol::v774::hud::clientbound::{
     CHAT_SUGGESTION_ADD, CHAT_SUGGESTION_REMOVE, CHAT_SUGGESTION_SET, ChatSuggestions,
-    CommandCompletions, DisguisedChat, PlayerChat,
+    CommandCompletions, DeleteChat, DisguisedChat, PlayerChat,
 };
 use mako_protocol::v774::hud::serverbound as hud_sb;
-use mako_protocol::v774::hud::{ChatTypeHolder, FilterMask, MAX_CHAT_MESSAGE_CHARS};
+use mako_protocol::v774::hud::{
+    ChatTypeHolder, FilterMask, MAX_CHAT_MESSAGE_CHARS, PackedSignature, SIGNATURE_LEN,
+};
 use mako_protocol::v774::nbt::Nbt;
 use mako_render::{Color, Ui, Weight, rgb, rgba};
 use winit::keyboard::KeyCode;
@@ -20,6 +23,13 @@ use crate::clipboard::SystemClipboard;
 use crate::text_field;
 
 const MAX_DEPTH: usize = 32;
+const MAX_CHAT_FORMATS: usize = 256;
+const SENDER: i32 = 0;
+const TARGET: i32 = 1;
+const CONTENT: i32 = 2;
+const GRAY: u32 = 0xaaaaaa;
+const DELETED_KEY: &str = "chat.deleted_marker";
+const DELETED_TEXT: &str = "This chat message has been deleted by the server.";
 const MAX_SPANS: usize = 256;
 const MAX_LINES: usize = 100;
 const MAX_MESSAGES: usize = 256;
@@ -41,7 +51,6 @@ const INPUT_STRIP_HEIGHT: f32 = 14.0;
 const INPUT_STRIP_GAP: f32 = 4.0;
 const ACTION_BAR_BOTTOM: f32 = 68.0;
 const WHITE: u32 = 0xffffff;
-const GRAY: u32 = 0xaaaaaa;
 
 const NAMED: [(&str, char, u32); 16] = [
     ("black", '0', 0x000000),
@@ -279,10 +288,99 @@ pub fn flatten(tag: &Nbt, lang: &HashMap<String, String>) -> Vec<FlatSpan> {
     out
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatFormat {
+    key: String,
+    parameters: Vec<i32>,
+    style: Style,
+}
+
+impl ChatFormat {
+    fn new(key: &str, parameters: &[i32], color: Option<u32>) -> Self {
+        Self {
+            key: key.into(),
+            parameters: parameters.to_vec(),
+            style: Style {
+                color: color.unwrap_or(BASE.color),
+                bold: false,
+            },
+        }
+    }
+
+    fn vanilla(name: &str) -> Option<Self> {
+        Some(match name {
+            "minecraft:chat" => Self::new("chat.type.text", &[SENDER, CONTENT], None),
+            "minecraft:say_command" => {
+                Self::new("chat.type.announcement", &[SENDER, CONTENT], None)
+            }
+            "minecraft:msg_command_incoming" => Self::new(
+                "commands.message.display.incoming",
+                &[SENDER, CONTENT],
+                Some(GRAY),
+            ),
+            "minecraft:msg_command_outgoing" => Self::new(
+                "commands.message.display.outgoing",
+                &[TARGET, CONTENT],
+                Some(GRAY),
+            ),
+            "minecraft:team_msg_command_incoming" => {
+                Self::new("chat.type.team.text", &[TARGET, SENDER, CONTENT], None)
+            }
+            "minecraft:team_msg_command_outgoing" => {
+                Self::new("chat.type.team.sent", &[TARGET, SENDER, CONTENT], None)
+            }
+            "minecraft:emote_command" => Self::new("chat.type.emote", &[SENDER, CONTENT], None),
+            _ => return None,
+        })
+    }
+
+    fn from_data(data: &Nbt) -> Option<Self> {
+        let chat = data.get("chat")?;
+        let key = chat.get("translation_key")?.as_str()?;
+        let parameters = match chat.get("parameters") {
+            Some(Nbt::List(names)) => names
+                .iter()
+                .filter_map(|name| match name.as_str()? {
+                    "sender" => Some(SENDER),
+                    "target" => Some(TARGET),
+                    "content" => Some(CONTENT),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let style = chat
+            .get("style")
+            .map_or(BASE, |style| style_of(style, BASE));
+        Some(Self {
+            key: key.into(),
+            parameters,
+            style,
+        })
+    }
+}
+
+pub fn chat_formats(registry: &Registry) -> Vec<ChatFormat> {
+    registry
+        .entries
+        .iter()
+        .take(MAX_CHAT_FORMATS)
+        .map(|entry| {
+            entry
+                .data
+                .as_ref()
+                .and_then(ChatFormat::from_data)
+                .or_else(|| ChatFormat::vanilla(&entry.id))
+                .unwrap_or_else(|| ChatFormat::new("chat.type.text", &[SENDER, CONTENT], None))
+        })
+        .collect()
+}
+
 fn decorate(
     bound: &ChatTypeBound,
     content: Vec<FlatSpan>,
     lang: &HashMap<String, String>,
+    formats: &[ChatFormat],
 ) -> Vec<FlatSpan> {
     let sender = flatten(&bound.name, lang);
     let target = bound.target_name.as_ref().map(|name| flatten(name, lang));
@@ -292,7 +390,12 @@ fn decorate(
             direct.chat.parameters.clone(),
             style_of(&direct.chat.style, BASE),
         ),
-        ChatTypeHolder::Registry(_) => ("chat.type.text", vec![0, 2], BASE),
+        ChatTypeHolder::Registry(id) => {
+            match usize::try_from(*id).ok().and_then(|id| formats.get(id)) {
+                Some(format) => (format.key.as_str(), format.parameters.clone(), format.style),
+                None => ("chat.type.text", vec![SENDER, CONTENT], BASE),
+            }
+        }
     };
     let positional = |index: i32| -> Vec<FlatSpan> {
         match index {
@@ -348,11 +451,13 @@ pub struct KeyOutcome {
 
 struct Message {
     spans: Vec<FlatSpan>,
+    signature: Option<Box<[u8; SIGNATURE_LEN]>>,
     at: Instant,
 }
 
 struct Line {
     pieces: Vec<FlatSpan>,
+    signature: Option<Box<[u8; SIGNATURE_LEN]>>,
     at: Instant,
 }
 
@@ -507,6 +612,7 @@ fn tab_key(
 
 pub struct ChatOverlay {
     lang: HashMap<String, String>,
+    formats: Vec<ChatFormat>,
     messages: VecDeque<Message>,
     lines: VecDeque<Line>,
     action_bar: Option<ActionBar>,
@@ -521,6 +627,7 @@ impl ChatOverlay {
     pub fn new(lang: HashMap<String, String>) -> Self {
         Self {
             lang,
+            formats: Vec::new(),
             messages: VecDeque::new(),
             lines: VecDeque::new(),
             action_bar: None,
@@ -536,11 +643,28 @@ impl ChatOverlay {
         self.input.is_some()
     }
 
+    pub fn set_chat_formats(&mut self, formats: Vec<ChatFormat>) {
+        self.formats = formats;
+    }
+
     fn push(&mut self, spans: Vec<FlatSpan>, now: Instant) {
+        self.push_signed(spans, None, now);
+    }
+
+    fn push_signed(
+        &mut self,
+        spans: Vec<FlatSpan>,
+        signature: Option<Box<[u8; SIGNATURE_LEN]>>,
+        now: Instant,
+    ) {
         if spans.is_empty() {
             return;
         }
-        self.messages.push_back(Message { spans, at: now });
+        self.messages.push_back(Message {
+            spans,
+            signature,
+            at: now,
+        });
         while self.messages.len() > MAX_MESSAGES {
             self.messages.pop_front();
         }
@@ -578,12 +702,52 @@ impl ChatOverlay {
             Some(component) => flatten(component, &self.lang),
             None => flatten(&Nbt::String(chat.plain_message.clone()), &self.lang),
         };
-        self.push(decorate(&chat.chat_type, content, &self.lang), now);
+        let spans = decorate(&chat.chat_type, content, &self.lang, &self.formats);
+        self.push_signed(spans, chat.signature.clone(), now);
+    }
+
+    pub fn delete(&mut self, packet: &DeleteChat) {
+        let PackedSignature::Full(signature) = &packet.signature else {
+            return;
+        };
+        let marker = self.deleted_marker();
+        let matches =
+            |stored: &Option<Box<[u8; SIGNATURE_LEN]>>| stored.as_ref() == Some(signature);
+        for message in &mut self.messages {
+            if matches(&message.signature) {
+                message.spans.clone_from(&marker);
+            }
+        }
+        let mut replaced = false;
+        self.lines.retain_mut(|line| {
+            if !matches(&line.signature) {
+                return true;
+            }
+            if replaced {
+                return false;
+            }
+            replaced = true;
+            line.pieces.clone_from(&marker);
+            true
+        });
+    }
+
+    fn deleted_marker(&self) -> Vec<FlatSpan> {
+        let text = self
+            .lang
+            .get(DELETED_KEY)
+            .map_or(DELETED_TEXT, String::as_str);
+        vec![FlatSpan {
+            text: text.into(),
+            color: GRAY,
+            bold: false,
+        }]
     }
 
     pub fn disguised(&mut self, chat: &DisguisedChat, now: Instant) {
         let content = flatten(&chat.message, &self.lang);
-        self.push(decorate(&chat.chat_type, content, &self.lang), now);
+        let spans = decorate(&chat.chat_type, content, &self.lang, &self.formats);
+        self.push(spans, now);
     }
 
     pub fn set_action_bar(&mut self, text: &Nbt, now: Instant) {
@@ -737,6 +901,7 @@ impl ChatOverlay {
             for pieces in wrap_spans(ui, &message.spans) {
                 self.lines.push_back(Line {
                     pieces,
+                    signature: message.signature.clone(),
                     at: message.at,
                 });
             }
@@ -1495,5 +1660,164 @@ mod tests {
                 .iter()
                 .any(|p| p.color == 0x55ffff)
         );
+    }
+
+    fn registry_overlay() -> ChatOverlay {
+        use mako_protocol::v774::configuration::RegistryEntry;
+
+        let mut lang = lang();
+        lang.insert(
+            "commands.message.display.incoming".into(),
+            "%s whispers to you: %s".into(),
+        );
+        lang.insert("custom.key".into(), "%s|%s|%s".into());
+        let strings = |names: &[&str]| Nbt::List(names.iter().map(|name| text(name)).collect());
+        let registry = Registry {
+            id: "minecraft:chat_type".into(),
+            entries: vec![
+                RegistryEntry {
+                    id: "minecraft:chat".into(),
+                    data: Some(compound(vec![(
+                        "chat",
+                        compound(vec![
+                            ("translation_key", text("chat.type.text")),
+                            ("parameters", strings(&["sender", "content"])),
+                        ]),
+                    )])),
+                },
+                RegistryEntry {
+                    id: "minecraft:msg_command_incoming".into(),
+                    data: None,
+                },
+                RegistryEntry {
+                    id: "example:custom".into(),
+                    data: Some(compound(vec![(
+                        "chat",
+                        compound(vec![
+                            ("translation_key", text("custom.key")),
+                            ("parameters", strings(&["target", "content", "sender"])),
+                            ("style", compound(vec![("color", text("gold"))])),
+                        ]),
+                    )])),
+                },
+                RegistryEntry {
+                    id: "example:unknown".into(),
+                    data: None,
+                },
+            ],
+        };
+        let mut overlay = ChatOverlay::new(lang);
+        overlay.set_chat_formats(chat_formats(&registry));
+        overlay
+    }
+
+    fn typed_chat(id: i32) -> PlayerChat {
+        let mut chat = player_chat("hello");
+        chat.chat_type.chat_type = ChatTypeHolder::Registry(id);
+        chat.chat_type.target_name = Some(text("Alex"));
+        chat
+    }
+
+    #[test]
+    fn registry_chat_types_pick_their_translation_and_parameters() {
+        let mut overlay = registry_overlay();
+        let now = Instant::now();
+        for id in [0, 1, 2, 3, 99, -1] {
+            overlay.player_chat(&typed_chat(id), now);
+        }
+        let mut ui = Ui::new();
+        draw(&mut overlay, &mut ui, now);
+        assert_eq!(
+            line_texts(&overlay),
+            vec![
+                "<Steve> hello".to_string(),
+                "Steve whispers to you: hello".to_string(),
+                "Alex|hello|Steve".to_string(),
+                "<Steve> hello".to_string(),
+                "<Steve> hello".to_string(),
+                "<Steve> hello".to_string(),
+            ]
+        );
+        let lines: Vec<_> = overlay.lines.iter().collect();
+        assert!(lines[1].pieces.iter().any(|piece| piece.color == GRAY));
+        assert!(lines[2].pieces.iter().any(|piece| piece.color == 0xffaa00));
+    }
+
+    fn signed_chat(message: &str, seed: u8) -> PlayerChat {
+        let mut chat = player_chat(message);
+        chat.signature = Some(Box::new([seed; SIGNATURE_LEN]));
+        chat
+    }
+
+    fn delete_packet(seed: u8) -> DeleteChat {
+        DeleteChat {
+            signature: PackedSignature::Full(Box::new([seed; SIGNATURE_LEN])),
+        }
+    }
+
+    #[test]
+    fn delete_chat_replaces_a_drawn_message_with_the_marker() {
+        let mut overlay = ChatOverlay::new(lang());
+        let now = Instant::now();
+        overlay.player_chat(&signed_chat("keep", 1), now);
+        overlay.player_chat(&signed_chat("remove", 2), now);
+        overlay.player_chat(&player_chat("unsigned"), now);
+        let mut ui = Ui::new();
+        draw(&mut overlay, &mut ui, now);
+        overlay.delete(&delete_packet(2));
+        assert_eq!(
+            line_texts(&overlay),
+            vec![
+                "<Steve> keep".to_string(),
+                DELETED_TEXT.to_string(),
+                "<Steve> unsigned".to_string(),
+            ]
+        );
+        assert_eq!(overlay.lines[1].pieces[0].color, GRAY);
+    }
+
+    #[test]
+    fn delete_chat_reaches_messages_that_are_not_wrapped_yet() {
+        let mut overlay = ChatOverlay::new(lang());
+        let now = Instant::now();
+        overlay.player_chat(&signed_chat("gone soon", 4), now);
+        overlay.delete(&delete_packet(4));
+        let mut ui = Ui::new();
+        draw(&mut overlay, &mut ui, now);
+        assert_eq!(line_texts(&overlay), vec![DELETED_TEXT.to_string()]);
+    }
+
+    #[test]
+    fn delete_chat_collapses_wrapped_lines_and_ignores_unknown_signatures() {
+        let mut overlay = ChatOverlay::new(lang());
+        let now = Instant::now();
+        overlay.player_chat(&signed_chat(&"word ".repeat(80), 5), now);
+        overlay.player_chat(&signed_chat("after", 6), now);
+        let mut ui = Ui::new();
+        draw(&mut overlay, &mut ui, now);
+        assert!(overlay.lines.len() > 2);
+        overlay.delete(&delete_packet(9));
+        overlay.delete(&DeleteChat {
+            signature: PackedSignature::Id(0),
+        });
+        assert!(overlay.lines.len() > 2);
+        overlay.delete(&delete_packet(5));
+        assert_eq!(
+            line_texts(&overlay),
+            vec![DELETED_TEXT.to_string(), "<Steve> after".to_string()]
+        );
+    }
+
+    #[test]
+    fn the_deleted_marker_uses_the_language_file_when_it_has_one() {
+        let mut lang = lang();
+        lang.insert(DELETED_KEY.into(), "Removed.".into());
+        let mut overlay = ChatOverlay::new(lang);
+        let now = Instant::now();
+        overlay.player_chat(&signed_chat("x", 3), now);
+        overlay.delete(&delete_packet(3));
+        let mut ui = Ui::new();
+        draw(&mut overlay, &mut ui, now);
+        assert_eq!(line_texts(&overlay), vec!["Removed.".to_string()]);
     }
 }

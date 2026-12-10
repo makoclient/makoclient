@@ -33,7 +33,7 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 use crate::game_options::GameOptions;
 use crate::keybinds::{Action, Bind};
 use crate::net::{Target, parse_uuid};
-use crate::v774_chat::ChatOverlay;
+use crate::v774_chat::{ChatFormat, ChatOverlay, chat_formats};
 use crate::v774_controls::Controls;
 use crate::v774_crafting::{draw_table, menu_click, table_icons, table_open, table_slot_at};
 use crate::v774_creative::Creative;
@@ -77,6 +77,7 @@ enum NetMessage {
     Event(Box<PlayEvent>),
     Dimension(Dimension),
     Registries(Box<RegistryLookups>),
+    ChatTypes(Vec<ChatFormat>),
     Closed(String),
 }
 
@@ -358,6 +359,13 @@ fn spawn_network(
                         }
                         Err(error) => log::warn!("cannot read the registries: {error}"),
                     }
+                    if let Some(registry) = play.configured().registry("minecraft:chat_type")
+                        && tx
+                            .send(NetMessage::ChatTypes(chat_formats(registry)))
+                            .is_err()
+                    {
+                        break "window closed".to_string();
+                    }
                 }
                 if tx.send(NetMessage::Event(Box::new(event))).is_err() {
                     break "window closed".to_string();
@@ -570,6 +578,7 @@ impl Game {
                 Ok(NetMessage::Event(event)) => self.apply(*event),
                 Ok(NetMessage::Dimension(dimension)) => self.reset_world(dimension),
                 Ok(NetMessage::Registries(lookups)) => self.world.registries = *lookups,
+                Ok(NetMessage::ChatTypes(formats)) => self.chat.set_chat_formats(formats),
                 Ok(NetMessage::Closed(reason)) => {
                     if self.singleplayer {
                         self.leave_world();
@@ -732,6 +741,7 @@ impl Game {
                     self.set_grab(true);
                 }
             }
+            PlayEvent::DeleteChat(packet) => self.chat.delete(&packet),
             PlayEvent::DisguisedChat(chat) => self.chat.disguised(chat.as_ref(), Instant::now()),
             PlayEvent::ActionBar(bar) => self.chat.set_action_bar(&bar.text, Instant::now()),
             PlayEvent::CommandCompletions(completions) => self.chat.completions(&completions),
