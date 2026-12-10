@@ -17,6 +17,7 @@ final class Scenario {
 	boolean elytra;
 	boolean riptide;
 	boolean swim;
+	boolean combat;
 	@SerializedName("held_state")
 	boolean heldState;
 	int selected;
@@ -25,6 +26,7 @@ final class Scenario {
 	List<Stack> hotbar = new ArrayList<>();
 	List<Stack> armor = new ArrayList<>();
 	List<Stack> inventory = new ArrayList<>();
+	Stack offhand;
 	List<Effect> effects = new ArrayList<>();
 	List<Event> events = new ArrayList<>();
 	List<Box> blocks = new ArrayList<>();
@@ -71,6 +73,10 @@ final class Scenario {
 		String gamemode;
 		double[] velocity;
 		Boolean mount;
+		@SerializedName("server_motion")
+		double[] serverMotion;
+		@SerializedName("server_mob")
+		Target serverMob;
 	}
 
 	static final class Abilities {
@@ -184,6 +190,12 @@ final class Scenario {
 			if (event.velocity != null && event.velocity.length != 3) {
 				throw new IllegalStateException(file + ": event velocity needs [x, y, z]");
 			}
+			if (event.serverMotion != null && event.serverMotion.length != 3) {
+				throw new IllegalStateException(file + ": event server_motion needs [x, y, z]");
+			}
+			if (event.serverMob != null && (event.serverMob.name == null || event.serverMob.name.isEmpty())) {
+				throw new IllegalStateException(file + ": event server_mob needs an entity type name");
+			}
 		}
 		for (Target target : entities) {
 			boolean known = "player".equals(target.type) || "mob".equals(target.type) && target.name != null
@@ -213,6 +225,9 @@ final class Scenario {
 		all.addAll(hotbar);
 		all.addAll(armor);
 		all.addAll(inventory);
+		if (offhand != null) {
+			all.add(offhand);
+		}
 		return all;
 	}
 

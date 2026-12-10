@@ -1,0 +1,17 @@
+{
+ "name": "hand_cooldown",
+ "combat": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "entities": [{"type": "player", "x": 0.5, "y": 4.0, "z": 3.0}],
+ "steps": [
+  {"ticks": 5, "keys": ""},
+  {"ticks": 1, "keys": "C"},
+  {"ticks": 3, "keys": ""},
+  {"ticks": 1, "keys": "C"},
+  {"ticks": 12, "keys": ""},
+  {"ticks": 1, "keys": "", "yaw": 180.0},
+  {"ticks": 1, "keys": "C", "yaw": 180.0},
+  {"ticks": 10, "keys": "", "yaw": 180.0}
+ ]
+}

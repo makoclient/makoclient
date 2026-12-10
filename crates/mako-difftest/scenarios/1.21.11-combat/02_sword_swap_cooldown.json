@@ -1,0 +1,19 @@
+{
+ "name": "sword_swap_cooldown",
+ "combat": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "hotbar": [{"slot": 0, "item": "minecraft:diamond_sword"}, {"slot": 1, "item": "minecraft:diamond_axe"}],
+ "entities": [{"type": "player", "x": 0.5, "y": 4.0, "z": 3.0}],
+ "steps": [
+  {"ticks": 5, "keys": ""},
+  {"ticks": 1, "keys": "C"},
+  {"ticks": 20, "keys": ""},
+  {"ticks": 1, "keys": "", "slot": 1},
+  {"ticks": 25, "keys": ""},
+  {"ticks": 1, "keys": "", "slot": 0},
+  {"ticks": 5, "keys": ""},
+  {"ticks": 1, "keys": "C"},
+  {"ticks": 15, "keys": ""}
+ ]
+}

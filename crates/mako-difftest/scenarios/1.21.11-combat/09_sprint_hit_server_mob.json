@@ -1,0 +1,15 @@
+{
+ "name": "sprint_hit_server_mob",
+ "combat": true,
+ "fall": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "hotbar": [{"slot": 0, "item": "minecraft:diamond_sword"}],
+ "events": [{"tick": 0, "server_mob": {"name": "minecraft:iron_golem", "x": 0.5, "y": 4.0, "z": 6.5}}],
+ "steps": [
+  {"ticks": 12, "keys": "WR"},
+  {"ticks": 1, "keys": "WRC"},
+  {"ticks": 4, "keys": "WR"},
+  {"ticks": 12, "keys": ""}
+ ]
+}

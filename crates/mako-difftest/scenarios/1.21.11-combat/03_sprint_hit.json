@@ -1,0 +1,13 @@
+{
+ "name": "sprint_hit",
+ "combat": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "entities": [{"type": "player", "x": 0.5, "y": 4.0, "z": 6.5}],
+ "steps": [
+  {"ticks": 12, "keys": "WR"},
+  {"ticks": 1, "keys": "WRC"},
+  {"ticks": 6, "keys": "WR"},
+  {"ticks": 10, "keys": ""}
+ ]
+}

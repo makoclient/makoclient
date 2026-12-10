@@ -1,0 +1,14 @@
+{
+ "name": "sprint_hit_key_released",
+ "combat": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "entities": [{"type": "player", "x": 0.5, "y": 4.0, "z": 6.5}],
+ "steps": [
+  {"ticks": 4, "keys": "WR"},
+  {"ticks": 8, "keys": "W"},
+  {"ticks": 1, "keys": "WC"},
+  {"ticks": 6, "keys": "W"},
+  {"ticks": 10, "keys": ""}
+ ]
+}

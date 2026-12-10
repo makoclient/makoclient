@@ -1,0 +1,14 @@
+{
+ "name": "shield_offhand_walk",
+ "combat": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 30], "state": "minecraft:stone"}],
+ "hotbar": [{"slot": 0, "item": "minecraft:diamond_sword"}],
+ "offhand": {"slot": 0, "item": "minecraft:shield"},
+ "steps": [
+  {"ticks": 6, "keys": "WR"},
+  {"ticks": 14, "keys": "WRU"},
+  {"ticks": 10, "keys": "WR"},
+  {"ticks": 6, "keys": ""}
+ ]
+}
