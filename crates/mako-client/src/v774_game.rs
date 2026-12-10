@@ -22,7 +22,8 @@ use mako_render::v774::{MesherV774, ModelSetV774, TintKind, tint_rgb};
 use mako_render::{Camera, DayClock, Renderer, SkyState, TerrainSettings};
 use mako_world::SectionPos;
 use mako_world_v774::{
-    BlockRegistry, BlockState, Dimension, ItemRegistry, MotionEvent, RegistryLookups, World,
+    BlockRegistry, BlockState, Dimension, EntityTypeRegistry, ItemRegistry, MotionEvent,
+    RegistryLookups, World,
 };
 use rustc_hash::FxHashSet;
 use winit::application::ApplicationHandler;
@@ -327,6 +328,17 @@ fn spawn_network(
     options: ConnectOptions,
     tx: Sender<NetMessage>,
 ) -> Result<()> {
+    let entity_types = MinecraftDir::locate()
+        .ok()
+        .and_then(|dir| dir.registries_report_path(VERSION_ID))
+        .and_then(|path| match EntityTypeRegistry::from_file(&path) {
+            Ok(types) => Some(types),
+            Err(error) => {
+                log::warn!("entity types from the registries report: {error}");
+                None
+            }
+        })
+        .unwrap_or_default();
     std::thread::Builder::new()
         .name("v774-net".into())
         .spawn(move || {
@@ -354,6 +366,7 @@ fn spawn_network(
                 if matches!(&event, PlayEvent::Joined(_) | PlayEvent::Reconfigured) {
                     match RegistryLookups::from_session(play.configured()) {
                         Ok(lookups) => {
+                            let lookups = lookups.with_entity_type_fallback(&entity_types);
                             if tx.send(NetMessage::Registries(Box::new(lookups))).is_err() {
                                 break "window closed".to_string();
                             }

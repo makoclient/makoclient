@@ -943,6 +943,24 @@ impl RegistryLookups {
         self.orders.get(registry).map_or(0, |o| o.names.len())
     }
 
+    /// Fills in the entity types from the player's own report when the server
+    /// sent none: vanilla keeps that registry static and never syncs it.
+    pub fn with_entity_type_fallback(mut self, types: &EntityTypeRegistry) -> Self {
+        if self.entries(REGISTRY_ENTITY_TYPE) > 0 || types.entity_type_count() == 0 {
+            return self;
+        }
+        let mut order = RegistryOrder::default();
+        for id in 0..types.entity_type_count() as u32 {
+            let name: Box<str> = types.name(id).unwrap_or_default().into();
+            if !name.is_empty() {
+                order.by_name.insert(name.clone(), id);
+            }
+            order.names.push(name);
+        }
+        self.orders.insert(REGISTRY_ENTITY_TYPE.to_string(), order);
+        self
+    }
+
     pub fn name(&self, registry: &str, id: i32) -> Option<&str> {
         let index = usize::try_from(id).ok()?;
         self.orders
@@ -1029,7 +1047,7 @@ impl RegistryLookups {
 
 #[cfg(test)]
 mod tests {
-    use mako_protocol::v774::configuration::{RegistryEntry, TagSet};
+    use mako_protocol::v774::configuration::{Registry, RegistryEntry, TagSet};
 
     use super::*;
 
@@ -1679,5 +1697,31 @@ mod tests {
         );
         assert_eq!(world.inventory.item_name(&world.registries, 9), None);
         assert!(world.registries.item_in_tag("minecraft:foods", 2));
+    }
+
+    #[test]
+    fn missing_entity_types_come_from_the_report_but_a_synced_registry_wins() {
+        let types = EntityTypeRegistry::from_registries_report(REGISTRIES_REPORT).unwrap();
+        let first = types.name(0).unwrap().to_string();
+        let lookups = RegistryLookups::empty().with_entity_type_fallback(&types);
+        assert_eq!(lookups.entity_type_name(0), Some(first.as_str()));
+        assert_eq!(lookups.entity_type_id(&first), Some(0));
+        assert_eq!(lookups.entity_type_name(9999), None);
+
+        let synced = RegistryLookups::from_registries(
+            &[Registry {
+                id: REGISTRY_ENTITY_TYPE.into(),
+                entries: vec![RegistryEntry {
+                    id: "minecraft:custom".into(),
+                    data: None,
+                }],
+            }],
+            &[],
+        )
+        .unwrap()
+        .with_entity_type_fallback(&types);
+        assert_eq!(synced.entity_type_name(0), Some("minecraft:custom"));
+        let none = RegistryLookups::empty().with_entity_type_fallback(&EntityTypeRegistry::empty());
+        assert_eq!(none.entity_type_name(0), None);
     }
 }
