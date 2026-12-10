@@ -4,18 +4,14 @@ use std::time::{Duration, Instant};
 use mako_inventory::text_edit::TextEdit;
 use mako_protocol::Error;
 use mako_protocol::v774::PlaySender;
-use mako_protocol::v774::chat_sign::ChatSigner;
 use mako_protocol::v774::hud::ChatTypeBound;
 use mako_protocol::v774::hud::clientbound::{
     CHAT_SUGGESTION_ADD, CHAT_SUGGESTION_REMOVE, CHAT_SUGGESTION_SET, ChatSuggestions,
     CommandCompletions, DisguisedChat, PlayerChat,
 };
 use mako_protocol::v774::hud::serverbound as hud_sb;
-use mako_protocol::v774::hud::{
-    ChatTypeHolder, FilterMask, LastSeenUpdate, MAX_CHAT_MESSAGE_CHARS,
-};
+use mako_protocol::v774::hud::{ChatTypeHolder, FilterMask, MAX_CHAT_MESSAGE_CHARS};
 use mako_protocol::v774::nbt::Nbt;
-use mako_protocol::v774::play::serverbound as play_sb;
 use mako_render::{Color, Ui, Weight, rgb, rgba};
 use winit::keyboard::KeyCode;
 
@@ -334,33 +330,14 @@ pub enum Send {
 impl Send {
     pub fn deliver(&self, sender: &PlaySender) -> Result<(), Error> {
         match self {
-            Self::Message(message) => {
-                let timestamp = now_ms();
-                let salt = ChatSigner::random_salt().unwrap_or(timestamp);
-                sender.send(&hud_sb::ChatMessage {
-                    message: message.clone(),
-                    timestamp,
-                    salt,
-                    signature: None,
-                    last_seen: LastSeenUpdate::default(),
-                })
-            }
-            Self::Command(command) => sender.send(&play_sb::ChatCommand {
-                command: command.clone(),
-            }),
+            Self::Message(message) => sender.send_chat(message),
+            Self::Command(command) => sender.send_command(command),
             Self::TabComplete { id, text } => sender.send(&hud_sb::TabComplete {
                 transaction_id: *id,
                 text: text.clone(),
             }),
         }
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
-        .unwrap_or(0)
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]

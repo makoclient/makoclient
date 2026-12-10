@@ -2,6 +2,7 @@ pub const PROTOCOL: i32 = 774;
 
 pub mod chat_sign;
 pub mod chunk;
+pub mod command_sign;
 pub mod configuration;
 pub mod entities;
 pub mod hud;
