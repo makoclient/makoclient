@@ -5,6 +5,7 @@ pub mod combat;
 pub mod dig;
 pub mod interact;
 pub mod math;
+pub mod mob;
 pub mod player;
 pub mod pose;
 pub mod raycast;
@@ -22,6 +23,7 @@ pub use combat::{
 pub use dig::{DigBlock, DigState, destroy_progress};
 pub use interact::{InteractionPacket, Interactor};
 pub use math::view_vector;
+pub use mob::entity_dimensions;
 pub use player::{Input, MovePacket, Player, SentState, TickOutput, movement_flags};
 pub use pose::{Dimensions, Pose};
-pub use raycast::{BlockHit, Direction, raycast_block};
+pub use raycast::{BlockHit, Direction, raycast_block, raycast_entity};

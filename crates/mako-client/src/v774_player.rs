@@ -3,8 +3,8 @@ use std::sync::Arc;
 use glam::DVec3;
 use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{
-    BlockHit, BlockKind, CollisionWorld, Input, InteractionPacket, Interactor, MovePacket, Player,
-    WorldCollider, movement_flags, raycast_block, view_vector,
+    Aabb, BlockHit, BlockKind, CollisionWorld, Input, InteractionPacket, Interactor, MovePacket,
+    Player, WorldCollider, movement_flags, raycast_block, raycast_entity, view_vector,
 };
 use mako_protocol::v774::PlaySender;
 use mako_protocol::v774::entities::clientbound::{
@@ -62,6 +62,7 @@ impl Outgoing {
             Self::Interact(InteractionPacket::UseItemOn(packet)) => sender.send(packet),
             Self::Interact(InteractionPacket::UseItem(packet)) => sender.send(packet),
             Self::Interact(InteractionPacket::HeldSlot(packet)) => sender.send(packet),
+            Self::Interact(InteractionPacket::Attack(packet)) => sender.send(packet),
             Self::Command(packet) => sender.send(packet),
             Self::PlayerCommand(packet) => sender.send(packet),
         }
@@ -552,6 +553,40 @@ impl LocalPlayer {
         let packets =
             self.interactor
                 .press_attack(hit.as_ref(), self.player.abilities.instabuild, speed);
+        self.interact(packets, out);
+    }
+
+    /// The entity under the crosshair within the entity interaction range,
+    /// unless a block is in front of it.
+    pub fn pick_entity(
+        &self,
+        world: &impl CollisionWorld,
+        targets: impl IntoIterator<Item = (i32, Aabb)>,
+    ) -> Option<i32> {
+        if !self.positioned || self.dead {
+            return None;
+        }
+        let eye = [
+            self.player.position[0],
+            self.player.position[1] + f64::from(self.player.eye_height()),
+            self.player.position[2],
+        ];
+        let direction = view_vector(self.player.yaw, self.player.pitch);
+        let block = self.crosshair_hit(world).map(|hit| {
+            let d: [f64; 3] = std::array::from_fn(|i| hit.hit[i] - eye[i]);
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        });
+        raycast_entity(
+            eye,
+            direction,
+            self.player.attributes.entity_interaction_range,
+            block,
+            targets,
+        )
+    }
+
+    pub fn attack_entity(&mut self, target: i32, out: &mut Vec<Outgoing>) {
+        let packets = self.interactor.attack_entity(target, self.player.crouching);
         self.interact(packets, out);
     }
 

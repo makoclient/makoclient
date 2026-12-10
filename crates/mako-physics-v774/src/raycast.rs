@@ -114,6 +114,26 @@ fn probe(
     }
 }
 
+/// The entity a ray hits first within `range`, unless a block is nearer
+/// (`block_distance`). `direction` must be a unit vector.
+pub fn raycast_entity(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    range: f64,
+    block_distance: Option<f64>,
+    targets: impl IntoIterator<Item = (i32, Aabb)>,
+) -> Option<i32> {
+    let limit = block_distance.map_or(range, |block| block.min(range));
+    targets
+        .into_iter()
+        .filter_map(|(id, target)| {
+            let (t, _) = intersect_aabb(origin, direction, &target)?;
+            (t <= limit).then_some((id, t))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(id, _)| id)
+}
+
 pub fn raycast_block(
     world: &impl CollisionWorld,
     origin: [f64; 3],
@@ -367,5 +387,21 @@ mod tests {
         assert!(hit.inside);
         assert_eq!(hit.hit, [0.5, 64.5, 0.5]);
         assert_eq!(hit.face, Direction::Up);
+    }
+
+    #[test]
+    fn the_nearest_entity_in_range_is_picked_unless_a_block_is_nearer() {
+        let near = Aabb::from_feet(2.0, 64.0, 0.0, 0.6, 1.8);
+        let far = Aabb::from_feet(2.5, 64.0, 0.0, 0.6, 1.8);
+        let eye = [0.0, 65.0, 0.0];
+        let ray = [1.0, 0.0, 0.0];
+        let targets = || [(7, far), (3, near)];
+        assert_eq!(raycast_entity(eye, ray, 3.0, None, targets()), Some(3));
+        assert_eq!(raycast_entity(eye, ray, 1.6, None, targets()), None);
+        assert_eq!(raycast_entity(eye, ray, 3.0, Some(1.0), targets()), None);
+        assert_eq!(
+            raycast_entity(eye, [0.0, 1.0, 0.0], 3.0, None, targets()),
+            None
+        );
     }
 }

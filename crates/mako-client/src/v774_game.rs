@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, anyhow, bail};
 use glam::{DVec3, Vec3};
 use mako_assets::{AssetStore, BlockAtlas, MinecraftDir, VersionJar, read_language_json};
-use mako_physics_v774::{BlockHit, Input, InteractionPacket, WorldCollider};
+use mako_physics_v774::{
+    Aabb, BlockHit, Input, InteractionPacket, WorldCollider, entity_dimensions,
+};
 use mako_protocol::Packet;
 use mako_protocol::v774::entities::clientbound::CloseContainer as ClosedContainer;
 use mako_protocol::v774::entities::serverbound::{CloseContainer, HashedSlot, PlayerAction};
@@ -72,6 +74,8 @@ const GAME_MODE_CREATIVE: i8 = 1;
 const PARTICLE_TICK: f32 = 0.05;
 const MAX_PARTICLE_TICKS: u32 = 3;
 const LEVEL_EVENT_BLOCK_BREAK: i32 = 2001;
+const ENTITY_EVENT_HURT: i8 = 2;
+const ENTITY_EVENT_DEATH: i8 = 3;
 
 enum NetMessage {
     Event(Box<PlayEvent>),
@@ -787,6 +791,11 @@ impl Game {
             PlayEvent::HurtAnimation(p) => {
                 self.entities.event(p.entity_id, MotionEvent::Hurt);
             }
+            PlayEvent::EntityEvent(p)
+                if p.status == ENTITY_EVENT_HURT || p.status == ENTITY_EVENT_DEATH =>
+            {
+                self.entities.event(p.entity_id, MotionEvent::Hurt);
+            }
             PlayEvent::TakeItemEntity(take) => {
                 if let Some(entity) = self.world.entities.get(take.item_entity_id) {
                     self.sounds.on_item_pickup(entity.position);
@@ -1016,6 +1025,7 @@ impl Game {
             self.camera.pitch = (-self.local.pitch())
                 .clamp(-MAX_PITCH_DEGREES, MAX_PITCH_DEGREES)
                 .to_radians();
+            self.camera.roll = self.death.camera_roll();
         }
     }
 
@@ -1525,7 +1535,10 @@ impl Game {
         match action {
             Action::Attack if !self.freecam => {
                 let collider = WorldCollider::new(&self.world, &self.assets.registry);
-                self.local.press_attack(&collider, &mut self.outgoing);
+                match self.local.pick_entity(&collider, self.entity_targets()) {
+                    Some(target) => self.local.attack_entity(target, &mut self.outgoing),
+                    None => self.local.press_attack(&collider, &mut self.outgoing),
+                }
             }
             Action::Use if !self.freecam => {
                 let collider = WorldCollider::new(&self.world, &self.assets.registry);
@@ -1554,6 +1567,21 @@ impl Game {
             }
             _ => {}
         }
+    }
+
+    /// The boxes of the entities an attack can hit.
+    fn entity_targets(&self) -> Vec<(i32, Aabb)> {
+        let local = self.local.entity_id();
+        self.world
+            .entities
+            .iter()
+            .filter(|entity| entity.id != local && !entity.is_invisible())
+            .filter_map(|entity| {
+                let (width, height) = entity_dimensions(self.world.entity_name(entity.id)?)?;
+                let [x, y, z] = entity.position;
+                Some((entity.id, Aabb::from_feet(x, y, z, width, height)))
+            })
+            .collect()
     }
 
     fn pick_block(&mut self) {

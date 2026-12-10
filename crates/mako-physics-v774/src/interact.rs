@@ -1,4 +1,6 @@
-use mako_protocol::v774::entities::serverbound::{PlayerAction, UseItem, UseItemOn};
+use mako_protocol::v774::entities::serverbound::{
+    Interact, InteractKind, PlayerAction, UseItem, UseItemOn,
+};
 use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::play::serverbound::{SetHeldSlot, SwingArm};
 
@@ -19,6 +21,7 @@ pub enum InteractionPacket {
     UseItemOn(UseItemOn),
     UseItem(UseItem),
     HeldSlot(SetHeldSlot),
+    Attack(Interact),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -159,6 +162,18 @@ impl Interactor {
         vec![self.swing(), stop]
     }
 
+    /// A left click on an entity: the attack, then the swing.
+    pub fn attack_entity(&mut self, target: i32, sneaking: bool) -> Vec<InteractionPacket> {
+        let mut packets: Vec<InteractionPacket> = self.abort().into_iter().collect();
+        packets.push(InteractionPacket::Attack(Interact {
+            target,
+            kind: InteractKind::Attack,
+            sneaking,
+        }));
+        packets.push(self.swing());
+        packets
+    }
+
     pub fn release_attack(&mut self) -> Vec<InteractionPacket> {
         self.abort().into_iter().collect()
     }
@@ -236,6 +251,7 @@ mod tests {
                 InteractionPacket::UseItemOn(_) => "use-on",
                 InteractionPacket::UseItem(_) => "use",
                 InteractionPacket::HeldSlot(_) => "held",
+                InteractionPacket::Attack(_) => "attack",
             })
             .collect()
     }
@@ -455,5 +471,30 @@ mod tests {
         assert!(interactor.select_slot(2).is_none());
         interactor.server_slot(11);
         assert_eq!(interactor.selected_slot(), 2);
+    }
+
+    #[test]
+    fn attacking_an_entity_cancels_digging_then_attacks_and_swings() {
+        let mut interactor = Interactor::new();
+        let hit = BlockHit {
+            pos: [0, 64, 0],
+            face: Direction::Up,
+            hit: [0.5, 65.0, 0.5],
+            inside: false,
+        };
+        interactor.press_attack(Some(&hit), false, 0.1);
+        let packets = interactor.attack_entity(12, true);
+        assert!(matches!(packets[0], InteractionPacket::Action(_)));
+        assert!(matches!(
+            packets[1],
+            InteractionPacket::Attack(Interact {
+                target: 12,
+                kind: InteractKind::Attack,
+                sneaking: true
+            })
+        ));
+        assert!(matches!(packets[2], InteractionPacket::Swing(_)));
+        assert_eq!(packets.len(), 3);
+        assert!(interactor.digging().is_none());
     }
 }

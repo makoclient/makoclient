@@ -10,6 +10,7 @@ const ACTIVATE_SECONDS: f32 = 1.0;
 // Vanilla hurtTime lasts 10 ticks (0.5 s); the flash fades over that window.
 const HURT_FLASH_SECONDS: f32 = 0.5;
 const HURT_FLASH_ALPHA: f32 = 0.35;
+const HURT_TILT_DEGREES: f32 = 14.0;
 
 // Fullscreen death gradient, the vanilla colors the 1.8.9 client also uses.
 const DEATH_TOP: u32 = 0x500000;
@@ -48,6 +49,7 @@ pub struct Death {
     sent: bool,
     dead_for: f32,
     hurt_left: f32,
+    hurt_dir: f32,
 }
 
 impl Death {
@@ -81,6 +83,7 @@ impl Death {
             }
             PlayEvent::HurtAnimation(hurt) if hurt.entity_id == entity_id => {
                 self.hurt_left = HURT_FLASH_SECONDS;
+                self.hurt_dir = if hurt.yaw.is_finite() { hurt.yaw } else { 0.0 };
             }
             PlayEvent::DamageEvent(damage) if damage.entity_id == entity_id => {
                 self.hurt_left = HURT_FLASH_SECONDS;
@@ -140,6 +143,14 @@ impl Death {
         } else {
             None
         }
+    }
+
+    /// The camera roll in radians of the hurt shake: it swells and fades over
+    /// the flash and leans away from the side the hit came from.
+    pub fn camera_roll(&self) -> f32 {
+        let t = self.hurt_left / HURT_FLASH_SECONDS;
+        let tilt = (t * t * t * t * std::f32::consts::PI).sin() * HURT_TILT_DEGREES;
+        -tilt.to_radians() * self.hurt_dir.to_radians().cos()
     }
 
     pub fn hurt_alpha(&self) -> f32 {
@@ -242,6 +253,20 @@ mod tests {
                 source_position: None,
             },
         ))
+    }
+
+    #[test]
+    fn the_hurt_shake_rolls_the_camera_and_settles() {
+        let mut death = Death::default();
+        assert_eq!(death.camera_roll(), 0.0);
+        death.apply_event(&hurt(7), 7);
+        let mut peak: f32 = 0.0;
+        for _ in 0..10 {
+            death.advance(0.05);
+            peak = peak.max(death.camera_roll().abs());
+        }
+        assert!(peak > 0.1 && peak <= 14.0f32.to_radians() + 1.0e-6);
+        assert!(death.camera_roll().abs() < 1.0e-6);
     }
 
     #[test]

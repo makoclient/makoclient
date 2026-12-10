@@ -30,6 +30,7 @@ pub struct Camera {
     pub precise: DVec3,
     pub yaw: f32,
     pub pitch: f32,
+    pub roll: f32,
     pub fov_y: f32,
 }
 
@@ -40,6 +41,7 @@ impl Camera {
             precise: position.as_dvec3(),
             yaw,
             pitch: pitch.clamp(-MAX_PITCH, MAX_PITCH),
+            roll: 0.0,
             fov_y: 70.0_f32.to_radians(),
         }
     }
@@ -114,7 +116,9 @@ impl Camera {
     }
 
     fn orientation(&self) -> Mat4 {
-        Mat4::from_rotation_x(-self.pitch) * Mat4::from_rotation_y(-self.yaw)
+        Mat4::from_rotation_z(self.roll)
+            * Mat4::from_rotation_x(-self.pitch)
+            * Mat4::from_rotation_y(-self.yaw)
     }
 
     pub fn sky_view_proj(&self, aspect: f32, near: f32, far: f32) -> Mat4 {
