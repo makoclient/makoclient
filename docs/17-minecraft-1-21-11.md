@@ -19,14 +19,14 @@ Status: 2026-11-20. Slices 1–5, 7a (`mako-assets` version/report/JSON language
 | Integrated server: worlds and saves | Generated overworld and superflat worlds, saves under `saves-1.21.11/` (chunks, `world.json` with game mode, seed, time and world type, one file per player), `session.lock` released by the OS when the process ends (a crashed game no longer locks its world, #197), opening a save from the world list, `--host` for friends | Item entities; no saves for entities or mobs |
 | Integrated server: terrain and light | Own overworld terrain generator (hills, water, sand, trees, coal and iron ore, bedrock; not vanilla worldgen), dry-land spawn, sky light down each column using block opacity, Update Light on every block change | Not vanilla worldgen; one biome; no other ores, caves or structures |
 | Integrated server: survival | Digging with dig timing (instant blocks on Start, others on Stop after 70 % of the break time), block drops from the wiki tables (tool check included), survival inventory with starting hotbar, health, food, saturation, fall damage, death and respawn, day and night (20 ticks per second, Update Time once a second, time saved) | Mobs and mob physics; item entity drops, including drops on death; chance drops (saplings, seeds, flint); no vanilla check of dig timing or the packet order of a dig |
-| Launcher | Mojang downloader; `1.21.11` is `available` only in Dev builds (`dev` feature). Play there downloads the jar and assets, builds the reports with Mojang's server jar (Java 21+ on `PATH`, `JAVA_HOME` or `MAKO_JAVA`) and starts `mako-client --game-version 1.21.11` without `--connect` | Official release: enable after gameplay verification. No bundled Java yet |
+| Launcher | Mojang downloader; `1.21.11` is `available` only in Dev builds (`dev` feature). Play there downloads the jar and assets, uses `MAKO_JAVA`, `JAVA_HOME`, a downloaded Mojang Java runtime (fetched automatically if missing into `<launcher data>/runtime/<component>/`), or Java 21+ on `PATH`, builds the reports with Mojang's server jar and starts `mako-client --game-version 1.21.11` without `--connect` | Official release: enable after gameplay verification |
 
 ## Playing 1.21.11 today
 
 1.21.11 is only in Dev builds of the launcher. Release builds do not list it.
 
-1. Start the Dev build of the launcher. Java 21 or newer must be on `PATH`, in `JAVA_HOME` or in `MAKO_JAVA`.
-2. Choose 1.21.11 and press Play. The launcher downloads the jar and assets on first use and builds the reports.
+1. Start the Dev build of the launcher. No manual Java install is needed—if Java 21 or newer is not already set via `MAKO_JAVA` or `JAVA_HOME` (or found on `PATH`), the launcher downloads Mojang's Java runtime automatically.
+2. Choose 1.21.11 and press Play. The launcher downloads the jar, assets, and Mojang's Java runtime (if needed) on first use, then builds the reports.
 3. The game opens on the Select World screen. Create New World sets a name, Survival or Creative, and Default or Superflat. The first start goes straight there.
 4. Esc opens the pause menu. Save and Quit to Title saves the world and returns to the list. Options... changes FOV, sensitivity, invert mouse and fullscreen, and saves them to `options.txt` when you press Done.
 5. Controls come from the same `options.txt` as 1.8.9, so binds carry over. Double-tap forward to sprint. The scroll wheel and keys 1-9 pick hotbar slots. Q drops an item (Ctrl+Q drops the stack). F swaps hands. Middle click picks the block.

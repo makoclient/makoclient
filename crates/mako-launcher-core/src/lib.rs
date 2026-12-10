@@ -8,6 +8,7 @@ pub mod crash;
 pub mod delta;
 pub mod download;
 pub mod import;
+pub mod java_runtime;
 pub mod keychain;
 pub mod link;
 pub mod mods;

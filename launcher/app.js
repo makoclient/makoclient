@@ -88,6 +88,7 @@ let launchAfterSignIn = false;
 let startAfterSignIn = null;
 let startAfterDownload = null;
 let fileSamples = [];
+let fileSamplePhase = "";
 let savedServers = [];
 const serverReach = new Map();
 
@@ -420,9 +421,15 @@ function filesFailed() {
 function fileSpeed() {
   const { state: step, phase, bytes_done: bytes } = gameFiles().progress;
   const now = performance.now();
-  if (step !== "running" || phase !== "asset_objects") {
+  const metered = phase === "asset_objects" || phase === "java";
+  if (step !== "running" || !metered) {
     fileSamples = [];
+    fileSamplePhase = "";
     return 0;
+  }
+  if (phase !== fileSamplePhase) {
+    fileSamples = [];
+    fileSamplePhase = phase;
   }
   if (fileSamples.at(-1)?.bytes !== bytes) fileSamples.push({ at: now, bytes });
   fileSamples = fileSamples.slice(-20);
@@ -448,7 +455,9 @@ function launchLabel(session) {
     const { phase, percent } = gameFiles().progress;
     return [
       "starting",
-      phase === "asset_objects" ? `Downloading… ${percent}%` : "Downloading…",
+      phase === "asset_objects" || phase === "java"
+        ? `Downloading… ${percent}%`
+        : "Downloading…",
     ];
   }
   if (betaState() === "checking") return ["starting", "Checking beta access..."];

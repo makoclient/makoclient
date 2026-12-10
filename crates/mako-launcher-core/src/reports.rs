@@ -16,12 +16,22 @@ const RUN_LIMIT: Duration = Duration::from_secs(600);
 const POLL: Duration = Duration::from_millis(100);
 const LOG_TAIL: usize = 600;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RuntimeDownloadError {
+    Cancelled,
+    Failed(String),
+}
+
 #[derive(Debug, Error)]
 pub enum ReportError {
     #[error(
         "Minecraft 1.21.11 needs Java {MIN_JAVA} or newer once, to build its block list. {0} Install Java {MIN_JAVA} (for example Temurin from adoptium.net), then press Play again."
     )]
     NoJava(String),
+    #[error(
+        "Could not download Mojang's Java runtime: {0}. Install Java {MIN_JAVA} (for example Temurin from adoptium.net) or check your connection, then press Play again."
+    )]
+    JavaDownload(String),
     #[error("Mojang's data generator failed: {0}")]
     Generator(String),
     #[error("the data generator did not write {0}")]
@@ -82,29 +92,78 @@ fn java_major(java: &Path) -> Option<u32> {
     parse_java_major(&text)
 }
 
-fn candidates() -> Vec<PathBuf> {
+pub fn resolve_java(
+    runtime_java: Option<PathBuf>,
+    download_runtime: impl FnOnce() -> Result<PathBuf, RuntimeDownloadError>,
+) -> Result<PathBuf, ReportError> {
     let exe = format!("java{}", std::env::consts::EXE_SUFFIX);
-    let mut list = Vec::new();
-    if let Some(value) = std::env::var_os("MAKO_JAVA").filter(|v| !v.is_empty()) {
-        list.push(PathBuf::from(value));
-    }
-    if let Some(value) = std::env::var_os("JAVA_HOME").filter(|v| !v.is_empty()) {
-        list.push(PathBuf::from(value).join("bin").join(&exe));
-    }
-    list.push(PathBuf::from(exe));
-    list
+    let env_mako_java = std::env::var_os("MAKO_JAVA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let env_java_home = std::env::var_os("JAVA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join("bin").join(&exe));
+    resolve_java_with(
+        env_mako_java,
+        env_java_home,
+        runtime_java,
+        PathBuf::from(exe),
+        java_major,
+        download_runtime,
+    )
 }
 
-pub fn find_java() -> Result<PathBuf, ReportError> {
-    let mut found = None;
-    for path in candidates() {
-        match java_major(&path) {
-            Some(major) if major >= MIN_JAVA => return Ok(path),
-            Some(major) => found = Some(major),
+pub(crate) fn resolve_java_with(
+    env_mako_java: Option<PathBuf>,
+    env_java_home: Option<PathBuf>,
+    runtime_java: Option<PathBuf>,
+    path_java: PathBuf,
+    mut probe_major: impl FnMut(&Path) -> Option<u32>,
+    download_runtime: impl FnOnce() -> Result<PathBuf, RuntimeDownloadError>,
+) -> Result<PathBuf, ReportError> {
+    let mut too_old = None;
+
+    for candidate in [env_mako_java, env_java_home].into_iter().flatten() {
+        match probe_major(&candidate) {
+            Some(major) if major >= MIN_JAVA => return Ok(candidate),
+            Some(major) => too_old = Some(major),
             None => {}
         }
     }
-    Err(ReportError::NoJava(match found {
+
+    if let Some(runtime_path) = runtime_java
+        && probe_major(&runtime_path).is_some_and(|major| major >= MIN_JAVA)
+    {
+        return Ok(runtime_path);
+    }
+
+    let download_error = match download_runtime() {
+        Ok(downloaded) => match probe_major(&downloaded) {
+            Some(major) if major >= MIN_JAVA => return Ok(downloaded),
+            Some(major) => Some(format!(
+                "downloaded runtime is Java {major}, need {MIN_JAVA} or newer"
+            )),
+            None => Some("downloaded runtime did not report a Java version".to_string()),
+        },
+        Err(RuntimeDownloadError::Cancelled) => return Err(ReportError::Cancelled),
+        Err(RuntimeDownloadError::Failed(reason)) => Some(reason),
+    };
+
+    match probe_major(&path_java) {
+        Some(major) if major >= MIN_JAVA => return Ok(path_java),
+        Some(major) => too_old = Some(major),
+        None => {}
+    }
+
+    if let Some(reason) = download_error {
+        let detail = match too_old {
+            Some(major) => format!("{reason} (the Java on this computer is version {major})"),
+            None => reason,
+        };
+        return Err(ReportError::JavaDownload(detail));
+    }
+
+    Err(ReportError::NoJava(match too_old {
         Some(major) => format!("The Java on this computer is version {major}."),
         None => "No Java was found on this computer.".to_string(),
     }))
@@ -266,5 +325,148 @@ mod tests {
             &cancel,
         );
         assert!(matches!(result, Err(ReportError::Io(_))));
+    }
+
+    #[test]
+    fn resolve_java_respects_lookup_order_and_download_fallback() {
+        let mako = PathBuf::from("/mako/java");
+        let home = PathBuf::from("/home/bin/java");
+        let runtime = PathBuf::from("/runtime/bin/java");
+        let downloaded = PathBuf::from("/downloaded/bin/java");
+        let path_java = PathBuf::from("java");
+
+        // 1. MAKO_JAVA >= 21 wins immediately
+        let mut download_called = false;
+        let picked = resolve_java_with(
+            Some(mako.clone()),
+            Some(home.clone()),
+            Some(runtime.clone()),
+            path_java.clone(),
+            |p| (p == mako).then_some(21),
+            || {
+                download_called = true;
+                Ok(downloaded.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(picked, mako);
+        assert!(!download_called);
+
+        // 2. MAKO_JAVA < 21 falls through to JAVA_HOME >= 21
+        let picked = resolve_java_with(
+            Some(mako.clone()),
+            Some(home.clone()),
+            Some(runtime.clone()),
+            path_java.clone(),
+            |p| {
+                if p == mako {
+                    Some(17)
+                } else if p == home {
+                    Some(21)
+                } else {
+                    None
+                }
+            },
+            || {
+                download_called = true;
+                Ok(downloaded.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(picked, home);
+        assert!(!download_called);
+
+        // 3. JAVA_HOME < 21 falls through to existing runtime >= 21
+        let picked = resolve_java_with(
+            None,
+            Some(home.clone()),
+            Some(runtime.clone()),
+            path_java.clone(),
+            |p| {
+                if p == home {
+                    Some(17)
+                } else if p == runtime {
+                    Some(21)
+                } else {
+                    None
+                }
+            },
+            || {
+                download_called = true;
+                Ok(downloaded.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(picked, runtime);
+        assert!(!download_called);
+
+        // 4. Missing runtime downloads BEFORE checking PATH even when PATH has 21+
+        let mut path_probed = false;
+        let picked = resolve_java_with(
+            None,
+            None,
+            None,
+            path_java.clone(),
+            |p| {
+                if p == path_java {
+                    path_probed = true;
+                }
+                Some(21)
+            },
+            || {
+                download_called = true;
+                Ok(downloaded.clone())
+            },
+        )
+        .unwrap();
+        assert_eq!(picked, downloaded);
+        assert!(download_called);
+        assert!(!path_probed);
+
+        // 5. Download fail falls back to PATH >= 21
+        let picked = resolve_java_with(
+            None,
+            None,
+            None,
+            path_java.clone(),
+            |p| (p == path_java).then_some(21),
+            || Err(RuntimeDownloadError::Failed("offline".into())),
+        )
+        .unwrap();
+        assert_eq!(picked, path_java);
+
+        // 6. Download fail without PATH >= 21 returns JavaDownload with reason + older version
+        let err = resolve_java_with(
+            None,
+            None,
+            None,
+            path_java.clone(),
+            |p| (p == path_java).then_some(17),
+            || Err(RuntimeDownloadError::Failed("network error".into())),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ReportError::JavaDownload(_)));
+        let msg = err.to_string();
+        assert!(msg.contains("network error"));
+        assert!(msg.contains("the Java on this computer is version 17"));
+
+        // 7. Cancel returns Cancelled without checking PATH
+        let mut path_checked = false;
+        let err = resolve_java_with(
+            None,
+            None,
+            None,
+            path_java.clone(),
+            |p| {
+                if p == path_java {
+                    path_checked = true;
+                }
+                Some(21)
+            },
+            || Err(RuntimeDownloadError::Cancelled),
+        )
+        .unwrap_err();
+        assert!(matches!(err, ReportError::Cancelled));
+        assert!(!path_checked);
     }
 }

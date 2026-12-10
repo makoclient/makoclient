@@ -53,3 +53,47 @@ test("sizes and times are short", () => {
   assert.equal(timeLeft(90), "about 2 min left");
   assert.equal(timeLeft(Infinity), "");
 });
+
+test("java runtime manifest step shows only the step when totals are zero", () => {
+  const view = filesView(
+    running({
+      phase: "java",
+      done: 0,
+      total: 0,
+      bytes_done: 0,
+      bytes_total: 0,
+      percent: 0,
+    }),
+  );
+  assert.equal(view.detail, "Java runtime from Mojang");
+  assert.equal(view.percent, 0);
+});
+
+test("java runtime download step shows file count, megabytes, speed, ETA, and percent", () => {
+  const view = filesView(
+    running({
+      phase: "java",
+      done: 120,
+      total: 300,
+      bytes_done: 20 * MB,
+      bytes_total: 60 * MB,
+      percent: 33,
+    }),
+    5 * MB,
+  );
+  assert.equal(
+    view.detail,
+    "Java runtime from Mojang, 120 of 300 files, 20.0 MB of 60.0 MB, 5.0 MB/s, about 8 s left",
+  );
+  assert.equal(view.percent, 33);
+});
+
+test("a failed java runtime download shows the error message", () => {
+  const view = filesView({
+    state: "failed",
+    message: "failed to download Java runtime from Mojang",
+  });
+  assert.equal(view.title, "Could not download the Minecraft files");
+  assert.equal(view.detail, "failed to download Java runtime from Mojang");
+  assert.equal(view.percent, null);
+});

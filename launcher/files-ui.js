@@ -7,6 +7,7 @@ const STEPS = {
   client_jar: "The game's textures and models",
   asset_index: "Reading the list of sounds and languages",
   asset_objects: "Sounds, music and languages",
+  java: "Java runtime from Mojang",
   reports: "Building the block list with Java, one time",
 };
 
@@ -38,7 +39,10 @@ export function filesView(progress, speed = 0) {
   if (progress.state !== "running") return null;
   const title = `Downloading Minecraft ${progress.version} from Mojang, only needed once`;
   const parts = [STEPS[progress.phase] ?? "Downloading"];
-  if (progress.phase === "asset_objects")
+  if (
+    (progress.phase === "asset_objects" || progress.phase === "java") &&
+    progress.total > 0
+  )
     parts.push(`${progress.done} of ${progress.total} files`);
   if (progress.bytes_total > 0)
     parts.push(

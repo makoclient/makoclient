@@ -223,7 +223,7 @@ fn install(
 ) -> DownloadResult<(InstallSummary, Vec<Progress>)> {
     let seen = Mutex::new(Vec::new());
     let cancel = AtomicBool::new(false);
-    let summary = downloader.install_version(dir, VERSION, &cancel, &|p| {
+    let summary = downloader.install_version(dir, dir, VERSION, &cancel, &|p| {
         seen.lock().unwrap().push(p);
     })?;
     Ok((summary, seen.into_inner().unwrap()))
@@ -249,6 +249,23 @@ fn parses_manifest_and_version_metadata() {
     .unwrap();
     assert_eq!(meta.asset_index.id, "1.8");
     assert_eq!(meta.downloads.client.size, 7);
+    assert!(meta.java_version.is_none());
+
+    let meta_with_java: VersionMeta = serde_json::from_str(
+        r#"{"id":"1.21.11","assetIndex":{"id":"29","sha1":"aa","size":5,"totalSize":9,
+        "url":"https://launchermeta.mojang.com/v1/packages/aa/29.json"},
+        "downloads":{"client":{"sha1":"bb","size":7,"url":"https://launcher.mojang.com/v1/objects/bb/client.jar"}},
+        "javaVersion":{"component":"java-runtime-delta","majorVersion":21},
+        "libraries":[]}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        meta_with_java
+            .java_version
+            .as_ref()
+            .map(|v| v.component.as_str()),
+        Some("java-runtime-delta")
+    );
 }
 
 #[test]
@@ -421,14 +438,14 @@ fn refuses_untrusted_urls_bad_versions_and_cancelled_runs() {
     let cancel = AtomicBool::new(false);
     for bad in ["../1.8.9", "", ".", "..", "a/b", "a\\b"] {
         assert!(matches!(
-            downloader.install_version(&dir, bad, &cancel, &|_| {}),
+            downloader.install_version(&dir, &dir, bad, &cancel, &|_| {}),
             Err(DownloadError::InvalidVersion(_))
         ));
     }
 
     cancel.store(true, Ordering::Release);
     assert!(matches!(
-        downloader.install_version(&dir, VERSION, &cancel, &|_| {}),
+        downloader.install_version(&dir, &dir, VERSION, &cancel, &|_| {}),
         Err(DownloadError::Cancelled)
     ));
 
@@ -506,6 +523,11 @@ fn percent_stays_within_bounds() {
     assert_eq!(at(DownloadPhase::AssetObjects, 100, 100), 100);
     assert_eq!(at(DownloadPhase::AssetObjects, 500, 100), 100);
     assert_eq!(at(DownloadPhase::AssetObjects, 0, 0), 100);
+    assert_eq!(at(DownloadPhase::Java, 0, 0), 0);
+    assert_eq!(at(DownloadPhase::Java, 0, 100), 0);
+    assert_eq!(at(DownloadPhase::Java, 50, 100), 50);
+    assert_eq!(at(DownloadPhase::Java, 100, 100), 100);
+    assert_eq!(at(DownloadPhase::Java, 500, 100), 100);
 }
 
 #[test]

@@ -35,20 +35,21 @@ const MAX_OBJECT_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_OBJECTS: usize = 1 << 18;
 const MAX_REDIRECTS: usize = 3;
 const SHA1_HEX_LEN: usize = 40;
-const IO_CHUNK: usize = 64 * 1024;
-const WORKERS: usize = 4;
+pub(crate) const IO_CHUNK: usize = 64 * 1024;
+pub(crate) const WORKERS: usize = 4;
 const COMPLETE_MARKER: &str = ".mako-complete";
 const REPORTS_WORK: &str = ".mako-reports-work";
 const MAX_SERVER_BYTES: u64 = 256 * 1024 * 1024;
 
-static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+pub(crate) static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
-type DownloadResult<T> = std::result::Result<T, DownloadError>;
+pub(crate) type DownloadResult<T> = std::result::Result<T, DownloadError>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DownloadEndpoints {
     pub manifest_url: String,
     pub resources_base: String,
+    pub runtime_manifest_url: String,
     pub allow_local: bool,
 }
 
@@ -57,6 +58,7 @@ impl Default for DownloadEndpoints {
         Self {
             manifest_url: MANIFEST_URL.into(),
             resources_base: RESOURCES_BASE.into(),
+            runtime_manifest_url: crate::java_runtime::RUNTIME_MANIFEST_URL.into(),
             allow_local: false,
         }
     }
@@ -68,6 +70,7 @@ impl DownloadEndpoints {
         Self {
             manifest_url: format!("{base}/version_manifest_v2.json"),
             resources_base: format!("{base}/objects"),
+            runtime_manifest_url: format!("{base}/java-runtime/all.json"),
             allow_local: true,
         }
     }
@@ -81,6 +84,7 @@ pub enum DownloadPhase {
     ClientJar,
     AssetIndex,
     AssetObjects,
+    Java,
     Reports,
 }
 
@@ -117,7 +121,7 @@ pub enum Progress {
     Cancelled,
 }
 
-fn running(
+pub(crate) fn running(
     version: &str,
     phase: DownloadPhase,
     done: usize,
@@ -130,6 +134,13 @@ fn running(
         DownloadPhase::VersionMeta => 1,
         DownloadPhase::ClientJar => 2,
         DownloadPhase::AssetIndex => 5,
+        DownloadPhase::Java => {
+            if bytes_total == 0 {
+                0
+            } else {
+                (u128::from(bytes_done.min(bytes_total)) * 100 / u128::from(bytes_total)) as u8
+            }
+        }
         DownloadPhase::Reports => 100,
         DownloadPhase::AssetObjects => {
             let share = if bytes_total == 0 {
@@ -179,6 +190,10 @@ pub enum DownloadError {
     },
     #[error("{0}")]
     Reports(String),
+    #[error("Mojang has no Java runtime \"{component}\" for platform {platform}")]
+    RuntimeUnavailable { platform: String, component: String },
+    #[error("Mojang does not publish a Java runtime for {os}/{arch}")]
+    RuntimeUnsupportedPlatform { os: String, arch: String },
     #[error("download was cancelled")]
     Cancelled,
     #[error("disk error: {0}")]
@@ -221,6 +236,13 @@ struct VersionMeta {
     downloads: VersionDownloads,
     #[serde(rename = "assetIndex")]
     asset_index: AssetIndexRef,
+    #[serde(rename = "javaVersion", default)]
+    java_version: Option<JavaVersionRef>,
+}
+
+#[derive(Deserialize)]
+struct JavaVersionRef {
+    component: String,
 }
 
 #[derive(Deserialize)]
@@ -342,9 +364,18 @@ impl VersionDownloader {
         Ok(Self { http, endpoints })
     }
 
+    pub(crate) fn endpoints(&self) -> &DownloadEndpoints {
+        &self.endpoints
+    }
+
+    pub(crate) fn http_client(&self) -> &Client {
+        &self.http
+    }
+
     pub fn install_version(
         &self,
         minecraft_dir: &Path,
+        data_dir: &Path,
         version_id: &str,
         cancel: &AtomicBool,
         on_progress: &(dyn Fn(Progress) + Sync),
@@ -410,12 +441,6 @@ impl VersionDownloader {
             )));
         }
         let index_sha1 = normalize_sha1(&meta.asset_index.sha1, "asset index sha1")?;
-        let java = if reports::required(version_id) && !reports::present(minecraft_dir, version_id)
-        {
-            Some(reports::find_java()?)
-        } else {
-            None
-        };
 
         on_progress(running(
             version_id,
@@ -469,8 +494,34 @@ impl VersionDownloader {
             self.download_objects(minecraft_dir, version_id, objects, cancel, on_progress)?;
         total_bytes_downloaded = total_bytes_downloaded.saturating_add(stats.bytes);
 
-        if let Some(java) = &java {
-            self.build_reports(minecraft_dir, version_id, &meta, java, cancel, on_progress)?;
+        if reports::required(version_id) && !reports::present(minecraft_dir, version_id) {
+            let component = meta.java_version.as_ref().map(|v| v.component.as_str());
+            let existing_runtime =
+                component.and_then(|c| crate::java_runtime::installed_java(data_dir, c));
+            let mut runtime_bytes = 0u64;
+            let java = reports::resolve_java(existing_runtime, || {
+                let Some(component) = component else {
+                    return Err(reports::RuntimeDownloadError::Failed(format!(
+                        "{version_id} metadata did not specify a Java runtime component"
+                    )));
+                };
+                match self.install_java_runtime(
+                    data_dir,
+                    version_id,
+                    component,
+                    cancel,
+                    on_progress,
+                ) {
+                    Ok(summary) => {
+                        runtime_bytes = summary.bytes_downloaded;
+                        Ok(summary.java_path)
+                    }
+                    Err(DownloadError::Cancelled) => Err(reports::RuntimeDownloadError::Cancelled),
+                    Err(err) => Err(reports::RuntimeDownloadError::Failed(err.to_string())),
+                }
+            })?;
+            total_bytes_downloaded = total_bytes_downloaded.saturating_add(runtime_bytes);
+            self.build_reports(minecraft_dir, version_id, &meta, &java, cancel, on_progress)?;
         }
 
         fs::write(
@@ -638,7 +689,7 @@ impl VersionDownloader {
         })
     }
 
-    fn with_retry<T>(
+    pub(crate) fn with_retry<T>(
         &self,
         cancel: &AtomicBool,
         mut attempt: impl FnMut() -> DownloadResult<T>,
@@ -653,7 +704,7 @@ impl VersionDownloader {
         }
     }
 
-    fn fetch_bytes(
+    pub(crate) fn fetch_bytes(
         &self,
         url: &str,
         max_bytes: u64,
@@ -900,7 +951,12 @@ impl VersionInstaller {
         }
     }
 
-    pub fn start(self: &Arc<Self>, minecraft_dir: PathBuf, version_id: String) -> Result<()> {
+    pub fn start(
+        self: &Arc<Self>,
+        minecraft_dir: PathBuf,
+        data_dir: PathBuf,
+        version_id: String,
+    ) -> Result<()> {
         if self
             .running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -923,10 +979,15 @@ impl VersionInstaller {
                     return;
                 }
             };
-            let outcome =
-                downloader.install_version(&minecraft_dir, &version_id, &state.cancel, &|p| {
+            let outcome = downloader.install_version(
+                &minecraft_dir,
+                &data_dir,
+                &version_id,
+                &state.cancel,
+                &|p| {
                     state.set(p);
-                });
+                },
+            );
             match outcome {
                 Ok(summary) => state.set(Progress::Finished(summary)),
                 Err(DownloadError::Cancelled) => state.set(Progress::Cancelled),
@@ -941,7 +1002,7 @@ impl VersionInstaller {
     }
 }
 
-fn check_cancel(cancel: &AtomicBool) -> DownloadResult<()> {
+pub(crate) fn check_cancel(cancel: &AtomicBool) -> DownloadResult<()> {
     if cancel.load(Ordering::Acquire) {
         Err(DownloadError::Cancelled)
     } else {
@@ -949,11 +1010,11 @@ fn check_cancel(cancel: &AtomicBool) -> DownloadResult<()> {
     }
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id != "." && id != ".." && !id.contains(['/', '\\', '\0'])
 }
 
-fn normalize_sha1(raw: &str, what: &str) -> DownloadResult<String> {
+pub(crate) fn normalize_sha1(raw: &str, what: &str) -> DownloadResult<String> {
     if raw.len() != SHA1_HEX_LEN || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(DownloadError::InvalidMetadata(format!(
             "invalid SHA-1 for {what}"
@@ -971,7 +1032,7 @@ pub(crate) fn hex_lower(bytes: &[u8]) -> String {
     out
 }
 
-fn validate_url(raw: &str, allow_local: bool) -> DownloadResult<url::Url> {
+pub(crate) fn validate_url(raw: &str, allow_local: bool) -> DownloadResult<url::Url> {
     let parsed = url::Url::parse(raw).map_err(|_| DownloadError::UntrustedUrl(raw.into()))?;
     let host = parsed
         .host_str()
@@ -1002,7 +1063,7 @@ fn read_bounded_file(path: &Path, max_bytes: u64, what: &str) -> DownloadResult<
     Ok(out)
 }
 
-fn verify_existing(
+pub(crate) fn verify_existing(
     path: &Path,
     expected_sha1: Option<&str>,
     expected_size: Option<u64>,

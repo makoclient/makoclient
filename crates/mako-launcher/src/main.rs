@@ -35,6 +35,7 @@ struct Launcher {
     accounts: Arc<Accounts>,
     quick_setup: Arc<quick_setup::QuickSetup>,
     downloader: Arc<download::VersionInstaller>,
+    data_dir: PathBuf,
     minecraft_dir: PathBuf,
     game_files_ready: bool,
     game_files_present: bool,
@@ -638,9 +639,10 @@ fn resolve_game_files(own_dir: &std::path::Path, version_id: &str) -> download::
 
 #[tauri::command]
 async fn ensure_game_files(state: State<'_, Mutex<Launcher>>) -> CommandResult {
-    let (own_dir, version_id) = with_launcher(state.clone(), |launcher| {
+    let (own_dir, data_dir, version_id) = with_launcher(state.clone(), |launcher| {
         Ok((
             launcher.minecraft_dir.clone(),
+            launcher.data_dir.clone(),
             launcher.preferences.game_version.clone(),
         ))
     })?;
@@ -655,7 +657,7 @@ async fn ensure_game_files(state: State<'_, Mutex<Launcher>>) -> CommandResult {
         let missing = files == download::GameFiles::Missing && launcher.needs_game_files();
         launcher.game_files_ready = !missing;
         if missing && !launcher.downloader.running() {
-            launcher.downloader.start(own_dir, version_id)?;
+            launcher.downloader.start(own_dir, data_dir, version_id)?;
         }
         launcher.snapshot()
     })
@@ -952,7 +954,8 @@ fn download_version(state: State<'_, Mutex<Launcher>>, version_id: String) -> Co
         }
         let root = mako_assets::MinecraftDir::default_root()
             .context("Could not find the Minecraft folder.")?;
-        launcher.downloader.start(root, version_id)?;
+        let data_dir = launcher.data_dir.clone();
+        launcher.downloader.start(root, data_dir, version_id)?;
         launcher.snapshot()
     })
 }
@@ -1040,7 +1043,8 @@ fn main() -> Result<()> {
             window::show_main_window(app);
         }))
         .setup(|app| {
-            let config_path = app.path().app_config_dir()?.join("preferences.json");
+            let data_dir = app.path().app_config_dir()?;
+            let config_path = data_dir.join("preferences.json");
             let log_directory = app.path().app_log_dir()?;
             std::fs::create_dir_all(&log_directory)?;
             let (preferences, warning) = if config_path.exists() {
@@ -1068,7 +1072,7 @@ fn main() -> Result<()> {
                     client_binary::choose(base, client_binary::cpu_supports_v3())
                 }
             };
-            let minecraft_dir = config_path.with_file_name("minecraft");
+            let minecraft_dir = data_dir.join("minecraft");
             import::set_launcher_minecraft_dir(minecraft_dir.clone());
             let settings = update_settings(app);
             let current_version = app.package_info().version.to_string();
@@ -1138,6 +1142,7 @@ fn main() -> Result<()> {
                 accounts: accounts.clone(),
                 quick_setup: Arc::default(),
                 downloader: Arc::default(),
+                data_dir,
                 minecraft_dir,
                 game_files_ready: false,
                 game_files_present: false,
