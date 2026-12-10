@@ -65,6 +65,7 @@ fn interact(sender: &PlaySender, packet: InteractionPacket) {
         InteractionPacket::UseItemOn(packet) => sender.send(&packet).unwrap(),
         InteractionPacket::UseItem(packet) => sender.send(&packet).unwrap(),
         InteractionPacket::HeldSlot(packet) => sender.send(&packet).unwrap(),
+        InteractionPacket::Attack(packet) => sender.send(&packet).unwrap(),
     }
 }
 

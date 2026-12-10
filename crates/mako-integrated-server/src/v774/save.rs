@@ -16,12 +16,15 @@ use crate::save::{now_ms, write_atomic};
 pub const FORMAT_VERSION: u32 = 1;
 pub const PLAYER_FORMAT: u32 = 1;
 pub const ENTITY_FORMAT: u32 = 1;
+pub const MOB_FORMAT: u32 = 1;
 
 const META_FILE: &str = "world.json";
 const CHUNK_FILE: &str = "chunks.bin";
 const PLAYER_DIR: &str = "players";
 const LOCK_FILE: &str = "session.lock";
 const ENTITY_FILE: &str = "entities.json";
+const MOB_FILE: &str = "mobs.json";
+const MAX_SAVED_MOBS: usize = 512;
 const MAX_ENTITY_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_SAVED_ITEM_ENTITIES: usize = 4096;
 const MAGIC: &[u8; 4] = b"M774";
@@ -220,6 +223,35 @@ impl SavedItemEntityV774 {
             && self.stack.is_valid()
             && self.stack.patch.version == ENTITY_FORMAT
     }
+}
+
+/// A passive mob standing in the world.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedMobV774 {
+    pub kind: String,
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub health: f32,
+}
+
+impl SavedMobV774 {
+    fn is_valid(&self) -> bool {
+        valid_item_name(&self.kind)
+            && self
+                .position
+                .iter()
+                .all(|v| v.is_finite() && v.abs() < 3.0e7)
+            && self.yaw.is_finite()
+            && self.health.is_finite()
+            && self.health > 0.0
+            && self.health <= 1024.0
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct MobFileV774 {
+    format: u32,
+    mobs: Vec<SavedMobV774>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -546,6 +578,7 @@ pub struct SaveTarget {
     pub meta: WorldMetaV774,
     pub chunks: ChunkStoreV774,
     pub item_entities: Vec<SavedItemEntityV774>,
+    pub mobs: Vec<SavedMobV774>,
     pub blocks: Arc<BlockRegistry>,
     pub items: Arc<ItemRegistry>,
     _lock: SaveLock,
@@ -592,6 +625,31 @@ impl SaveTarget {
 
     pub fn write_item_entities(&self, items: &[SavedItemEntityV774]) -> Result<(), SaveError> {
         write_item_entities(&self.dir, items)
+    }
+
+    pub fn write_mobs(&self, mobs: &[SavedMobV774]) -> Result<(), SaveError> {
+        write_mobs(&self.dir, mobs)
+    }
+}
+
+/// A damaged mob file is kept as `mobs.json.damaged` and the world opens
+/// without its animals.
+fn load_mobs(dir: &Path) -> Vec<SavedMobV774> {
+    match read_mobs(dir) {
+        Ok(mobs) => mobs,
+        Err(error) => {
+            let path = dir.join(MOB_FILE);
+            let aside = path.with_extension("json.damaged");
+            log::error!(
+                "mob file {} is damaged ({error}); keeping it as {}",
+                path.display(),
+                aside.display()
+            );
+            if let Err(error) = fs::rename(&path, &aside) {
+                log::error!("cannot move the damaged mob file aside: {error}");
+            }
+            Vec::new()
+        }
     }
 }
 
@@ -730,11 +788,13 @@ impl SavesV774 {
         let chunks = read_chunks(&dir, &blocks)?;
         let lock = SaveLock::acquire(&dir)?;
         let item_entities = load_item_entities(&dir);
+        let mobs = load_mobs(&dir);
         Ok(SaveTarget {
             dir,
             meta,
             chunks,
             item_entities,
+            mobs,
             blocks,
             items,
             _lock: lock,
@@ -902,6 +962,66 @@ pub fn write_item_entities(dir: &Path, items: &[SavedItemEntityV774]) -> Result<
     })
     .map_err(|_| SaveError::damaged("entity file", "it cannot be written"))?;
     write_atomic(&path, &bytes, "entity file")
+}
+
+pub fn read_mobs(dir: &Path) -> Result<Vec<SavedMobV774>, SaveError> {
+    const WHAT: &str = "mob file";
+    let file = match fs::File::open(dir.join(MOB_FILE)) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(SaveError::io(WHAT)(error)),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_ENTITY_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(SaveError::io(WHAT))?;
+    if bytes.len() as u64 > MAX_ENTITY_BYTES {
+        return Err(SaveError::damaged(WHAT, "it is too large"));
+    }
+    #[derive(Deserialize)]
+    struct Header {
+        format: u32,
+    }
+    let header: Header = serde_json::from_slice(&bytes)
+        .map_err(|_| SaveError::damaged(WHAT, "it cannot be read"))?;
+    if header.format > MOB_FORMAT {
+        return Err(SaveError::Newer {
+            what: WHAT,
+            found: header.format,
+        });
+    }
+    if header.format != MOB_FORMAT {
+        return Err(SaveError::Unknown {
+            what: WHAT,
+            found: header.format,
+        });
+    }
+    let file: MobFileV774 = serde_json::from_slice(&bytes)
+        .map_err(|_| SaveError::damaged(WHAT, "it cannot be read"))?;
+    if file.mobs.len() > MAX_SAVED_MOBS {
+        return Err(SaveError::damaged(WHAT, "too many mobs"));
+    }
+    let mut mobs = file.mobs;
+    mobs.retain(SavedMobV774::is_valid);
+    Ok(mobs)
+}
+
+pub fn write_mobs(dir: &Path, mobs: &[SavedMobV774]) -> Result<(), SaveError> {
+    let path = dir.join(MOB_FILE);
+    if mobs.is_empty() {
+        return match fs::remove_file(&path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(SaveError::io("mob file")(error))
+            }
+            _ => Ok(()),
+        };
+    }
+    let bytes = serde_json::to_vec(&MobFileV774 {
+        format: MOB_FORMAT,
+        mobs: mobs.to_vec(),
+    })
+    .map_err(|_| SaveError::damaged("mob file", "it cannot be written"))?;
+    write_atomic(&path, &bytes, "mob file")
 }
 
 pub fn read_chunks(dir: &Path, registry: &BlockRegistry) -> Result<ChunkStoreV774, SaveError> {
@@ -1476,5 +1596,57 @@ mod tests {
         .unwrap();
         fs::write(&path, bytes).unwrap();
         assert_eq!(read_item_entities(&dir).unwrap(), vec![good]);
+    }
+
+    fn cow(x: f64) -> SavedMobV774 {
+        SavedMobV774 {
+            kind: "minecraft:cow".into(),
+            position: [x, -60.0, 2.5],
+            yaw: 90.0,
+            health: 7.5,
+        }
+    }
+
+    #[test]
+    fn mobs_round_trip_and_an_empty_list_removes_the_file() {
+        let (_temp, saves) = saves();
+        let dir = saves.dir("w").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(read_mobs(&dir).unwrap(), Vec::new());
+        let mobs = vec![cow(1.5), cow(-8.0)];
+        write_mobs(&dir, &mobs).unwrap();
+        assert_eq!(read_mobs(&dir).unwrap(), mobs);
+        assert!(dir.join(MOB_FILE).exists());
+        write_mobs(&dir, &[]).unwrap();
+        assert!(!dir.join(MOB_FILE).exists());
+        write_mobs(&dir, &[]).unwrap();
+    }
+
+    #[test]
+    fn damaged_and_newer_mob_files_are_errors_and_bad_mobs_are_dropped() {
+        let (_temp, saves) = saves();
+        let dir = saves.dir("w").unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(MOB_FILE);
+        fs::write(&path, b"{ not json").unwrap();
+        assert!(read_mobs(&dir).is_err());
+        fs::write(&path, br#"{"format": 9, "mobs": []}"#).unwrap();
+        assert!(matches!(read_mobs(&dir), Err(SaveError::Newer { .. })));
+        fs::write(&path, br#"{"format": 0, "mobs": []}"#).unwrap();
+        assert!(matches!(read_mobs(&dir), Err(SaveError::Unknown { .. })));
+        let mut far = cow(1.0);
+        far.position[0] = f64::MAX;
+        let mut dead = cow(2.0);
+        dead.health = 0.0;
+        let mut nameless = cow(3.0);
+        nameless.kind = "Not A Name".into();
+        let good = cow(4.0);
+        let bytes = serde_json::to_vec(&MobFileV774 {
+            format: MOB_FORMAT,
+            mobs: vec![far, dead, nameless, good.clone()],
+        })
+        .unwrap();
+        fs::write(&path, bytes).unwrap();
+        assert_eq!(read_mobs(&dir).unwrap(), vec![good]);
     }
 }

@@ -14,10 +14,12 @@ use mako_protocol::v774::play::clientbound::{self as play_cb, BlockUpdate, KeepA
 use mako_world_v774::{BlockState, menu_index_to_player_inventory_slot};
 
 use super::items::{ItemDrop, ItemEntities};
+use super::melee;
+use super::mobs::{MobKind, Mobs, PlayerHit, PlayerTarget, SOURCE_PLAYERS, sound_payload};
 use super::registries::{self, item_blocks};
 use super::save::{ItemPatch, PlayerDataV774, SaveTarget, SavedItemV774, SavedSlotV774};
 use super::save::{SavedChunkV774, WorldTypeV774, write_player};
-use super::session::{Output, Phase, ServerConfig, Session};
+use super::session::{Attack, Output, Phase, ServerConfig, Session};
 use super::terrain::TerrainBlocks;
 use super::vitals::fall_reset_states;
 use super::world::{FlatBlocks, ServerWorld};
@@ -30,10 +32,11 @@ const AUTOSAVE_TICKS: u64 = 900;
 const TIME_SYNC_TICKS: u64 = 20;
 // New worlds start at sunrise + 1000 ticks, like vanilla's first morning.
 const START_TIME_OF_DAY: i64 = 1000;
+const MAX_ATTACK_REACH: f64 = 6.0;
 const POSITION_QUANTUM: f64 = 4096.0;
 pub(super) const MAX_QUANTIZED_DELTA: i64 = 32_767;
 
-fn angle_byte(degrees: f32) -> i8 {
+pub(super) fn angle_byte(degrees: f32) -> i8 {
     // Wrap first: a float-to-int cast saturates, so 200 degrees would stick at 127.
     (degrees.rem_euclid(360.0) * (256.0 / 360.0)) as u8 as i8
 }
@@ -83,6 +86,7 @@ enum Inbound {
     Packet(u64, Vec<u8>),
     Close(u64),
     SetBlock(BlockPos, u32),
+    SpawnMob(MobKind, [f64; 3]),
     GetBlock(i32, i32, i32, Sender<Option<BlockState>>),
     Shutdown,
 }
@@ -215,6 +219,13 @@ impl LocalServer {
             .map_err(|_| ServerError::Disconnected)
     }
 
+    /// Puts a mob into the world, the way the natural spawner does.
+    pub fn spawn_mob(&self, kind: MobKind, position: [f64; 3]) -> Result<(), ServerError> {
+        self.inbox
+            .send(Inbound::SpawnMob(kind, position))
+            .map_err(|_| ServerError::Disconnected)
+    }
+
     pub fn block(&self, x: i32, y: i32, z: i32) -> Result<Option<BlockState>, ServerError> {
         let (tx, rx) = crossbeam_channel::bounded(1);
         self.inbox
@@ -310,6 +321,7 @@ struct State {
     world_age: i64,
     time_of_day: i64,
     items: ItemEntities,
+    mobs: Mobs,
 }
 
 impl State {
@@ -338,6 +350,7 @@ impl State {
             own.extend(spawn_payload(&peer.session));
         }
         own.extend(self.items.announce());
+        own.extend(self.mobs.announce());
         let mut about: Vec<Vec<u8>> = Vec::new();
         if let Some(joiner) = self.peers.get_mut(&id) {
             about.extend(info_payload(&joiner.session));
@@ -530,6 +543,94 @@ impl State {
         self.broadcast(&broadcasts);
     }
 
+    fn send_to(&self, id: u64, payloads: Vec<Vec<u8>>) {
+        if let Some(peer) = self.peers.get(&id) {
+            for payload in payloads {
+                let _ = peer.tx.send(payload);
+            }
+        }
+    }
+
+    fn tick_mobs(&mut self) {
+        let targets: Vec<PlayerTarget> = self
+            .peers
+            .iter()
+            .filter(|(_, peer)| peer.session.phase() == Phase::Play)
+            .map(|(id, peer)| PlayerTarget {
+                peer: *id,
+                position: peer.session.position(),
+                vulnerable: self.config.game_mode == GameMode::Survival
+                    && !peer.session.vitals().dead,
+            })
+            .collect();
+        if targets.is_empty() {
+            return;
+        }
+        let reach = f64::from(self.config.view_distance.max(2) + 1) * 16.0;
+        let result = self.mobs.tick(
+            &mut self.world,
+            &self.config.blocks,
+            &targets,
+            self.time_of_day,
+            reach,
+            self.config.mob_spawning,
+        );
+        self.broadcast(&result.payloads);
+        for hit in result.hits {
+            self.hurt_player(hit);
+        }
+    }
+
+    fn hurt_player(&mut self, hit: PlayerHit) {
+        let Some(peer) = self.peers.get_mut(&hit.peer) else {
+            return;
+        };
+        let mut out = Output::default();
+        if peer
+            .session
+            .hurt(hit.damage, hit.source, hit.knockback, &mut out)
+            .is_err()
+        {
+            return;
+        }
+        self.send_to(hit.peer, out.own);
+        self.broadcast(&out.broadcast);
+        self.spawn_drops(out.drops);
+    }
+
+    fn attack_mobs(&mut self, attacks: Vec<Attack>) {
+        for attack in attacks {
+            let Some(mob) = self.mobs.get(attack.target) else {
+                continue;
+            };
+            if mob.reach_from(attack.eye) > MAX_ATTACK_REACH {
+                continue;
+            }
+            let position = mob.position;
+            let Some(strike) = self.mobs.attack(
+                attack.target,
+                attack.yaw,
+                attack.damage,
+                attack.knockback,
+                attack.critical,
+                &self.config.items,
+            ) else {
+                continue;
+            };
+            let mut payloads = strike.payloads;
+            if !attack.critical {
+                let name = if attack.charged {
+                    melee::STRONG_SOUND
+                } else {
+                    melee::WEAK_SOUND
+                };
+                payloads.extend(sound_payload(name, SOURCE_PLAYERS, position, 1.0, 1.0));
+            }
+            self.broadcast(&payloads);
+            self.spawn_drops(strike.drops);
+        }
+    }
+
     fn packet(&mut self, id: u64, payload: &[u8]) {
         let online = self
             .peers
@@ -554,6 +655,7 @@ impl State {
                         .is_some_and(|p| p.session.phase() == Phase::Play);
                 self.broadcast(&out.broadcast);
                 self.spawn_drops(std::mem::take(&mut out.drops));
+                self.attack_mobs(std::mem::take(&mut out.attacks));
                 if let Some(peer) = self.peers.get(&id) {
                     for payload in out.own {
                         if peer.tx.send(payload).is_err() {
@@ -627,6 +729,9 @@ impl State {
             first_error.get_or_insert(error);
         }
         if let Err(error) = target.write_item_entities(&self.items.to_saved(&self.config.items)) {
+            first_error.get_or_insert(error);
+        }
+        if let Err(error) = target.write_mobs(&self.mobs.to_saved()) {
             first_error.get_or_insert(error);
         }
         target.meta.time_of_day = self.time_of_day;
@@ -705,6 +810,7 @@ impl State {
         }
         self.tick_entities();
         self.tick_items();
+        self.tick_mobs();
         if self.tick.is_multiple_of(KEEP_ALIVE_TICKS)
             && let Ok(payload) = (KeepAlive {
                 id: self.tick as i64,
@@ -763,6 +869,10 @@ impl State {
             Inbound::Packet(id, payload) => self.packet(id, &payload),
             Inbound::Close(id) => self.leave(id),
             Inbound::SetBlock(pos, state) => self.set_block(pos, state),
+            Inbound::SpawnMob(kind, position) => {
+                let payloads = self.mobs.spawn(kind, position, 0.0);
+                self.broadcast(&payloads);
+            }
             Inbound::GetBlock(x, y, z, reply) => {
                 let _ = reply.send(self.world.block(x, y, z));
             }
@@ -787,11 +897,17 @@ fn thread_main(
     let items = save.as_ref().map_or_else(ItemEntities::new, |target| {
         ItemEntities::restore(&target.item_entities, &config.items)
     });
+    let seed = now_ms() as u64;
+    let mobs = save.as_ref().map_or_else(
+        || Mobs::new(seed),
+        |target| Mobs::restore(seed, &target.mobs),
+    );
     let mut state = State {
         config,
         world,
         peers: HashMap::new(),
         items,
+        mobs,
         save,
         save_error: None,
         tick: 0,

@@ -95,20 +95,26 @@ pub struct ItemEntity {
     sent: [f64; 3],
 }
 
-fn is_solid(blocks: &BlockRegistry, state: u32) -> bool {
+pub(super) fn is_solid(blocks: &BlockRegistry, state: u32) -> bool {
     matches!(
         blocks.render_class(state),
         BlockRenderClass::Opaque | BlockRenderClass::Translucent
     )
 }
 
-fn solid_at(world: &mut ServerWorld, blocks: &BlockRegistry, x: i32, y: i32, z: i32) -> bool {
+pub(super) fn solid_at(
+    world: &mut ServerWorld,
+    blocks: &BlockRegistry,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> bool {
     world
         .block(x, y, z)
         .is_some_and(|state| is_solid(blocks, state))
 }
 
-fn slipperiness(blocks: &BlockRegistry, state: u32) -> f64 {
+pub(super) fn slipperiness(blocks: &BlockRegistry, state: u32) -> f64 {
     match blocks.short_name(state) {
         Some("ice" | "packed_ice") => 0.98,
         Some("blue_ice") => 0.989,
@@ -117,18 +123,20 @@ fn slipperiness(blocks: &BlockRegistry, state: u32) -> f64 {
     }
 }
 
-/// How far the 0.25 box at `position` (bottom centre) may move along `axis`
-/// by `delta` before a solid block stops it.
-fn clip(
+/// How far the box of `width` by `height` at `position` (bottom centre) may
+/// move along `axis` by `delta` before a solid block stops it.
+pub(super) fn clip(
     world: &mut ServerWorld,
     blocks: &BlockRegistry,
     position: [f64; 3],
+    (width, height): (f64, f64),
     axis: usize,
     delta: f64,
 ) -> f64 {
-    let half = [SIZE / 2.0, 0.0, SIZE / 2.0];
+    let half = [width / 2.0, 0.0, width / 2.0];
+    let size = [width, height, width];
     let low: [f64; 3] = std::array::from_fn(|i| position[i] - half[i]);
-    let high: [f64; 3] = std::array::from_fn(|i| low[i] + SIZE);
+    let high: [f64; 3] = std::array::from_fn(|i| low[i] + size[i]);
     let cells = |from: f64, to: f64| -> (i32, i32) {
         (
             (from + EPSILON).floor() as i32,
@@ -222,7 +230,7 @@ impl ItemEntity {
             if delta == 0.0 {
                 continue;
             }
-            let allowed = clip(world, blocks, self.position, axis, delta);
+            let allowed = clip(world, blocks, self.position, (SIZE, SIZE), axis, delta);
             hit[axis] = allowed != delta;
             self.position[axis] += allowed;
         }

@@ -69,6 +69,7 @@ pub fn open_world(folder: &str, config: HostConfig) -> Result<Hosted> {
     let items = Arc::new(items.unwrap_or_else(ItemRegistry::empty));
     let config_with_recipes = ServerConfig {
         recipes: Arc::new(read_recipes(&items)),
+        mob_spawning: true,
         ..ServerConfig::default()
     };
     let target = saves()
@@ -93,6 +94,7 @@ pub fn start(config: HostConfig) -> Result<Hosted> {
                     .map(|items| item_blocks(items, &blocks))
                     .unwrap_or_default(),
                 recipes: Arc::new(items.as_ref().map_or_else(RecipeBook::empty, read_recipes)),
+                mob_spawning: true,
                 ..ServerConfig::default()
             },
         ),

@@ -5,6 +5,8 @@ use mako_physics_v774::dig::{self, DigBlock, DigState};
 
 use super::drops;
 use super::items::{BLOCK_PICKUP_DELAY, ItemDrop, Rng, THROWN_PICKUP_DELAY};
+use super::melee::{self, CHARGED};
+use super::mobs::{SOURCE_PLAYERS, sound_payload};
 use mako_protocol::Error as ProtocolError;
 use mako_protocol::codec::{read_string, write_string};
 use mako_protocol::packet::{
@@ -15,11 +17,12 @@ use mako_protocol::v774::chunk::UnloadChunk;
 use mako_protocol::v774::configuration::KnownPack;
 use mako_protocol::v774::configuration::clientbound as cfg_cb;
 use mako_protocol::v774::configuration::serverbound as cfg_sb;
+use mako_protocol::v774::entities::LpVec3;
 use mako_protocol::v774::entities::clientbound::{
-    AcknowledgeBlockChange, HurtAnimation, OpenScreen,
+    AcknowledgeBlockChange, HurtAnimation, OpenScreen, SetEntityMotion,
 };
 use mako_protocol::v774::entities::serverbound::{
-    CloseContainer, ContainerClick, PlayerAction, UseItemOn,
+    CloseContainer, ContainerClick, Interact, InteractKind, PlayerAction, UseItemOn,
 };
 use mako_protocol::v774::hud::clientbound as hud_cb;
 use mako_protocol::v774::login::{LoginAcknowledged, LoginStart, LoginSuccess};
@@ -76,6 +79,8 @@ const THROW_SPEED: f64 = 0.3;
 const THROW_SPREAD: f64 = 0.02;
 const THROW_DROP: f64 = 0.3;
 const DEATH_SCATTER: f64 = 0.5;
+const HURT_IMMUNITY_TICKS: u64 = 10;
+const PLAYER_KNOCKBACK_LIFT: f64 = 0.4;
 /// Menu slots 0 to 4 are the crafting result and grid, 5 to 45 hold armor,
 /// the inventory, the hotbar and the off hand.
 const FIRST_DROPPED_MENU_SLOT: usize = 5;
@@ -124,6 +129,7 @@ pub struct ServerConfig {
     pub items: Arc<ItemRegistry>,
     pub blocks: Arc<BlockRegistry>,
     pub recipes: Arc<RecipeBook>,
+    pub mob_spawning: bool,
 }
 
 impl Default for ServerConfig {
@@ -141,6 +147,7 @@ impl Default for ServerConfig {
             items: Arc::new(ItemRegistry::empty()),
             blocks: Arc::new(BlockRegistry::empty()),
             recipes: Arc::new(RecipeBook::empty()),
+            mob_spawning: false,
         }
     }
 }
@@ -176,6 +183,21 @@ pub struct Output {
     pub broadcast: Vec<Vec<u8>>,
     /// Items the player's actions put into the world.
     pub drops: Vec<ItemDrop>,
+    /// Entities the player swung at.
+    pub attacks: Vec<Attack>,
+}
+
+/// A left click on an entity, with the damage the held item and the attack
+/// cooldown make of it. The server decides whether the target is in reach.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Attack {
+    pub target: i32,
+    pub damage: f32,
+    pub knockback: f64,
+    pub critical: bool,
+    pub charged: bool,
+    pub eye: [f64; 3],
+    pub yaw: f32,
 }
 
 impl Output {
@@ -217,6 +239,8 @@ pub struct Session {
     ticks: u64,
     digging: Option<(BlockPos, u64)>,
     rng: Rng,
+    last_attack: Option<u64>,
+    immune_until: u64,
 }
 
 impl Session {
@@ -247,6 +271,8 @@ impl Session {
             ticks: 0,
             digging: None,
             rng: Rng::new(0),
+            last_attack: None,
+            immune_until: 0,
         }
     }
 
@@ -915,6 +941,13 @@ impl Session {
                 let close = CloseContainer::decode(payload)?;
                 self.close_container(&close, out)
             }
+            Interact::ID => {
+                let interact = Interact::decode(payload)?;
+                if !self.vitals.dead && interact.kind == InteractKind::Attack {
+                    self.attack(interact.target, out);
+                }
+                Ok(())
+            }
             UseItemOn::ID => {
                 let action = UseItemOn::decode(payload)?;
                 if self.vitals.dead {
@@ -938,6 +971,79 @@ impl Session {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Works out what a swing at `target` does: the held item's attack
+    /// damage scaled by the cooldown, one and a half times for a critical hit.
+    fn attack(&mut self, target: i32, out: &mut Output) {
+        let held = self.inventory.held_item();
+        let (base, speed) = u16::try_from(held.item_id)
+            .ok()
+            .filter(|_| !held.is_empty())
+            .and_then(|id| self.config.items.name(id))
+            .map_or((melee::HAND_DAMAGE, melee::HAND_SPEED), melee::weapon_stats);
+        let since = self
+            .last_attack
+            .map_or(u64::MAX / 2, |at| self.ticks.saturating_sub(at));
+        let scale = melee::charge_scale(since, speed);
+        self.last_attack = Some(self.ticks);
+        let charged = scale > CHARGED;
+        let critical = charged && self.vitals.fall_distance > 0.0 && !self.on_ground;
+        out.attacks.push(Attack {
+            target,
+            damage: melee::hit_damage(base, scale, critical),
+            knockback: melee::KNOCKBACK,
+            critical,
+            charged,
+            eye: [
+                self.position[0],
+                self.position[1] + EYE_HEIGHT,
+                self.position[2],
+            ],
+            yaw: self.yaw,
+        });
+    }
+
+    /// Damage from a mob or an explosion at `source`: survival players lose
+    /// health, are shoved away and cannot be hurt again for half a second.
+    pub fn hurt(
+        &mut self,
+        amount: f32,
+        source: [f64; 3],
+        knockback: f64,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        if self.phase != Phase::Play
+            || self.config.game_mode != GameMode::Survival
+            || self.vitals.dead
+            || self.ticks < self.immune_until
+        {
+            return Ok(());
+        }
+        self.immune_until = self.ticks + HURT_IMMUNITY_TICKS;
+        let change = self.vitals.damage(amount);
+        self.send_vitals_change(change, out)?;
+        let sound = if change.died { "death" } else { "hurt" };
+        out.broadcast.extend(sound_payload(
+            &format!("minecraft:entity.player.{sound}"),
+            SOURCE_PLAYERS,
+            self.position,
+            1.0,
+            1.0,
+        ));
+        let (dx, dz) = (self.position[0] - source[0], self.position[2] - source[2]);
+        let length = (dx * dx + dz * dz).sqrt();
+        if knockback > 0.0 && length > 1.0e-6 {
+            out.send(&SetEntityMotion {
+                entity_id: self.entity_id,
+                velocity: LpVec3([
+                    dx / length * knockback,
+                    PLAYER_KNOCKBACK_LIFT,
+                    dz / length * knockback,
+                ]),
+            })?;
+        }
+        Ok(())
     }
 
     fn click_container(
@@ -3208,6 +3314,193 @@ mod tests {
             !out.own
                 .iter()
                 .any(|p| packet_id(p).unwrap() == OpenScreen::ID)
+        );
+    }
+
+    const COMBAT_ITEMS_REPORT: &[u8] =
+        br#"{"minecraft:dirt": {}, "minecraft:diamond_sword": {}, "minecraft:iron_axe": {}}"#;
+
+    fn fighter() -> (Session, ServerWorld) {
+        let items = ItemRegistry::from_items_report(COMBAT_ITEMS_REPORT).unwrap();
+        let config = ServerConfig {
+            game_mode: GameMode::Survival,
+            items: Arc::new(items),
+            ..Default::default()
+        };
+        let mut session = Session::new(config);
+        let mut world = world();
+        join(&mut session, &mut world);
+        (session, world)
+    }
+
+    fn hold(session: &mut Session, name: &str) {
+        let id = item(session, name);
+        session.inventory.player_slots[HOTBAR_MENU_FIRST] = stack(id, 1);
+    }
+
+    fn swing(session: &mut Session, world: &mut ServerWorld, target: i32) -> Output {
+        feed(
+            session,
+            world,
+            &Interact {
+                target,
+                kind: InteractKind::Attack,
+                sneaking: false,
+            },
+        )
+    }
+
+    #[test]
+    fn a_swing_carries_the_damage_of_the_held_item() {
+        let (mut session, mut world) = fighter();
+        let out = swing(&mut session, &mut world, 77);
+        let [hand] = out.attacks[..] else {
+            panic!("one attack");
+        };
+        assert_eq!((hand.target, hand.damage), (77, 1.0));
+        assert!(hand.charged && !hand.critical);
+        assert_eq!(hand.knockback, melee::KNOCKBACK);
+        assert_eq!(hand.eye[1], session.position()[1] + EYE_HEIGHT);
+
+        hold(&mut session, "minecraft:dirt");
+        ticks(&mut session, 40);
+        assert_eq!(swing(&mut session, &mut world, 1).attacks[0].damage, 1.0);
+        hold(&mut session, "minecraft:diamond_sword");
+        ticks(&mut session, 40);
+        assert_eq!(swing(&mut session, &mut world, 1).attacks[0].damage, 7.0);
+        hold(&mut session, "minecraft:iron_axe");
+        ticks(&mut session, 40);
+        assert_eq!(swing(&mut session, &mut world, 1).attacks[0].damage, 9.0);
+    }
+
+    #[test]
+    fn swinging_again_too_soon_scales_the_damage_by_the_cooldown() {
+        let (mut session, mut world) = fighter();
+        hold(&mut session, "minecraft:diamond_sword");
+        let first = swing(&mut session, &mut world, 1).attacks[0];
+        assert_eq!(first.damage, 7.0);
+        let second = swing(&mut session, &mut world, 1).attacks[0];
+        assert!(second.damage < 1.6 && !second.charged, "{second:?}");
+        ticks(&mut session, 6);
+        let half = swing(&mut session, &mut world, 1).attacks[0];
+        assert!(
+            half.damage > 1.6 && half.damage < 5.0 && !half.charged,
+            "{half:?}"
+        );
+        ticks(&mut session, 13);
+        let full = swing(&mut session, &mut world, 1).attacks[0];
+        assert_eq!(full.damage, 7.0);
+        assert!(full.charged);
+    }
+
+    #[test]
+    fn a_charged_hit_while_falling_is_critical() {
+        let (mut session, mut world) = fighter();
+        hold(&mut session, "minecraft:diamond_sword");
+        move_to(&mut session, &mut world, 0.5, -50.0, 0.5, 0);
+        move_to(&mut session, &mut world, 0.5, -51.0, 0.5, 0);
+        let crit = swing(&mut session, &mut world, 1).attacks[0];
+        assert!(crit.critical);
+        assert_eq!(crit.damage, 10.5);
+        ticks(&mut session, 20);
+        let weak_crit = swing(&mut session, &mut world, 1).attacks[0];
+        assert!(weak_crit.critical, "still falling and charged again");
+        move_to(&mut session, &mut world, 0.5, -52.0, 0.5, 1);
+        ticks(&mut session, 20);
+        let grounded = swing(&mut session, &mut world, 1).attacks[0];
+        assert!(!grounded.critical);
+        assert_eq!(grounded.damage, 7.0);
+    }
+
+    #[test]
+    fn a_dead_player_and_other_interactions_attack_nothing() {
+        let (mut session, mut world) = fighter();
+        let out = feed(
+            &mut session,
+            &mut world,
+            &Interact {
+                target: 5,
+                kind: InteractKind::Interact { hand: 0 },
+                sneaking: false,
+            },
+        );
+        assert!(out.attacks.is_empty());
+        session.vitals.dead = true;
+        assert!(swing(&mut session, &mut world, 5).attacks.is_empty());
+    }
+
+    #[test]
+    fn mob_damage_hurts_shoves_and_gives_half_a_second_of_immunity() {
+        let (mut session, _) = fighter();
+        let mut out = Output::default();
+        session.hurt(3.0, [0.5, -60.0, 2.5], 0.4, &mut out).unwrap();
+        assert_eq!(session.vitals().health, 17.0);
+        let health = play_cb::SetHealth::decode(
+            out.own
+                .iter()
+                .find(|p| packet_id(p).unwrap() == play_cb::SetHealth::ID)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(health.health, 17.0);
+        let motion = SetEntityMotion::decode(
+            out.own
+                .iter()
+                .find(|p| packet_id(p).unwrap() == SetEntityMotion::ID)
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(motion.velocity.0[2] < -0.3, "pushed away from the mob");
+        assert!((motion.velocity.0[1] - PLAYER_KNOCKBACK_LIFT).abs() < 1.0e-3);
+        assert!(
+            out.broadcast
+                .iter()
+                .any(|p| packet_id(p).unwrap() == HurtAnimation::ID)
+        );
+        assert!(
+            out.broadcast
+                .iter()
+                .any(|p| packet_id(p).unwrap() == mako_protocol::v774::hud::clientbound::Sound::ID)
+        );
+
+        let mut again = Output::default();
+        session
+            .hurt(3.0, [0.5, -60.0, 2.5], 0.4, &mut again)
+            .unwrap();
+        assert_eq!(session.vitals().health, 17.0, "immune for ten ticks");
+        assert!(again.own.is_empty());
+        ticks(&mut session, 10);
+        session
+            .hurt(3.0, [0.5, -60.0, 2.5], 0.4, &mut Output::default())
+            .unwrap();
+        let health = session.vitals().health;
+        assert!(
+            health > 14.0 && health < 15.0,
+            "{health}: hurt again, a little regeneration"
+        );
+    }
+
+    #[test]
+    fn creative_players_take_no_mob_damage_and_a_killing_hit_drops_the_inventory() {
+        let mut session = Session::new(ServerConfig::default());
+        let mut world = world();
+        join(&mut session, &mut world);
+        let mut out = Output::default();
+        session.hurt(5.0, [0.0; 3], 0.4, &mut out).unwrap();
+        assert_eq!(session.vitals().health, 20.0);
+        assert!(out.own.is_empty() && out.broadcast.is_empty());
+
+        let (mut session, _) = fighter();
+        hold(&mut session, "minecraft:dirt");
+        let mut out = Output::default();
+        session.hurt(30.0, [0.0; 3], 0.0, &mut out).unwrap();
+        assert!(session.vitals().dead);
+        assert_eq!(out.drops.len(), 1, "the dirt in the hand is thrown");
+        assert!(
+            !out.own
+                .iter()
+                .any(|p| packet_id(p).unwrap() == SetEntityMotion::ID),
+            "no shove without knockback"
         );
     }
 }

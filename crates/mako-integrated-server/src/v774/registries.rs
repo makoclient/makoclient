@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 use mako_world_v774::{AIR, BlockRegistry, Dimension, ItemRegistry};
 
+use super::mobs::MobKind;
+
 pub const OVERWORLD: &str = "minecraft:overworld";
 pub const REGISTRY_DIMENSION_TYPE: &str = "minecraft:dimension_type";
 pub const REGISTRY_BIOME: &str = "minecraft:worldgen/biome";
@@ -12,6 +14,7 @@ pub const PLAYER: &str = "minecraft:player";
 pub const PLAYER_KIND: i32 = 0;
 pub const ITEM: &str = "minecraft:item";
 pub const ITEM_KIND: i32 = 1;
+pub const FIRST_MOB_KIND: i32 = 2;
 
 fn flag(value: bool) -> Nbt {
     Nbt::Byte(i8::from(value))
@@ -60,16 +63,14 @@ pub fn registries(dimension: Dimension) -> Vec<Registry> {
         },
         Registry {
             id: REGISTRY_ENTITY_TYPE.into(),
-            entries: vec![
-                RegistryEntry {
-                    id: PLAYER.into(),
+            entries: [PLAYER, ITEM]
+                .into_iter()
+                .chain(MobKind::ALL.iter().map(|kind| kind.name()))
+                .map(|id| RegistryEntry {
+                    id: id.into(),
                     data: None,
-                },
-                RegistryEntry {
-                    id: ITEM.into(),
-                    data: None,
-                },
-            ],
+                })
+                .collect(),
         },
     ]
 }
