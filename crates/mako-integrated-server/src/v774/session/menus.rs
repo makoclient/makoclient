@@ -206,7 +206,7 @@ impl Session {
             CRAFTING_TABLE => self.open_crafting_table(world, out)?,
             CHEST => self.open_block_menu(Kind::Chest, pos, world, out)?,
             FURNACE => self.open_block_menu(Kind::Furnace, pos, world, out)?,
-            name if name.ends_with(BED_SUFFIX) => self.use_bed(pos, state, out)?,
+            name if name.ends_with(BED_SUFFIX) => self.use_bed(pos, state, world, out)?,
             _ => return Ok(false),
         }
         Ok(true)

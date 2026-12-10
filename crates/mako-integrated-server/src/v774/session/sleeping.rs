@@ -27,6 +27,8 @@ const BED_MISSING: &str = "Your home bed was missing or obstructed";
 pub(super) struct Sleeping {
     bed: BlockPos,
     ticks: u32,
+    /// Where the player stands up: a free spot beside the bed.
+    wake: [f64; 3],
 }
 
 impl Session {
@@ -71,6 +73,7 @@ impl Session {
         &mut self,
         pos: BlockPos,
         state: u32,
+        world: &mut ServerWorld,
         out: &mut Output,
     ) -> Result<(), SessionError> {
         let Some(head) = self.bed_head(pos, state) else {
@@ -93,9 +96,11 @@ impl Session {
             return self.say(TOO_FAR, true, out);
         }
         self.cancel_eating(out)?;
+        let wake = self.stand_beside(head, world);
         self.sleeping = Some(Sleeping {
             bed: head,
             ticks: 0,
+            wake,
         });
         self.position = [
             f64::from(head.x) + 0.5,
@@ -111,9 +116,12 @@ impl Session {
     /// Gets up. `morning` is true after a whole night's sleep, which moves
     /// the clock to the next sunrise.
     pub(super) fn wake_up(&mut self, morning: bool, out: &mut Output) -> Result<(), SessionError> {
-        if self.sleeping.take().is_none() {
+        let Some(sleeping) = self.sleeping.take() else {
             return Ok(());
-        }
+        };
+        self.position = sleeping.wake;
+        self.on_ground = true;
+        self.last_move = None;
         if morning {
             out.time_of_day = Some((self.time_of_day.div_euclid(DAY_TICKS) + 1) * DAY_TICKS);
         }
@@ -157,21 +165,17 @@ impl Session {
             .is_some_and(|name| name.ends_with(BED_SUFFIX))
     }
 
-    /// Where a respawning player stands next to their bed, `None` when the
-    /// bed is gone or no free spot is left.
-    pub(super) fn bed_respawn(&mut self, world: &mut ServerWorld) -> Option<[f64; 3]> {
-        let bed = self.bed_spawn?;
-        if !self.is_bed_at(bed, world) {
-            return None;
-        }
-        let free = |x: i32, y: i32, z: i32, world: &mut ServerWorld| {
-            let blocks = &self.config.blocks;
-            let air = |world: &mut ServerWorld, y: i32| {
+    /// A free spot to stand beside the bed head, on top of the bed when
+    /// every side is blocked.
+    fn stand_beside(&self, bed: BlockPos, world: &mut ServerWorld) -> [f64; 3] {
+        let blocks = &self.config.blocks;
+        let mut free = |x: i32, y: i32, z: i32| {
+            let mut air = |y: i32| {
                 world
                     .block(x, y, z)
                     .is_some_and(|state| blocks.is_air(state))
             };
-            air(world, y) && air(world, y + 1)
+            air(y) && air(y + 1)
         };
         let around = [
             (1, 0),
@@ -185,17 +189,23 @@ impl Session {
         ];
         for (dx, dz) in around {
             let (x, z) = (bed.x + dx, bed.z + dz);
-            if free(x, bed.y, z, world) {
-                return Some([f64::from(x) + 0.5, f64::from(bed.y), f64::from(z) + 0.5]);
+            if free(x, bed.y, z) {
+                return [f64::from(x) + 0.5, f64::from(bed.y), f64::from(z) + 0.5];
             }
         }
-        free(bed.x, bed.y + 1, bed.z, world).then(|| {
-            [
-                f64::from(bed.x) + 0.5,
-                f64::from(bed.y) + BED_TOP,
-                f64::from(bed.z) + 0.5,
-            ]
-        })
+        [
+            f64::from(bed.x) + 0.5,
+            f64::from(bed.y) + 1.0,
+            f64::from(bed.z) + 0.5,
+        ]
+    }
+
+    /// Where a respawning player stands next to their bed, `None` when the
+    /// bed is gone.
+    pub(super) fn bed_respawn(&mut self, world: &mut ServerWorld) -> Option<[f64; 3]> {
+        let bed = self.bed_spawn?;
+        self.is_bed_at(bed, world)
+            .then(|| self.stand_beside(bed, world))
     }
 
     /// The respawn position: beside the bed when it still stands, else the

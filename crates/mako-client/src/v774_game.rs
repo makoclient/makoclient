@@ -263,7 +263,7 @@ fn load_assets() -> Result<Assets> {
         .version(VERSION_ID)
         .with_context(|| format!("Minecraft {VERSION_ID} is not installed"))?;
     let atlas = jar
-        .block_atlas()
+        .block_atlas_with_entities()
         .context("cannot build the block texture atlas")?;
     let models = ModelSetV774::build(&registry, &mut |path| jar.read(path).ok());
     log::info!(

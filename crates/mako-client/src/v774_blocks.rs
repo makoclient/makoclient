@@ -11,9 +11,12 @@ use crate::v774_hud::{
     IconResolver, SlotIcon, cell_contains, draw_arrow, draw_carried, draw_cell, draw_panel,
     inventory_origin, inventory_slot_rect, slot_icon, storage_slot_at,
 };
-use mako_render::{Ui, rgba};
+use mako_render::{Ui, Weight, rgb, rgba};
 
 const CELL: f32 = 18.0;
+const TITLE_SIZE: f32 = 8.0;
+const TITLE_X: f32 = 8.0;
+const TITLE_MIDDLE: f32 = 10.0;
 const CHEST_X: f32 = 7.0;
 const CHEST_Y: f32 = 17.0;
 const CHEST_COLUMNS: usize = 9;
@@ -211,6 +214,19 @@ pub fn draw(
     let (width, height) = ui.size();
     let origin = inventory_origin(width, height);
     draw_panel(ui, origin);
+    let title = match screen {
+        BlockScreen::Chest => "Chest",
+        BlockScreen::Furnace => "Furnace",
+    };
+    let middle = ui.cap_middle(0.0, TITLE_SIZE, Weight::Regular);
+    ui.text(
+        origin.0 + TITLE_X,
+        origin.1 + TITLE_MIDDLE - middle,
+        title,
+        TITLE_SIZE,
+        Weight::Regular,
+        rgb(0x404040),
+    );
     if screen == BlockScreen::Furnace {
         draw_flame(ui, origin.0 + FLAME.0, origin.1 + FLAME.1, furnace.0);
         draw_arrow(ui, origin.0 + ARROW.0, origin.1 + ARROW.1);
@@ -395,6 +411,10 @@ mod tests {
         );
         assert!(burning.vertex_count() > idle.vertex_count());
         let chest_quads = chest_ui.vertex_count() / 4;
-        assert_eq!(chest_quads, 2 + BlockScreen::Chest.total_slots() * 2);
+        assert_eq!(
+            chest_quads,
+            2 + BlockScreen::Chest.total_slots() * 2 + "Chest".len(),
+            "panel, cells and one quad per letter of the title"
+        );
     }
 }

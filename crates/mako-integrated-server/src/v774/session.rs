@@ -4066,6 +4066,21 @@ mod tests {
             let out = tick_once(&mut session);
             assert_eq!(out.time_of_day, Some(24_000), "the next sunrise");
             assert_eq!(metadata(&out.broadcast, 6), [EntityDataValue::Pose(0)]);
+            let sync = all::<play_cb::SyncPosition>(&out.own);
+            assert_eq!(sync.len(), 1, "the player is moved off the bed");
+            let [x, y, z] = session.position();
+            assert_eq!(y, -60.0, "standing on the floor, not on the mattress");
+            assert!(
+                (x, z) != (2.5, 1.5) && (x, z) != (2.5, 0.5),
+                "beside the bed, not on either half: {x} {z}"
+            );
+            let before = session.position();
+            move_to(&mut session, &mut world, x + 1.0, -60.0, z, 1);
+            assert_eq!(
+                session.position(),
+                [before[0] + 1.0, -60.0, before[2]],
+                "movement is accepted again"
+            );
             let out = tick_for(&mut session, 5);
             assert_eq!(out.time_of_day, None);
         }
