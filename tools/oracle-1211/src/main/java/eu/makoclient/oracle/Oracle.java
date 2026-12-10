@@ -1058,7 +1058,7 @@ public final class Oracle {
 		} else if (packet instanceof ServerboundSwingPacket) {
 			p.put("type", "swing");
 			p.put("hand", ((ServerboundSwingPacket) packet).getHand().name());
-		} else if (scenario.combat) {
+		} else if (scenario.combat && packet.getClass().getName().contains(".Serverbound")) {
 			p.put("type", "other");
 			p.put("class", packet.getClass().getSimpleName());
 		} else {
