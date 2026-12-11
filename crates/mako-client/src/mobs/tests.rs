@@ -180,11 +180,9 @@ fn a_pig_wanders_around_on_its_own_but_stays_on_dry_ground() {
     let mut farthest: f64 = 0.0;
     for _ in 0..3000 {
         rig.run(1);
-        let pos = rig.mob(id).body.pos;
-        let block = rig
-            .world
-            .block(pos[0].floor() as i32, 63, pos[2].floor() as i32);
-        assert_ne!(block.id(), 9, "the pig walked into the pond at {pos:?}");
+        let body = &rig.mob(id).body;
+        let pos = body.pos;
+        assert!(!body.in_water, "the pig walked into the pond at {pos:?}");
         assert!((pos[1] - 64.0).abs() < 0.2);
         farthest = farthest.max((pos[0] - start[0]).hypot(pos[2] - start[2]));
     }
@@ -582,7 +580,7 @@ fn a_mob_killed_by_the_player_leaves_experience_but_a_fall_does_not() {
     rig.run(1);
     let mut list = std::mem::take(&mut rig.mobs.list);
     let mob = list.iter_mut().find(|m| m.id == lone).expect("pig");
-    rig.mobs.hurt_mob(mob, 40.0);
+    rig.mobs.brain().hurt_mob(mob, 40.0);
     rig.mobs.list = list;
     rig.run(1);
     assert_eq!(orb_value(&rig), 0);

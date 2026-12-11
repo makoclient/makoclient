@@ -300,3 +300,68 @@ fn the_new_animals_drop_their_vanilla_loot() {
         assert!(species.max_health() > 0.0);
     }
 }
+
+type Crowd = (Vec<(i32, [u64; 3], u32, u32)>, Vec<String>);
+
+fn crowd_run(parallel_from: usize) -> Crowd {
+    let mut rig = Rig::with_mode(flat(4), NIGHT, Mode::Creative);
+    rig.mobs.parallel_from = parallel_from;
+    let kinds = [
+        Species::Cow,
+        Species::Sheep,
+        Species::Zombie,
+        Species::Skeleton,
+        Species::Pig,
+        Species::Spider,
+    ];
+    for index in 0..150 {
+        let x = -20.5 + f64::from(index % 15) * 3.0;
+        let z = -20.5 + f64::from(index / 15) * 4.0;
+        rig.add(kinds[index as usize % kinds.len()], x, 64.0, z);
+    }
+    let mut events = Vec::new();
+    for _ in 0..300 {
+        rig.run(1);
+        events.extend(rig.mobs.drain_events().map(|event| format!("{event:?}")));
+        events.extend(rig.mobs.drain_sounds().map(|sound| format!("{sound:?}")));
+    }
+    let mobs = rig
+        .mobs
+        .list
+        .iter()
+        .map(|m| {
+            (
+                m.id,
+                m.body.pos.map(f64::to_bits),
+                m.yaw.to_bits(),
+                m.health.to_bits(),
+            )
+        })
+        .collect();
+    (mobs, events)
+}
+
+#[test]
+fn mob_threads_give_the_same_result_as_one_thread() {
+    let alone = crowd_run(usize::MAX);
+    let shared = crowd_run(0);
+    assert!(alone.0.len() > 100, "the crowd survived: {}", alone.0.len());
+    let moved = |m: &(i32, [u64; 3], u32, u32)| (f64::from_bits(m.1[0]) + 20.5) % 3.0 != 0.0;
+    assert!(
+        alone.0.iter().filter(|m| moved(m)).count() > 10,
+        "the crowd stood still"
+    );
+    assert_eq!(alone.0.len(), shared.0.len(), "mob count");
+    for (a, b) in alone.0.iter().zip(&shared.0) {
+        assert_eq!(a, b, "mob state");
+    }
+    let first = alone.1.iter().zip(&shared.1).position(|(a, b)| a != b);
+    assert_eq!(
+        first.map(|at| (&alone.1[at], &shared.1[at])),
+        None,
+        "events of {} and {}",
+        alone.1.len(),
+        shared.1.len()
+    );
+    assert_eq!(alone.1.len(), shared.1.len());
+}
