@@ -86,6 +86,7 @@ mod needles;
 mod net;
 mod options;
 mod options_menu;
+mod os_info;
 mod pack_browser;
 mod pack_cache;
 mod pack_menu;
@@ -279,6 +280,7 @@ fn main() -> Result<()> {
         Some(id) => ProtocolVersion::from_game_version(id)
             .with_context(|| format!("unknown --game-version {id}; use 1.8.9 or 1.21.11"))?,
     };
+    telemetry::set_game(game_version.game_version());
     if game_version == ProtocolVersion::V1_21_11 {
         let hosting = has("--host");
         if connect.is_some() && (hosting || has("--lan")) {

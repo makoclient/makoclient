@@ -451,11 +451,11 @@
                     <input type="checkbox" id="crash-reports" />
                   </label>
                   <label class="row" for="daily-count">
-                    <span class="row-name">Count me as a player<button class="info-tip" type="button" aria-label="More about the player count" aria-expanded="false" data-info="Once a day the game sends its version, system and the date, and how many minutes you played on your last day. While the game is open it also says so every 5 minutes, with a random number that is new each time you start it, for the "playing now" count. There is no lasting ID, so your days cannot be linked. Your name, account and IP address are not sent. It is on by default."><span data-icon="info"></span></button></span>
+                    <span class="row-name">Count me as a player<button class="info-tip" type="button" aria-label="More about the player count" aria-expanded="false" data-info="Once a day the game sends its version, system and the date, and how many minutes you played on your last day. While the game is open it also says so every 5 minutes, with a random number that is new each time you start it, your system and version, the game version and whether you are in a menu, a world or on a server, for the "playing now" count. There is no lasting ID, so your days cannot be linked. Your name, account and IP address are not sent. It is on by default."><span data-icon="info"></span></button></span>
                     <input type="checkbox" id="daily-count" />
                   </label>
                   <label class="row" for="analytics">
-                    <span class="row-name">Usage statistics<button class="info-tip" type="button" aria-label="More about usage statistics" aria-expanded="false" data-info="Sends game version, system, graphics card, FPS, play time and benchmark results with a random install ID. It never sends your name, account, servers or chat. It stays off until you allow it."><span data-icon="info"></span></button></span>
+                    <span class="row-name">Usage statistics<button class="info-tip" type="button" aria-label="More about usage statistics" aria-expanded="false" data-info="Sends game version, exact system version, graphics card, the settings that affect speed, FPS, how many frames were slow and why, play time and benchmark results with a random install ID. It never sends your name, account, servers or chat. It stays off until you allow it."><span data-icon="info"></span></button></span>
                     <input type="checkbox" id="analytics" />
                   </label>
                 </div>
@@ -477,7 +477,7 @@
                     </div>
                     <div>
                       <dt>Usage statistics, benchmark results and Quick setup results</dt>
-                      <dd>Version, OS, CPU, graphics card, FPS and play time, to telemetry.makoclient.com and bench.makoclient.com. A random install ID goes with usage statistics only. Only if you allow it above.</dd>
+                      <dd>Version, exact OS version, CPU, graphics card, speed-related settings, FPS, slow frame counts and play time, to telemetry.makoclient.com and bench.makoclient.com. A random install ID goes with usage statistics only. Only if you allow it above.</dd>
                     </div>
                     <div>
                       <dt>Beta access check</dt>
@@ -737,8 +737,10 @@
       <div id="consent-text">
         <p class="dialog-description">
           Share anonymous usage statistics and benchmark results? Usage
-          statistics include your game version, operating system, graphics
-          card, FPS, play time and a random install ID. Benchmark results
+          statistics include your game version, exact operating system
+          version, graphics card, the settings that affect speed, FPS, how
+          many frames were slow and why, play time and a random install ID.
+          Benchmark results
           include your CPU, RAM, graphics card, screen resolution and the
           benchmark numbers, and are sent automatically when you run one or
           Quick setup.

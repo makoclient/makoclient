@@ -1300,6 +1300,13 @@ impl Game {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
+        crate::telemetry::heartbeat(if self.worlds.is_some() {
+            crate::telemetry::Activity::Menu
+        } else if self.singleplayer {
+            crate::telemetry::Activity::Singleplayer
+        } else {
+            crate::telemetry::Activity::Multiplayer
+        });
         self.drain_network(event_loop);
         if self.freecam {
             let speed = if self.controls.fast() {
