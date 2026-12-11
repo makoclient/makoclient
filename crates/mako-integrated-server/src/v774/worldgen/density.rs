@@ -495,6 +495,32 @@ pub struct Eval {
     pub corners: Vec<Vec<f64>>,
     pub mode: Mode,
     pub cell: CellPos,
+    /// Reused column buffers for [`Program::eval_batch`].
+    pool: Vec<Vec<f64>>,
+    /// The chunk generator's density column.
+    pub column_buffer: Vec<f64>,
+}
+
+/// One block column inside a chunk whose corners are already in [`Eval::corners`].
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnPos {
+    pub x: i32,
+    pub z: i32,
+    pub min_y: i32,
+    pub cell_height: i32,
+    pub cell: CellPos,
+}
+
+impl ColumnPos {
+    #[inline]
+    fn cell_at(&self, i: usize) -> CellPos {
+        let ch = self.cell_height as usize;
+        CellPos {
+            iy: i / ch,
+            fy: (i % ch) as f64 / f64::from(self.cell_height),
+            ..self.cell
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -532,6 +558,8 @@ impl Eval {
             corners: vec![Vec::new(); program.interpolated.len()],
             mode: Mode::Direct,
             cell: CellPos::default(),
+            pool: Vec::new(),
+            column_buffer: Vec::new(),
         }
     }
 
@@ -544,6 +572,17 @@ impl Eval {
             self.counter = 1;
         }
         self.generation = self.counter;
+    }
+
+    fn take(&mut self, n: usize) -> Vec<f64> {
+        let mut v = self.pool.pop().unwrap_or_default();
+        v.clear();
+        v.resize(n, 0.0);
+        v
+    }
+
+    fn give(&mut self, v: Vec<f64>) {
+        self.pool.push(v);
     }
 
     /// Starts a new chunk whose flat-cache columns begin at block (x0, z0).
@@ -900,6 +939,118 @@ impl Program {
         e.mode = mode;
         e.generation = saved;
         v
+    }
+
+    /// Evaluates node `id` for every block of a column at once (`out.len()` blocks from
+    /// `min_y`). Same arithmetic per block as [`Program::eval`] in interpolate mode; branches of
+    /// `range_choice` are both computed and selected per block, which gives the same values
+    /// because every density function is pure.
+    pub fn eval_batch(&self, id: NodeId, e: &mut Eval, col: &ColumnPos, out: &mut [f64]) {
+        let n = out.len();
+        macro_rules! binary {
+            ($a:expr, $b:expr, $op:expr) => {{
+                self.eval_batch($a, e, col, out);
+                let mut t = e.take(n);
+                self.eval_batch($b, e, col, &mut t);
+                for (o, v) in out.iter_mut().zip(&t) {
+                    *o = $op(*o, *v);
+                }
+                e.give(t);
+            }};
+        }
+        macro_rules! unary {
+            ($a:expr, $op:expr) => {{
+                self.eval_batch($a, e, col, out);
+                for o in out.iter_mut() {
+                    *o = $op(*o);
+                }
+            }};
+        }
+        match &self.nodes[id as usize] {
+            Node::Const(c) => out.fill(*c),
+            Node::Add(a, b) => binary!(*a, *b, |x: f64, y: f64| x + y),
+            Node::Mul(a, b) => binary!(*a, *b, |x: f64, y: f64| x * y),
+            Node::Min(a, b) => binary!(*a, *b, |x: f64, y: f64| x.min(y)),
+            Node::Max(a, b) => binary!(*a, *b, |x: f64, y: f64| x.max(y)),
+            Node::Abs(a) => unary!(*a, |v: f64| v.abs()),
+            Node::Square(a) => unary!(*a, |v: f64| v * v),
+            Node::Cube(a) => unary!(*a, |v: f64| v * v * v),
+            Node::HalfNegative(a) => unary!(*a, |v: f64| if v > 0.0 { v } else { v * 0.5 }),
+            Node::QuarterNegative(a) => {
+                unary!(*a, |v: f64| if v > 0.0 { v } else { v * 0.25 })
+            }
+            Node::Squeeze(a) => unary!(*a, |v: f64| {
+                let v = v.clamp(-1.0, 1.0);
+                v / 2.0 - v * v * v / 24.0
+            }),
+            Node::Invert(a) => unary!(*a, |v: f64| 1.0 / v),
+            Node::Clamp { input, min, max } => {
+                let (lo, hi) = (*min, *max);
+                unary!(*input, |v: f64| v.clamp(lo, hi))
+            }
+            Node::RangeChoice {
+                input,
+                min,
+                max,
+                inside,
+                outside,
+            } => {
+                let mut sel = e.take(n);
+                self.eval_batch(*input, e, col, &mut sel);
+                let any_in = sel.iter().any(|v| *v >= *min && *v < *max);
+                let any_out = sel.iter().any(|v| !(*v >= *min && *v < *max));
+                if any_in && !any_out {
+                    self.eval_batch(*inside, e, col, out);
+                } else if any_out && !any_in {
+                    self.eval_batch(*outside, e, col, out);
+                } else {
+                    self.eval_batch(*inside, e, col, out);
+                    let mut t = e.take(n);
+                    self.eval_batch(*outside, e, col, &mut t);
+                    for ((o, s), v) in out.iter_mut().zip(&sel).zip(&t) {
+                        if !(*s >= *min && *s < *max) {
+                            *o = *v;
+                        }
+                    }
+                    e.give(t);
+                }
+                e.give(sel);
+            }
+            Node::Memo { input, .. } => self.eval_batch(*input, e, col, out),
+            Node::Interpolated { slot, .. } if e.mode == Mode::Interpolate => {
+                let v = &e.corners[*slot as usize];
+                let c = col.cell;
+                let sy = c.corners_y;
+                let sz = c.corners_z;
+                let base00 = (c.ix * sz + c.iz) * sy;
+                let base10 = ((c.ix + 1) * sz + c.iz) * sy;
+                let base01 = (c.ix * sz + c.iz + 1) * sy;
+                let base11 = ((c.ix + 1) * sz + c.iz + 1) * sy;
+                let ch = col.cell_height as usize;
+                for (i, o) in out.iter_mut().enumerate() {
+                    let iy = i / ch;
+                    let fy = (i % ch) as f64 / f64::from(col.cell_height);
+                    // y first, then x, then z, as in `eval`.
+                    let x0z0 = lerp(fy, v[base00 + iy], v[base00 + iy + 1]);
+                    let x1z0 = lerp(fy, v[base10 + iy], v[base10 + iy + 1]);
+                    let x0z1 = lerp(fy, v[base01 + iy], v[base01 + iy + 1]);
+                    let x1z1 = lerp(fy, v[base11 + iy], v[base11 + iy + 1]);
+                    let z0 = lerp(c.fx, x0z0, x1z0);
+                    let z1 = lerp(c.fx, x0z1, x1z1);
+                    *o = lerp(c.fz, z0, z1);
+                }
+            }
+            _ => {
+                // Anything else: one block at a time.
+                let saved = e.cell;
+                for (i, o) in out.iter_mut().enumerate() {
+                    e.cell = col.cell_at(i);
+                    e.next_point();
+                    *o = self.eval(id, e, col.x, col.min_y + i as i32, col.z);
+                }
+                e.cell = saved;
+            }
+        }
     }
 
     fn spline_value(&self, v: SplineValue, e: &mut Eval, x: i32, y: i32, z: i32) -> f32 {

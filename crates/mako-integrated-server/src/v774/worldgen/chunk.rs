@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde_json::Value;
 
 use super::data::{WorldgenData, full_id};
-use super::density::{CellPos, Eval, Mode, NodeId, Options, Program};
+use super::density::{CellPos, ColumnPos, Eval, Mode, NodeId, Options, Program};
 
 pub const AIR: u8 = 0;
 pub const SOLID: u8 = 1;
@@ -164,34 +164,40 @@ impl ShapeGenerator {
             }
         }
 
-        // Pass 2: every block.
+        // Pass 2: every block, one column at a time.
         e.mode = Mode::Interpolate;
-        for ly in 0..self.height {
-            let y = self.min_y + ly;
-            let iy = (ly / ch) as usize;
-            let fy = f64::from(ly % ch) / f64::from(ch);
-            for lz in 0..16 {
-                let iz = (lz / cw) as usize;
-                let fz = f64::from(lz % cw) / f64::from(cw);
-                for lx in 0..16 {
-                    let ix = (lx / cw) as usize;
-                    let fx = f64::from(lx % cw) / f64::from(cw);
-                    e.cell = CellPos {
-                        ix,
-                        iy,
-                        iz,
-                        fx,
-                        fy,
-                        fz,
-                        corners_x,
-                        corners_y,
-                        corners_z,
-                    };
-                    e.next_point();
-                    let d = self
-                        .program
-                        .eval(self.final_density, e, x0 + lx, y, z0 + lz);
-                    let block = if d > 0.0 {
+        let mut density = std::mem::take(&mut e.column_buffer);
+        density.clear();
+        density.resize(self.height as usize, 0.0);
+        for lz in 0..16 {
+            let iz = (lz / cw) as usize;
+            let fz = f64::from(lz % cw) / f64::from(cw);
+            for lx in 0..16 {
+                let ix = (lx / cw) as usize;
+                let fx = f64::from(lx % cw) / f64::from(cw);
+                let cell = CellPos {
+                    ix,
+                    iy: 0,
+                    iz,
+                    fx,
+                    fy: 0.0,
+                    fz,
+                    corners_x,
+                    corners_y,
+                    corners_z,
+                };
+                let col = ColumnPos {
+                    x: x0 + lx,
+                    z: z0 + lz,
+                    min_y: self.min_y,
+                    cell_height: ch,
+                    cell,
+                };
+                self.program
+                    .eval_batch(self.final_density, e, &col, &mut density);
+                for (ly, d) in density.iter().enumerate() {
+                    let y = self.min_y + ly as i32;
+                    let block = if *d > 0.0 {
                         SOLID
                     } else if y < self.sea_level {
                         match self.lava_at_or_below {
@@ -201,10 +207,11 @@ impl ShapeGenerator {
                     } else {
                         AIR
                     };
-                    out[((ly * 16 + lz) * 16 + lx) as usize] = block;
+                    out[(ly * 16 + lz as usize) * 16 + lx as usize] = block;
                 }
             }
         }
+        e.column_buffer = density;
     }
 
     /// Generates `chunks` on all cores. `sink` gets the chunk's index in `chunks` and its blocks.
