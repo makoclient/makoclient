@@ -291,9 +291,9 @@ fn scan_pages(@builtin(global_invocation_id) id: vec3<u32>) {
         total += vec2<u32>(sum & 0xFFFFu, sum >> 16u);
     }
     let cap = params.pages.y;
-    let set = phase & 1u;
-    atomicStore(&counts[FIRST_COUNT + (set * 2u) * cap + page], min(total.x, info.commands.y));
-    atomicStore(&counts[FIRST_COUNT + (set * 2u + 1u) * cap + page], min(total.y, info.commands.w));
+    let count_set = phase & 1u;
+    atomicStore(&counts[FIRST_COUNT + (count_set * 2u) * cap + page], min(total.x, info.commands.y));
+    atomicStore(&counts[FIRST_COUNT + (count_set * 2u + 1u) * cap + page], min(total.y, info.commands.w));
 }
 @compute @workgroup_size(256)
 fn write(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) lane: u32) {
