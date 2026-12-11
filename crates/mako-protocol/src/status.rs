@@ -1,5 +1,5 @@
 use std::io::{BufReader, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -111,12 +111,18 @@ pub(crate) fn send<P: Packet, W: Write>(
     Ok(())
 }
 
+fn ipv4_first(addrs: impl Iterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    let mut addrs: Vec<SocketAddr> = addrs.collect();
+    addrs.sort_by_key(SocketAddr::is_ipv6);
+    addrs
+}
+
 pub(crate) fn connect(host: &str, port: u16, timeout: Duration) -> Result<TcpStream> {
     let addrs = (host, port)
         .to_socket_addrs()
         .map_err(|_| Error::Connect(format!("{host}:{port}")))?;
     let mut last_error = None;
-    for addr in addrs {
+    for addr in ipv4_first(addrs) {
         match TcpStream::connect_timeout(&addr, timeout) {
             Ok(stream) => return Ok(stream),
             Err(e) => last_error = Some(e),
@@ -195,6 +201,18 @@ fn measure_latency(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipv4_addresses_are_tried_first_in_resolver_order() {
+        let v6a: SocketAddr = "[2001:db8::1]:25565".parse().unwrap();
+        let v4a: SocketAddr = "192.0.2.1:25565".parse().unwrap();
+        let v6b: SocketAddr = "[2001:db8::2]:25565".parse().unwrap();
+        let v4b: SocketAddr = "192.0.2.2:25565".parse().unwrap();
+        assert_eq!(
+            ipv4_first([v6a, v4a, v6b, v4b].into_iter()),
+            vec![v4a, v4b, v6a, v6b]
+        );
+    }
     use serde_json::json;
 
     #[test]

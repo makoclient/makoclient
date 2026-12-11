@@ -343,6 +343,41 @@ const CROSSHAIR: Sprite = Sprite::new(
     15,
     15,
 );
+const CROSSHAIR_ATTACK_FULL: Sprite = Sprite::new(
+    "assets/minecraft/textures/gui/sprites/hud/crosshair_attack_indicator_full.png",
+    230,
+    0,
+    16,
+    16,
+);
+const CROSSHAIR_ATTACK_BACKGROUND: Sprite = Sprite::new(
+    "assets/minecraft/textures/gui/sprites/hud/crosshair_attack_indicator_background.png",
+    248,
+    0,
+    16,
+    4,
+);
+const CROSSHAIR_ATTACK_PROGRESS: Sprite = Sprite::new(
+    "assets/minecraft/textures/gui/sprites/hud/crosshair_attack_indicator_progress.png",
+    248,
+    6,
+    16,
+    4,
+);
+const HOTBAR_ATTACK_BACKGROUND: Sprite = Sprite::new(
+    "assets/minecraft/textures/gui/sprites/hud/hotbar_attack_indicator_background.png",
+    266,
+    0,
+    18,
+    18,
+);
+const HOTBAR_ATTACK_PROGRESS: Sprite = Sprite::new(
+    "assets/minecraft/textures/gui/sprites/hud/hotbar_attack_indicator_progress.png",
+    286,
+    0,
+    18,
+    18,
+);
 
 const HEART_ROW: u32 = 26;
 const HEART_CONTAINER: Sprite = Sprite::new(
@@ -548,6 +583,11 @@ const SPRITES: &[Sprite] = &[
     HOTBAR,
     HOTBAR_SELECTION,
     CROSSHAIR,
+    CROSSHAIR_ATTACK_FULL,
+    CROSSHAIR_ATTACK_BACKGROUND,
+    CROSSHAIR_ATTACK_PROGRESS,
+    HOTBAR_ATTACK_BACKGROUND,
+    HOTBAR_ATTACK_PROGRESS,
     HEART_CONTAINER,
     HEART_CONTAINER_BLINKING,
     HEART_CONTAINER_HARDCORE,
@@ -816,6 +856,55 @@ pub fn health_points(health: f32) -> i32 {
     health.max(0.0).ceil() as i32
 }
 
+/// Below the crosshair: the full sprite when ready, else the charge as a 16 by 4 bar.
+fn crosshair_attack_indicator(ui: &mut Ui, width: f32, height: f32, input: &HudInput) {
+    let x = (width / 2.0).floor() - 8.0;
+    let y = (height / 2.0).floor() - 7.0 + 16.0;
+    if input.attack_ready {
+        ui.sprite(x, y, 16.0, 16.0, CROSSHAIR_ATTACK_FULL.src(), rgb(WHITE));
+        return;
+    }
+    if input.attack_strength >= 1.0 {
+        return;
+    }
+    ui.sprite(
+        x,
+        y,
+        16.0,
+        4.0,
+        CROSSHAIR_ATTACK_BACKGROUND.src(),
+        rgb(WHITE),
+    );
+    let fill = (input.attack_strength * 17.0).floor();
+    if fill > 0.0 {
+        let mut src = CROSSHAIR_ATTACK_PROGRESS.src();
+        src[2] = fill;
+        ui.sprite(x, y, fill, 4.0, src, rgb(WHITE));
+    }
+}
+
+/// Next to the hotbar on the main hand side: the charge fills an 18 by 18 icon from below.
+fn hotbar_attack_indicator(ui: &mut Ui, width: f32, height: f32, input: &HudInput) {
+    if input.attack_strength >= 1.0 {
+        return;
+    }
+    let center = (width / 2.0).floor();
+    let x = if input.left_handed {
+        center - 91.0 - 22.0
+    } else {
+        center + 91.0 + 6.0
+    };
+    let y = height - 20.0;
+    ui.sprite(x, y, 18.0, 18.0, HOTBAR_ATTACK_BACKGROUND.src(), rgb(WHITE));
+    let fill = (input.attack_strength * 19.0).floor();
+    if fill > 0.0 {
+        let mut src = HOTBAR_ATTACK_PROGRESS.src();
+        src[1] += 18.0 - fill;
+        src[3] = fill;
+        ui.sprite(x, y + 18.0 - fill, 18.0, fill, src, rgb(WHITE));
+    }
+}
+
 pub fn bars_visible(game_mode: i8) -> bool {
     matches!(game_mode, GAME_MODE_SURVIVAL | GAME_MODE_ADVENTURE)
 }
@@ -975,6 +1064,31 @@ pub struct HudInput {
     pub grabbed: bool,
     pub freecam: bool,
     pub hotbar: [SlotIcon; 9],
+    pub attack_strength: f32,
+    /// The charge is full and the crosshair is on a living entity.
+    pub attack_ready: bool,
+    pub attack_indicator: AttackIndicator,
+    /// The main hand is the left one: the hotbar indicator moves to the left side.
+    pub left_handed: bool,
+}
+
+/// The `attackIndicator` option.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum AttackIndicator {
+    Off,
+    #[default]
+    Crosshair,
+    Hotbar,
+}
+
+impl AttackIndicator {
+    pub fn from_option(value: i32) -> Self {
+        match value {
+            0 => Self::Off,
+            2 => Self::Hotbar,
+            _ => Self::Crosshair,
+        }
+    }
 }
 
 impl HudInput {
@@ -1014,6 +1128,10 @@ impl HudInput {
             grabbed,
             freecam,
             hotbar: [SlotIcon::EMPTY; 9],
+            attack_strength: player.attack_strength(),
+            attack_ready: false,
+            attack_indicator: AttackIndicator::default(),
+            left_handed: false,
         }
     }
 
@@ -1092,6 +1210,9 @@ impl Hud {
                 CROSSHAIR.src(),
                 rgb(WHITE),
             );
+            if input.attack_indicator == AttackIndicator::Crosshair {
+                crosshair_attack_indicator(ui, width, height, input);
+            }
         }
         if !hotbar_visible(input.game_mode) {
             return;
@@ -1152,6 +1273,9 @@ impl Hud {
         ui.sprite(x, y, HOTBAR_WIDTH, HOTBAR_HEIGHT, HOTBAR.src(), rgb(WHITE));
         for (index, icon) in input.hotbar.iter().enumerate() {
             draw_stack(ui, x + 3.0 + index as f32 * SLOT_STEP, y + 3.0, *icon);
+        }
+        if input.attack_indicator == AttackIndicator::Hotbar {
+            hotbar_attack_indicator(ui, width, height, input);
         }
         let (sx, sy) = selection_rect(width, height, input.selected_slot);
         ui.sprite(
@@ -1313,6 +1437,10 @@ mod tests {
             grabbed: true,
             freecam: false,
             hotbar: [SlotIcon::EMPTY; 9],
+            attack_strength: 1.0,
+            attack_ready: false,
+            attack_indicator: AttackIndicator::Crosshair,
+            left_handed: false,
         }
     }
 
@@ -1323,6 +1451,38 @@ mod tests {
         ui.begin(width, height, scale);
         hud.draw(&mut ui, input);
         ui.vertex_count() / 4
+    }
+
+    #[test]
+    fn the_attack_indicator_follows_the_option_and_the_charge() {
+        let full = quads(&input(), 427, 240, 1.0);
+        let charging = HudInput {
+            attack_strength: 0.5,
+            ..input()
+        };
+        assert_eq!(quads(&charging, 427, 240, 1.0), full + 2);
+        let empty = HudInput {
+            attack_strength: 0.0,
+            ..input()
+        };
+        assert_eq!(quads(&empty, 427, 240, 1.0), full + 1);
+        let ready = HudInput {
+            attack_ready: true,
+            ..input()
+        };
+        assert_eq!(quads(&ready, 427, 240, 1.0), full + 1);
+        let hotbar = HudInput {
+            attack_indicator: AttackIndicator::Hotbar,
+            ..charging.clone()
+        };
+        assert_eq!(quads(&hotbar, 427, 240, 1.0), full + 2);
+        let off = HudInput {
+            attack_indicator: AttackIndicator::Off,
+            ..charging
+        };
+        assert_eq!(quads(&off, 427, 240, 1.0), full);
+        assert_eq!(AttackIndicator::from_option(2), AttackIndicator::Hotbar);
+        assert_eq!(AttackIndicator::from_option(0), AttackIndicator::Off);
     }
 
     #[test]

@@ -46,8 +46,8 @@ use crate::v774_debug::{self, DebugScreen};
 use crate::v774_effects::{self, Effects};
 use crate::v774_hand::{Hand, HandScene};
 use crate::v774_hud::{
-    Hud, HudInput, MENU_HOTBAR_END, MENU_HOTBAR_FIRST, SlotIcon, SpriteSheet, draw_inventory,
-    inventory_slot_at, item_icon, menu_icons, slot_icon,
+    AttackIndicator, Hud, HudInput, MENU_HOTBAR_END, MENU_HOTBAR_FIRST, SlotIcon, SpriteSheet,
+    draw_inventory, inventory_slot_at, item_icon, menu_icons, slot_icon,
 };
 use crate::v774_icons::ItemIcons;
 use crate::v774_join;
@@ -1445,6 +1445,25 @@ impl Game {
                     .fill(&tags, gfx.renderer.entities_mut());
             }
             let mut input = HudInput::from_player(&self.local, self.grabbed, self.freecam);
+            input.attack_indicator =
+                AttackIndicator::from_option(self.options.modern.int(Setting::AttackIndicator));
+            input.left_handed = self.options.modern.int(Setting::MainHand) == 0;
+            if input.attack_indicator == AttackIndicator::Crosshair
+                && input.grabbed
+                && input.attack_strength >= 1.0
+            {
+                let collider = WorldCollider::new(&self.world, &self.assets.registry);
+                let world = &self.world;
+                input.attack_ready =
+                    self.local
+                        .attack_ready(&collider, pick_targets(world), |id| {
+                            world
+                                .entities
+                                .get(id)
+                                .and_then(|entity| world.registries.entity_type_name(entity.kind))
+                                .is_some_and(is_living)
+                        });
+            }
             self.assets.icons.begin_frame();
             let renderer = &gfx.renderer;
             let icon_cache = &mut self.assets.icons;
@@ -2320,4 +2339,22 @@ impl ApplicationHandler for Game {
             }
         }
     }
+}
+
+/// A pickable entity is living unless it is a vehicle, a hanging entity or a few projectiles.
+fn is_living(name: &str) -> bool {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    !(short.ends_with("_boat")
+        || short.ends_with("_raft")
+        || short.ends_with("minecart")
+        || matches!(
+            short,
+            "end_crystal"
+                | "fireball"
+                | "glow_item_frame"
+                | "item_frame"
+                | "leash_knot"
+                | "painting"
+                | "shulker_bullet"
+        ))
 }
