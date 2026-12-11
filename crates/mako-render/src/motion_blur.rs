@@ -1,7 +1,7 @@
 use crate::queue_gate::GatedQueue;
 
 pub(crate) struct MotionBlur {
-    pub scene: wgpu::TextureView,
+    pub scene: Option<wgpu::TextureView>,
     size: (u32, u32),
     history: [wgpu::TextureView; 2],
     inputs: [wgpu::BindGroup; 2],
@@ -20,7 +20,14 @@ pub(crate) fn effective_weight(primed: bool, weight: f32) -> f32 {
 }
 
 impl MotionBlur {
-    pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat, size: (u32, u32)) -> Self {
+    /// `source` is a smaller render-scale image to read directly (the linear sampler does the
+    /// upscale), so the frame needs no separate upscale pass and no full-size scene texture.
+    pub fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        size: (u32, u32),
+        source: Option<&wgpu::TextureView>,
+    ) -> Self {
         let texture = |label| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -40,7 +47,10 @@ impl MotionBlur {
                 })
                 .create_view(&Default::default())
         };
-        let scene = texture("motion blur scene");
+        let scene = source.is_none().then(|| texture("motion blur scene"));
+        let Some(input_scene) = source.or(scene.as_ref()) else {
+            unreachable!("motion blur has either a source or its own scene");
+        };
         let history = [
             texture("motion blur history"),
             texture("motion blur history"),
@@ -96,7 +106,7 @@ impl MotionBlur {
                 entries: &[
                     wgpu::BindGroupEntry {
                         binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&scene),
+                        resource: wgpu::BindingResource::TextureView(input_scene),
                     },
                     wgpu::BindGroupEntry {
                         binding: 1,
@@ -155,6 +165,10 @@ impl MotionBlur {
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    pub fn reads_source(&self) -> bool {
+        self.scene.is_none()
     }
 
     pub fn draw(

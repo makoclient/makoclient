@@ -1786,6 +1786,7 @@ impl Renderer {
 
     fn rebuild_scene_targets(&mut self) {
         self.scaled = None;
+        self.motion_blur = None;
         if self.render_scale < render_scale::FULL_PERCENT {
             let size = render_scale::scaled_size(self.size(), self.render_scale);
             let depth = create_depth_view(&self.device, size.0, size.1);
@@ -1847,19 +1848,22 @@ impl Renderer {
         match motion {
             Some(_) => {
                 let size = self.size();
-                if self
-                    .motion_blur
-                    .as_ref()
-                    .is_none_or(|motion| motion.size() != size)
-                {
-                    self.motion_blur =
-                        Some(MotionBlur::new(&self.device, self.config.format, size));
+                let source = self.scaled.as_ref().map(|scaled| &scaled.color);
+                if self.motion_blur.as_ref().is_none_or(|motion| {
+                    motion.size() != size || motion.reads_source() != source.is_some()
+                }) {
+                    self.motion_blur = Some(MotionBlur::new(
+                        &self.device,
+                        self.config.format,
+                        size,
+                        source,
+                    ));
                 }
             }
             None => self.motion_blur = None,
         }
         let scene_view = match (&self.motion_blur, blur) {
-            (Some(motion), _) => &motion.scene,
+            (Some(motion), _) => motion.scene.as_ref().unwrap_or(view),
             (None, Some(blur)) => &blur.scene,
             (None, None) => view,
         };
@@ -2260,7 +2264,14 @@ impl Renderer {
             self.screen_overlay.draw(&mut pass);
             timer.mark(&mut pass, Section::Hand);
         }
-        if let Some(scaled) = scaled {
+        let motion_reads_scaled = motion.is_some()
+            && self
+                .motion_blur
+                .as_ref()
+                .is_some_and(MotionBlur::reads_source);
+        if let Some(scaled) = scaled
+            && !motion_reads_scaled
+        {
             scaled.draw(&mut encoder, scene_view);
         }
         let post = motion.is_some() || self.panorama_active || blur.is_some() || scaled.is_some();
