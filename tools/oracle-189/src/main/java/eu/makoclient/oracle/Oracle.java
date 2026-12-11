@@ -88,6 +88,8 @@ import net.minecraft.network.packet.c2s.play.PlayerInputC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.network.packet.c2s.play.UpdatePlayerAbilitiesC2SPacket;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityPositionS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityS2CPacket;
 import net.minecraft.network.packet.s2c.play.ChatMessageS2CPacket;
 import net.minecraft.network.packet.s2c.play.ChunkDeltaUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.CloseScreenS2CPacket;
@@ -933,6 +935,40 @@ public final class Oracle {
 					throw new IllegalStateException(e);
 				}
 				mc.getNetworkHandler().onEntityTrackerUpdate(packet);
+			}
+			if (event.selfMove != null) {
+				Scenario.SelfMove spec = event.selfMove;
+				PacketByteBuf buf = new PacketByteBuf(Unpooled.buffer());
+				writeVarInt(buf, mc.player.getEntityId());
+				Map<String, Object> before = positionBits(mc.player);
+				try {
+					if (spec.teleport != null) {
+						buf.writeInt(spec.teleport[0]);
+						buf.writeInt(spec.teleport[1]);
+						buf.writeInt(spec.teleport[2]);
+						buf.writeByte(spec.yaw);
+						buf.writeByte(spec.pitch);
+						buf.writeBoolean(spec.onGround);
+						EntityPositionS2CPacket packet = new EntityPositionS2CPacket();
+						packet.read(buf);
+						packet.apply(mc.getNetworkHandler());
+					} else {
+						buf.writeByte(spec.delta[0]);
+						buf.writeByte(spec.delta[1]);
+						buf.writeByte(spec.delta[2]);
+						buf.writeBoolean(spec.onGround);
+						EntityS2CPacket.MoveRelative packet = new EntityS2CPacket.MoveRelative();
+						packet.read(buf);
+						packet.apply(mc.getNetworkHandler());
+					}
+				} catch (IOException e) {
+					throw new IllegalStateException(e);
+				}
+				Map<String, Object> r = new LinkedHashMap<>();
+				r.put("type", "self_move");
+				r.put("player_before", before);
+				r.put("player_after", positionBits(mc.player));
+				received.add(r);
 			}
 			if (event.serverSpeed != null) {
 				Scenario.ServerSpeed spec = event.serverSpeed;

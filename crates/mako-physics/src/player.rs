@@ -5,7 +5,7 @@ use mako_world::{ColumnPos, World};
 use crate::aabb::Aabb;
 use crate::attribute::{Attribute, Modifier, OP_MULTIPLY, SPRINT_UUID};
 use crate::liquid;
-use crate::math::{cos, floor_double, sin, sqrt_float};
+use crate::math::{cos, floor_double, sin, sqrt_float, wrap_degrees};
 use crate::rules::{BlockEffect, Ruleset, V189};
 use crate::shapes::{self, Kind};
 
@@ -134,6 +134,16 @@ pub struct TickOutput {
     pub packet: MovePacket,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ServerGlide {
+    target: [f64; 3],
+    yaw: f64,
+    pitch: f64,
+    steps: u8,
+}
+
+const GLIDE_STEPS: u8 = 3;
+
 #[derive(Debug, Clone)]
 pub struct Player<R: Ruleset = V189> {
     pub x: f64,
@@ -148,6 +158,8 @@ pub struct Player<R: Ruleset = V189> {
     pub prev_x: f64,
     pub prev_y: f64,
     pub prev_z: f64,
+    server_pos: Option<[i32; 3]>,
+    server_glide: Option<ServerGlide>,
     pub bb: Aabb,
     pub on_ground: bool,
     pub collided_horizontally: bool,
@@ -261,6 +273,8 @@ impl<R: Ruleset> Player<R> {
             move_strafe: 0.0,
             move_forward: 0.0,
             jump_ticks: 0,
+            server_pos: None,
+            server_glide: None,
             sprint_toggle_timer: 0,
             jump_movement_factor: SPEED_IN_AIR,
             fly_boost: 1.0,
@@ -288,6 +302,63 @@ impl<R: Ruleset> Player<R> {
         p.sensitivity = self.sensitivity;
         p.sprinting = self.sprinting;
         p
+    }
+
+    /// Entity Teleport for the player's own entity id: like the real 1.8.9 client, the player
+    /// glides to the new position and rotation over three ticks while it keeps moving.
+    pub fn server_teleport(&mut self, pos: [i32; 3], yaw: i8, pitch: i8) {
+        self.server_pos = Some(pos);
+        let mut target = pos.map(|v| f64::from(v) / 32.0);
+        if (self.x - target[0]).abs() < 0.03125
+            && (self.y - target[1]).abs() < 0.015625
+            && (self.z - target[2]).abs() < 0.03125
+        {
+            target = [self.x, self.y, self.z];
+        }
+        self.server_glide = Some(ServerGlide {
+            target,
+            yaw: f64::from((i32::from(yaw) * 360) as f32 / 256.0),
+            pitch: f64::from((i32::from(pitch) * 360) as f32 / 256.0),
+            steps: GLIDE_STEPS,
+        });
+    }
+
+    /// Entity Relative Move for the player's own entity id: the delta adds to the last
+    /// position the server sent for this entity, then the player glides there.
+    pub fn server_move_relative(&mut self, delta: [i8; 3]) {
+        let base = self.server_pos.unwrap_or([
+            floor_double(self.x * 32.0),
+            floor_double(self.y * 32.0),
+            floor_double(self.z * 32.0),
+        ]);
+        let pos = [0, 1, 2].map(|i| base[i].wrapping_add(i32::from(delta[i])));
+        self.server_pos = Some(pos);
+        self.server_glide = Some(ServerGlide {
+            target: pos.map(|v| f64::from(v) / 32.0),
+            yaw: f64::from(self.yaw),
+            pitch: f64::from(self.pitch),
+            steps: GLIDE_STEPS,
+        });
+    }
+
+    fn glide_step(&mut self) {
+        let Some(glide) = self.server_glide.as_mut() else {
+            return;
+        };
+        let steps = f64::from(glide.steps);
+        let x = self.x + (glide.target[0] - self.x) / steps;
+        let y = self.y + (glide.target[1] - self.y) / steps;
+        let z = self.z + (glide.target[2] - self.z) / steps;
+        let yaw =
+            (f64::from(self.yaw) + wrap_degrees(glide.yaw - f64::from(self.yaw)) / steps) as f32;
+        let pitch = (f64::from(self.pitch) + (glide.pitch - f64::from(self.pitch)) / steps) as f32;
+        glide.steps -= 1;
+        if glide.steps == 0 {
+            self.server_glide = None;
+        }
+        self.set_position(x, y, z);
+        self.yaw = yaw % 360.0;
+        self.pitch = pitch % 360.0;
     }
 
     pub fn set_position(&mut self, x: f64, y: f64, z: f64) {
@@ -584,6 +655,7 @@ impl<R: Ruleset> Player<R> {
         if self.jump_ticks > 0 {
             self.jump_ticks -= 1;
         }
+        self.glide_step();
         if self.motion_x.abs() < R::MOMENTUM_THRESHOLD {
             self.motion_x = 0.0;
         }

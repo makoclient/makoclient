@@ -93,6 +93,8 @@ final class Scenario {
 		Boolean fallingHit;
 		Float damage;
 		Blast explosion;
+		@SerializedName("self_move")
+		SelfMove selfMove;
 		@SerializedName("server_respawn")
 		Integer serverRespawn;
 		@SerializedName("server_flags")
@@ -123,6 +125,15 @@ final class Scenario {
 		int flags;
 		@SerializedName("sync_server")
 		boolean syncServer = true;
+	}
+
+	static final class SelfMove {
+		int[] teleport;
+		int[] delta;
+		int yaw;
+		int pitch;
+		@SerializedName("on_ground")
+		boolean onGround = true;
 	}
 
 	static final class Blast {

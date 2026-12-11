@@ -88,6 +88,10 @@ impl Sim {
             }
             PlayerUpdate::Abilities(abilities) => self.player.abilities = *abilities,
             PlayerUpdate::SprintFlag(sprinting) => self.player.sprinting = *sprinting,
+            PlayerUpdate::ServerTeleport { pos, yaw, pitch } => {
+                self.player.server_teleport(*pos, *yaw, *pitch);
+            }
+            PlayerUpdate::ServerMove(delta) => self.player.server_move_relative(*delta),
         }
     }
 
