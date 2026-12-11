@@ -1930,6 +1930,16 @@ mod tests {
         });
         let mut out = Vec::new();
         local.press_use(&world(), &mut out);
+        assert!(interactions(&out).is_empty(), "empty hands send nothing");
+        local.release_use();
+        local.held = Slot {
+            count: 1,
+            item_id: 1,
+            added: Vec::new(),
+            removed: Vec::new(),
+        };
+        let mut out = Vec::new();
+        local.press_use(&world(), &mut out);
         let packets = interactions(&out);
         let [InteractionPacket::UseItem(use_item)] = packets[..] else {
             panic!("expected exactly one use-item packet");
