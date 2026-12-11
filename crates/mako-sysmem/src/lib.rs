@@ -1,4 +1,6 @@
 pub mod background;
+#[allow(unsafe_code)]
+pub mod helpers;
 pub mod power;
 pub mod threads;
 #[cfg(windows)]

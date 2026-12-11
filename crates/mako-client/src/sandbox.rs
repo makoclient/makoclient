@@ -1362,8 +1362,7 @@ mod tests {
         use crate::mobs::Mobs;
         use crate::survival::{Mode, Rng, Survival};
         const RUN: Duration = Duration::from_secs(20);
-        let (mut session, mut world, spawn) =
-            open(Terrain::new(seed), ChunkStore::default(), None);
+        let (mut session, mut world, spawn) = open(Terrain::new(seed), ChunkStore::default(), None);
         session.set_view(view);
         let mut mobs = Mobs::seeded(Rng::new(7));
         let mut survival = Survival::new(Mode::Survival, spawn, Some(time));
