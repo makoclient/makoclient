@@ -12,6 +12,7 @@ final class Scenario {
 	boolean adventure;
 	boolean spectator;
 	boolean wire;
+	boolean particles;
 	boolean fall;
 	boolean loose;
 	boolean elytra;

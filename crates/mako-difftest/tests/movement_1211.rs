@@ -4,11 +4,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mako_physics_v774::{
-    Aabb, BlockKind, BlockPhysics, CollisionWorld, Input, InteractionPacket, Interactor,
-    ItemCooldowns, ItemUser, MovePacket, PickTarget, Player, Pose, SentState, TickOutput,
-    UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, movement_flags, pick_entity,
-    raycast_block, shield_blocks, view_vector,
+    Aabb, BlockKind, BlockPhysics, CollisionWorld, EntityUse, Input, InteractionPacket, Interactor,
+    ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND, PickTarget, Player, Pose, SentState,
+    TickOutput, UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, entity_hit_point,
+    movement_flags, pick_entity, raycast_block, shield_blocks, view_vector,
 };
+use mako_protocol::Packet;
+use mako_protocol::v774::entities::serverbound::Interact;
 use serde_json::Value;
 
 type Result<T = ()> = std::result::Result<T, Box<dyn Error>>;
@@ -18,13 +20,14 @@ const TRACE_HINT: &str = "record it with tools/oracle-1211 (see docs/17-minecraf
 /// Scenario sets replayed here: movement, combat (attack clicks, slot changes, knockback) and
 /// item use while moving (eat, drink, bow, crossbow, shield, spyglass, trident), and effects
 /// (speed, slowness, jump boost, levitation, slow falling, blindness), and shields (raise
-/// delay, off hand, blocked and unblocked hits, axe cooldown).
-const SETS: [&str; 5] = [
+/// delay, off hand, blocked and unblocked hits, axe cooldown), and right clicks on entities.
+const SETS: [&str; 6] = [
     "1.21.11",
     "1.21.11-combat",
     "1.21.11-use",
     "1.21.11-effects",
     "1.21.11-shield",
+    "1.21.11-interact",
 ];
 
 /// Ticks a shield needs to be held before it blocks (`blocks_attacks` block delay 0.25 s).
@@ -277,10 +280,13 @@ fn java_packets(expected: &Value) -> Result<Vec<String>> {
                 flags()?
             )),
             "ground" => list.push(format!("ground {}", flags()?)),
-            "use_entity" => list.push(format!(
-                "use_entity {}",
-                p["sneak"].as_bool().ok_or("sneak")?
-            )),
+            "use_entity" => {
+                let sneak = p["sneak"].as_bool().ok_or("sneak")?;
+                match p["wire"].as_str() {
+                    Some(wire) => list.push(format!("use_entity {sneak} {}", skip_var_int(wire)?)),
+                    None => list.push(format!("use_entity {sneak}")),
+                }
+            }
             "swing" => list.push("swing".to_string()),
             "held_item" => list.push("held_item".to_string()),
             "use" => list.push("use".to_string()),
@@ -291,6 +297,34 @@ fn java_packets(expected: &Value) -> Result<Vec<String>> {
         }
     }
     Ok(list)
+}
+
+/// A packet body in hex without its leading VarInt (the entity id, which differs between
+/// the oracle and the harness).
+fn skip_var_int(hex: &str) -> Result<&str> {
+    let mut at = 0;
+    loop {
+        let byte = u8::from_str_radix(hex.get(at..at + 2).ok_or("short wire")?, 16)?;
+        at += 2;
+        if byte & 0x80 == 0 {
+            return Ok(&hex[at..]);
+        }
+    }
+}
+
+/// An Interact packet as `java_packets` lists it.
+fn interact_string(packet: &Interact, wire: bool) -> Result<String> {
+    if !wire {
+        return Ok(format!("use_entity {}", packet.sneaking));
+    }
+    let mut body = Vec::new();
+    packet.encode_body(&mut body)?;
+    let hex: String = body.iter().map(|b| format!("{b:02x}")).collect();
+    Ok(format!(
+        "use_entity {} {}",
+        packet.sneaking,
+        skip_var_int(&hex)?
+    ))
 }
 
 fn compare_tick(
@@ -584,6 +618,10 @@ fn use_item(item: Option<&str>) -> UseItem {
 struct Combat {
     interactor: Interactor,
     targets: Vec<PickTarget>,
+    /// Entity type names and feet of `targets`, in the same order.
+    target_names: Vec<(String, [f64; 3])>,
+    /// The scenario records packet bytes (`wire`).
+    wire: bool,
     hotbar: HashMap<i16, String>,
     held: Option<String>,
     /// Attack speeds waiting for the server round trip: (tick it applies, speed).
@@ -604,6 +642,7 @@ struct Combat {
 impl Combat {
     fn from_scenario(scenario: &Value) -> Result<Self> {
         let mut targets = Vec::new();
+        let mut target_names = Vec::new();
         for (i, e) in scenario["entities"]
             .as_array()
             .into_iter()
@@ -616,6 +655,10 @@ impl Combat {
             };
             let size = mako_world_v774::sizes::entity_size(name)
                 .ok_or_else(|| format!("no size for {name}"))?;
+            target_names.push((
+                name.to_string(),
+                [num(&e["x"])?, num(&e["y"])?, num(&e["z"])?],
+            ));
             targets.push(PickTarget {
                 id: 1000 + i as i32,
                 bounds: Aabb::from_feet(
@@ -642,6 +685,8 @@ impl Combat {
         Ok(Self {
             interactor,
             targets,
+            target_names,
+            wire: scenario["wire"].as_bool().unwrap_or(false),
             hotbar,
             held,
             pending_speed: Vec::new(),
@@ -690,7 +735,7 @@ impl Combat {
         world: &GridWorld,
     ) {
         self.sent.clear();
-        self.use_key(tick, step, first, player);
+        self.use_key(tick, step, first, player, world);
         if !first {
             return;
         }
@@ -735,7 +780,8 @@ impl Combat {
         for packet in packets {
             match packet {
                 InteractionPacket::Attack(p) => {
-                    self.sent.push(format!("use_entity {}", p.sneaking))
+                    let text = interact_string(&p, self.wire).unwrap_or_default();
+                    self.sent.push(text);
                 }
                 InteractionPacket::Swing(_) => self.sent.push("swing".to_string()),
                 _ => {}
@@ -753,7 +799,14 @@ impl Combat {
     }
 
     /// The server finishing a meal or drink, then the use key (vanilla `handleKeybinds`).
-    fn use_key(&mut self, tick: usize, step: &Step, first: bool, player: &mut Player) {
+    fn use_key(
+        &mut self,
+        tick: usize,
+        step: &Step,
+        first: bool,
+        player: &mut Player,
+        world: &GridWorld,
+    ) {
         let item = use_item(self.held.as_deref());
         if self.user.is_using()
             && matches!(item.action, UseAction::Consume { .. })
@@ -777,21 +830,114 @@ impl Combat {
                 }
             }
             UseKey::Use => {
-                self.sent.push("use".to_string());
                 let held = self.hotbar.get(&self.interactor.selected_slot()).cloned();
                 let context = UseContext {
                     food_level: self.food_level,
                     instabuild: player.abilities.instabuild,
                     has_ammo: self.has_ammo,
                 };
+                if let Some(target) = self.entity_to_use(player, world) {
+                    let offhand = self.offhand.clone();
+                    self.use_on_entity(target, [held, offhand], step.input.shift, context, player);
+                    return;
+                }
                 // Main hand first; the off hand gets its own Use Item when the main hand
-                // item did not start (`offhand_sword`).
-                if !self.try_start(held.as_deref(), context, player)
-                    && let Some(offhand) = self.offhand.clone()
-                {
+                // item did not start (`offhand_sword`). Empty hands send nothing (`boat`).
+                if let Some(held) = held {
+                    self.sent.push("use".to_string());
+                    if self.try_start(Some(held.as_str()), context, player) {
+                        return;
+                    }
+                }
+                if let Some(offhand) = self.offhand.clone() {
                     self.sent.push("use".to_string());
                     self.try_start(Some(offhand.as_str()), context, player);
                 }
+            }
+        }
+    }
+
+    /// The scenario entity under the crosshair, the hit point relative to its feet and what a
+    /// right click does to it, like the client's `entity_to_use`.
+    fn entity_to_use(
+        &self,
+        player: &Player,
+        world: &GridWorld,
+    ) -> Option<(usize, [f32; 3], EntityUse)> {
+        let eye = [
+            player.position[0],
+            player.position[1] + f64::from(player.eye_height()),
+            player.position[2],
+        ];
+        let look = view_vector(player.yaw, player.pitch);
+        let block = raycast_block(world, eye, look, player.attributes.block_interaction_range);
+        let block_distance = block.as_ref().map(|hit| {
+            let d = [
+                hit.hit[0] - eye[0],
+                hit.hit[1] - eye[1],
+                hit.hit[2] - eye[2],
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        });
+        let hit = pick_entity(
+            eye,
+            look,
+            player.attributes.entity_interaction_range,
+            block_distance,
+            self.targets.iter().copied(),
+        )?;
+        let index = self.targets.iter().position(|t| t.id == hit.id)?;
+        let bounds = self.targets[index].bounds;
+        let length = block_distance.unwrap_or(
+            player
+                .attributes
+                .block_interaction_range
+                .max(player.attributes.entity_interaction_range),
+        );
+        let point = entity_hit_point(eye, look, length, &bounds);
+        let (name, feet) = &self.target_names[index];
+        let location = [
+            (point[0] - feet[0]) as f32,
+            (point[1] - feet[1]) as f32,
+            (point[2] - feet[2]) as f32,
+        ];
+        Some((index, location, EntityUse::of(name)))
+    }
+
+    /// A right click on an entity: each hand interacts, then uses its item (`hold_zombie`,
+    /// `villager`, `armor_stand`).
+    fn use_on_entity(
+        &mut self,
+        (index, location, kind): (usize, [f32; 3], EntityUse),
+        items: [Option<String>; 2],
+        sneaking: bool,
+        context: UseContext,
+        player: &mut Player,
+    ) {
+        let target = self.targets[index].id;
+        for (hand, item) in [MAIN_HAND, OFF_HAND].into_iter().zip(items) {
+            let (packets, consumed) = self
+                .interactor
+                .use_on_entity(hand, target, location, sneaking, kind);
+            for packet in packets {
+                match packet {
+                    InteractionPacket::Attack(p) => {
+                        let text = interact_string(&p, self.wire).unwrap_or_default();
+                        self.sent.push(text);
+                    }
+                    InteractionPacket::Swing(_) => self.sent.push("swing".to_string()),
+                    _ => {}
+                }
+            }
+            if consumed {
+                return;
+            }
+            let Some(item) = item else {
+                continue;
+            };
+            self.sent.push("use".to_string());
+            if self.try_start(Some(item.as_str()), context, player) {
+                return;
             }
         }
     }

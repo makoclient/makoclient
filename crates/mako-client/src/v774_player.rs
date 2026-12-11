@@ -4,10 +4,10 @@ use std::sync::Arc;
 use glam::DVec3;
 use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{
-    BlockHit, BlockKind, CollisionWorld, EntityHit, Input, InteractionPacket, Interactor,
-    ItemCooldowns, ItemUser, MovePacket, OFF_HAND, PickTarget, Player, UseAction, UseContext,
-    UseKey, WorldCollider, attack_knocks_back, movement_flags, pick_entity, raycast_block,
-    view_vector,
+    Aabb, BlockHit, BlockKind, CollisionWorld, EntityHit, EntityUse, Input, InteractionPacket,
+    Interactor, ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND, PickTarget, Player,
+    UseAction, UseContext, UseKey, WorldCollider, attack_knocks_back, entity_hit_point,
+    movement_flags, pick_entity, raycast_block, view_vector,
 };
 use mako_protocol::v774::PlaySender;
 use mako_protocol::v774::entities::clientbound::{
@@ -955,7 +955,17 @@ impl LocalPlayer {
     fn use_item(&mut self, world: &impl CollisionWorld, out: &mut Vec<Outgoing>) {
         let hit = self.crosshair_hit(world);
         let (yaw, pitch) = (self.player.yaw, self.player.pitch);
-        let mut packets = self.interactor.press_use(hit.as_ref(), yaw, pitch);
+        if let Some(target) = self.entity_to_use(world, hit.as_ref()) {
+            self.use_on_entity(world, target, out);
+            return;
+        }
+        // An empty hand sends no Use Item (`boat`: a miss with empty hands sends nothing).
+        let main_empty = self.held.is_empty();
+        let mut packets = if hit.is_none() && main_empty {
+            Vec::new()
+        } else {
+            self.interactor.press_use(hit.as_ref(), yaw, pitch)
+        };
         let action = self.held_use.action;
         let offhand_action = self.offhand_use.action;
         if let Some(hit) = &hit {
@@ -964,7 +974,9 @@ impl LocalPlayer {
                 self.interact(packets, out);
                 return;
             }
-            packets.extend(self.interactor.press_use(None, yaw, pitch));
+            if !main_empty {
+                packets.extend(self.interactor.press_use(None, yaw, pitch));
+            }
         }
         self.interact(packets, out);
         let context = UseContext {
@@ -987,6 +999,86 @@ impl LocalPlayer {
         self.interact(packets, out);
         if offhand_action.starts(context) && !self.cooling_down(&self.offhand, world) {
             self.start_use(true);
+        }
+    }
+
+    /// The entity under the crosshair for a right click: its id, the hit point relative to its
+    /// feet and what the click does to it on the client.
+    fn entity_to_use(
+        &self,
+        world: &impl CollisionWorld,
+        block: Option<&BlockHit>,
+    ) -> Option<(i32, [f32; 3], EntityUse)> {
+        let view = world.dig_world()?;
+        let hit = self.crosshair_entity(block, pick_targets(view.world))?;
+        let entity = view.world.entities.get(hit.id)?;
+        let name = view.world.registries.entity_type_name(entity.kind)?;
+        let size = mako_world_v774::sizes::entity_size(name)?;
+        let [x, y, z] = entity.position;
+        let bounds = Aabb::from_feet(x, y, z, size.width, size.height);
+        let eye = self.eye_array();
+        let length = match block {
+            Some(block) => {
+                let d = [
+                    block.hit[0] - eye[0],
+                    block.hit[1] - eye[1],
+                    block.hit[2] - eye[2],
+                ];
+                (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+            }
+            None => self
+                .player
+                .attributes
+                .block_interaction_range
+                .max(self.player.attributes.entity_interaction_range),
+        };
+        let look = view_vector(self.player.yaw, self.player.pitch);
+        let point = entity_hit_point(eye, look, length, &bounds);
+        let location = [
+            (point[0] - x) as f32,
+            (point[1] - y) as f32,
+            (point[2] - z) as f32,
+        ];
+        Some((hit.id, location, EntityUse::of(name)))
+    }
+
+    /// Vanilla `startUseItem` on an entity: each hand in turn interacts with it, then uses
+    /// its item, until one of them is consumed or starts a use.
+    fn use_on_entity(
+        &mut self,
+        world: &impl CollisionWorld,
+        (target, location, kind): (i32, [f32; 3], EntityUse),
+        out: &mut Vec<Outgoing>,
+    ) {
+        let (yaw, pitch) = (self.player.yaw, self.player.pitch);
+        let context = UseContext {
+            food_level: self.player.food_level,
+            instabuild: self.player.abilities.instabuild || self.player.abilities.invulnerable,
+            has_ammo: self.has_arrows(world),
+        };
+        for (hand, offhand) in [(MAIN_HAND, false), (OFF_HAND, true)] {
+            let (packets, consumed) =
+                self.interactor
+                    .use_on_entity(hand, target, location, self.player.crouching, kind);
+            self.interact(packets, out);
+            if consumed {
+                return;
+            }
+            let (stack, held) = if offhand {
+                (&self.offhand, self.offhand_use)
+            } else {
+                (&self.held, self.held_use)
+            };
+            if stack.is_empty() {
+                continue;
+            }
+            let starts = held.action.starts(context) && !self.cooling_down(stack, world);
+            let packet = self.interactor.use_item_in(hand, yaw, pitch);
+            self.interact(vec![packet], out);
+            if starts {
+                self.start_use(offhand);
+                return;
+            }
         }
     }
 
@@ -1140,6 +1232,22 @@ impl LocalPlayer {
             }));
         }
     }
+}
+
+/// Entities the crosshair may target, with their boxes from the size table. Lazy: nothing is
+/// collected, and it only runs on a click.
+pub(crate) fn pick_targets(
+    world: &mako_world_v774::World,
+) -> impl Iterator<Item = PickTarget> + '_ {
+    world.entities.iter().filter_map(|entity| {
+        let name = world.registries.entity_type_name(entity.kind)?;
+        let size = mako_world_v774::sizes::entity_size(name).filter(|size| size.pickable)?;
+        let [x, y, z] = entity.position;
+        Some(PickTarget {
+            id: entity.id,
+            bounds: Aabb::from_feet(x, y, z, size.width, size.height),
+        })
+    })
 }
 
 #[cfg(test)]
@@ -1845,6 +1953,16 @@ mod tests {
             pitch: -90.0,
             relative_pitch: false,
         });
+        let mut out = Vec::new();
+        local.press_use(&world(), &mut out);
+        assert!(interactions(&out).is_empty(), "empty hands send nothing");
+        local.release_use();
+        local.held = Slot {
+            count: 1,
+            item_id: 1,
+            added: Vec::new(),
+            removed: Vec::new(),
+        };
         let mut out = Vec::new();
         local.press_use(&world(), &mut out);
         let packets = interactions(&out);

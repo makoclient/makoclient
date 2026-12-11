@@ -54,7 +54,7 @@ use crate::v774_join;
 use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
 use crate::v774_pause::{Pause, PauseAction};
-use crate::v774_player::{LocalPlayer, Outgoing};
+use crate::v774_player::{LocalPlayer, Outgoing, pick_targets};
 use crate::v774_server_hud::{ServerHud, TabList, TabSource, TagScene};
 use crate::v774_settings::{self, ModernBind, Setting};
 use crate::v774_sounds::Sounds;
@@ -2357,20 +2357,4 @@ fn is_living(name: &str) -> bool {
                 | "painting"
                 | "shulker_bullet"
         ))
-}
-
-/// Entities the crosshair may target, with their boxes from the size table. Lazy: nothing is
-/// collected, and it only runs on an attack click.
-fn pick_targets(
-    world: &mako_world_v774::World,
-) -> impl Iterator<Item = mako_physics_v774::PickTarget> + '_ {
-    world.entities.iter().filter_map(|entity| {
-        let name = world.registries.entity_type_name(entity.kind)?;
-        let size = mako_world_v774::sizes::entity_size(name).filter(|size| size.pickable)?;
-        let [x, y, z] = entity.position;
-        Some(mako_physics_v774::PickTarget {
-            id: entity.id,
-            bounds: mako_physics_v774::Aabb::from_feet(x, y, z, size.width, size.height),
-        })
-    })
 }

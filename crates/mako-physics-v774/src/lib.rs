@@ -17,12 +17,13 @@ pub use collision::{
     classify_block, collide_swept, has_collision,
 };
 pub use combat::{
-    AttackCooldown, AttackInput, AttackOutcome, EntityHit, PickTarget, WeaponKind,
-    attack_knocks_back, axe_disables_shield, can_reach_entity, entity_reach_distance,
-    evaluate_attack, mace_smash_bonus, pick_entity, shield_blocks, spear_kinetic_bonus,
+    AttackCooldown, AttackInput, AttackOutcome, EntityHit, EntityUse, PickTarget, WeaponKind,
+    attack_knocks_back, axe_disables_shield, can_reach_entity, entity_hit_point,
+    entity_reach_distance, evaluate_attack, mace_smash_bonus, pick_entity, shield_blocks,
+    spear_kinetic_bonus,
 };
 pub use dig::{DigBlock, DigState, destroy_progress};
-pub use interact::{InteractionPacket, Interactor, OFF_HAND};
+pub use interact::{InteractionPacket, Interactor, MAIN_HAND, OFF_HAND};
 pub use item_use::{ItemCooldowns, ItemUser, UseAction, UseContext, UseEffects, UseKey};
 pub use math::view_vector;
 pub use player::{Input, MovePacket, Player, SentState, TickOutput, movement_flags};

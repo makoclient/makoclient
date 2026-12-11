@@ -249,9 +249,73 @@ pub fn pick_entity(
     best.filter(|hit| hit.distance_sq <= range * range)
 }
 
+/// Where the look ray from `eye` meets `bounds`, with the ray as long as vanilla's pick:
+/// the block under the crosshair's distance, else the larger of the block and entity ranges.
+/// An eye inside the box hits at the eye.
+pub fn entity_hit_point(eye: [f64; 3], look: [f64; 3], length: f64, bounds: &Aabb) -> [f64; 3] {
+    if bounds.contains_point(eye[0], eye[1], eye[2]) {
+        return eye;
+    }
+    let end = [
+        eye[0] + look[0] * length,
+        eye[1] + look[1] * length,
+        eye[2] + look[2] * length,
+    ];
+    let t = bounds.clip(eye, end).unwrap_or(0.0);
+    [
+        eye[0] + t * (end[0] - eye[0]),
+        eye[1] + t * (end[1] - eye[1]),
+        eye[2] + t * (end[2] - eye[2]),
+    ]
+}
+
+/// What a right click on an entity does on the client before the server answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EntityUse {
+    /// Nothing: the click goes on to the held item and the other hand.
+    Pass,
+    /// An armor stand takes the Interact At and nothing else is sent.
+    ConsumeAt,
+    /// A villager takes the Interact and the arm swings.
+    ConsumeSwing,
+}
+
+impl EntityUse {
+    /// By entity type, from the `1.21.11-interact` traces. Other types are treated as
+    /// `Pass` until a trace shows otherwise.
+    pub fn of(name: &str) -> Self {
+        match name.strip_prefix("minecraft:").unwrap_or(name) {
+            "armor_stand" => Self::ConsumeAt,
+            "villager" | "wandering_trader" => Self::ConsumeSwing,
+            _ => Self::Pass,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hit_point_is_on_the_box_face() {
+        let bounds = Aabb::from_feet(0.5, 4.0, 2.5, 0.6, 1.95);
+        let eye = [0.5, 4.0 + f64::from(1.62f32), 0.5];
+        let point = entity_hit_point(eye, NORTH_TO_SOUTH, 4.5, &bounds);
+        assert_eq!((point[2] - 2.5) as f32, -0.3);
+        assert_eq!((point[1] - 4.0) as f32, 1.62);
+        let inside = [0.5, 5.0, 2.5];
+        assert_eq!(
+            entity_hit_point(inside, NORTH_TO_SOUTH, 4.5, &bounds),
+            inside
+        );
+    }
+
+    #[test]
+    fn entity_use_by_type() {
+        assert_eq!(EntityUse::of("minecraft:zombie"), EntityUse::Pass);
+        assert_eq!(EntityUse::of("minecraft:armor_stand"), EntityUse::ConsumeAt);
+        assert_eq!(EntityUse::of("minecraft:villager"), EntityUse::ConsumeSwing);
+    }
 
     fn target(id: i32, z: f64) -> PickTarget {
         PickTarget {
