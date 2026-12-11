@@ -10,6 +10,7 @@ Outputs per seed and stage, in OUT:
   <seed>-<stage>.hashes     one 64-bit hash per section (small; may be committed)
 
 Usage: oracle.py --work DIR --out DIR [--seeds 0 1 -1 mako] [--stages S0 P_NOCAVE] [--radius 8]
+       [--center CX CZ] [--preset normal|large_biomes|amplified]
 
 Formats are from the Minecraft Wiki pages "Region file format", "Chunk format" and "NBT format".
 """
@@ -37,6 +38,17 @@ SECTIONS = 24
 # S0: terrain shape only. P_*: probes on top of S0 that isolate one part of the density.
 STAGES = ("S0", "P_NOCAVE", "P_NO3D", "P_3D", "P_3DRAW", "FULL")
 SLOPED = "minecraft:overworld/sloped_cheese"
+# World preset -> noise settings file it uses.
+SETTINGS = {"normal": "overworld", "large_biomes": "large_biomes", "amplified": "amplified"}
+
+
+def area(center, radius):
+    cx0, cz0 = center
+    return [
+        (cx, cz)
+        for cz in range(cz0 - radius, cz0 + radius)
+        for cx in range(cx0 - radius, cx0 + radius)
+    ]
 
 
 def strip_caves(node):
@@ -92,7 +104,7 @@ def fetch_jars(version, work):
 # ---------------------------------------------------------------- data pack
 
 
-def build_datapack(client_jar, stage, world, export=None):
+def build_datapack(client_jar, stage, world, export=None, preset="normal"):
     """Writes world/datapacks/stage/ from the jar's own JSON. Nothing from the jar is kept in git.
 
     `export`, if given, also gets the noise_settings and density_function overrides (the files
@@ -105,7 +117,8 @@ def build_datapack(client_jar, stage, world, export=None):
         major = version["pack_version"]["data_major"]
         minor = version["pack_version"].get("data_minor", 0)
         files = {}
-        settings = json.loads(jar.read("data/minecraft/worldgen/noise_settings/overworld.json"))
+        settings_file = f"data/minecraft/worldgen/noise_settings/{SETTINGS[preset]}.json"
+        settings = json.loads(jar.read(settings_file))
         settings["aquifers_enabled"] = False
         settings["ore_veins_enabled"] = False
         settings["surface_rule"] = {
@@ -144,7 +157,7 @@ def build_datapack(client_jar, stage, world, export=None):
                     "to_value": -1.5,
                 },
             }
-        files["data/minecraft/worldgen/noise_settings/overworld.json"] = settings
+        files[settings_file] = settings
         shape_files = dict(files)
         for name in jar.namelist():
             if name.startswith("data/minecraft/worldgen/biome/") and name.endswith(".json"):
@@ -223,18 +236,18 @@ class Server:
         self.log.close()
 
 
-def run_world(server_jar, client_jar, seed, stage, radius, root, export):
+def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset):
     if os.path.exists(root):
         shutil.rmtree(root)
     world = os.path.join(root, "world")
     os.makedirs(world)
-    build_datapack(client_jar, stage, world, export)
+    build_datapack(client_jar, stage, world, export, preset)
     with open(os.path.join(root, "eula.txt"), "w") as f:
         f.write("eula=true\n")
     props = {
         "level-seed": seed,
         "level-name": "world",
-        "level-type": "minecraft:normal",
+        "level-type": f"minecraft:{preset}",
         "generate-structures": "false",
         "online-mode": "false",
         "spawn-protection": "0",
@@ -250,10 +263,16 @@ def run_world(server_jar, client_jar, seed, stage, radius, root, export):
     server = Server(server_jar, root)
     try:
         server.wait_for("Done (", 900)
-        lo, hi = -radius * 16, radius * 16 - 1
-        server.send(f"forceload add {lo} {lo} {hi} {hi}")
-        want = {(cx, cz) for cx in range(-radius, radius) for cz in range(-radius, radius)}
-        end = time.time() + 1800
+        want = set(chunks)
+        # forceload takes at most 256 chunks per command: 16 x 16 blocks of chunks.
+        tiles = {(cx >> 4, cz >> 4) for cx, cz in want}
+        for tx, tz in sorted(tiles):
+            xs = [cx for cx, cz in want if cx >> 4 == tx and cz >> 4 == tz]
+            zs = [cz for cx, cz in want if cx >> 4 == tx and cz >> 4 == tz]
+            server.send(
+                f"forceload add {min(xs) * 16} {min(zs) * 16} {max(xs) * 16 + 15} {max(zs) * 16 + 15}"
+            )
+        end = time.time() + 3600
         while True:
             time.sleep(10)
             server.send("save-all flush")
@@ -403,8 +422,7 @@ def section_hash(indices, palette):
     return hashlib.sha256(raw).digest()[:8][::-1].hex()
 
 
-def dump(world, seed, stage, radius, out):
-    want = [(cx, cz) for cz in range(-radius, radius) for cx in range(-radius, radius)]
+def dump(world, seed, stage, want, out, name, preset):
     chunks = {}
     for cx, cz, nbt in region_chunks(os.path.join(world, "region")):
         if (cx, cz) in set(want):
@@ -441,12 +459,13 @@ def dump(world, seed, stage, radius, out):
         "version": "1.21.11",
         "seed": seed,
         "stage": stage,
+        "preset": preset,
         "min_section": MIN_SECTION,
         "sections": SECTIONS,
         "chunks": want,
         "palette": names,
     }
-    base = os.path.join(out, f"{seed}-{stage}")
+    base = os.path.join(out, name)
     with gzip.open(base + ".blocks.gz", "wb", compresslevel=6) as f:
         f.write((json.dumps(header) + "\n").encode())
         f.write(body.getvalue())
@@ -467,17 +486,22 @@ def main():
     ap.add_argument("--seeds", nargs="+", default=["0", "1", "-1", "mako", "7489375462958107353"])
     ap.add_argument("--stages", nargs="+", default=["S0"], choices=STAGES)
     ap.add_argument("--radius", type=int, default=8)
+    ap.add_argument("--center", type=int, nargs=2, default=[0, 0], metavar=("CX", "CZ"))
+    ap.add_argument("--preset", default="normal", choices=sorted(SETTINGS))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     server_jar, client_jar = fetch_jars(args.version, args.work)
+    chunks = area(tuple(args.center), args.radius)
+    suffix = "" if args.preset == "normal" else f"-{args.preset}"
     for stage in args.stages:
-        export = os.path.join(args.out, f"{stage}.datapack")
+        export = os.path.join(args.out, f"{stage}{suffix}.datapack")
         for seed in args.seeds:
-            print(f"seed {seed}, stage {stage}", flush=True)
-            root = os.path.join(args.work, f"run-{seed}-{stage}")
-            world = run_world(server_jar, client_jar, seed, stage, args.radius, root, export)
-            dump(world, seed, stage, args.radius, args.out)
-            shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{seed}-{stage}.server.log"))
+            name = f"{seed}-{stage}{suffix}"
+            print(f"seed {seed}, stage {stage}, preset {args.preset}", flush=True)
+            root = os.path.join(args.work, f"run-{name}")
+            world = run_world(server_jar, client_jar, seed, stage, chunks, root, export, args.preset)
+            dump(world, seed, stage, chunks, args.out, name, args.preset)
+            shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{name}.server.log"))
             shutil.rmtree(root)
 
 

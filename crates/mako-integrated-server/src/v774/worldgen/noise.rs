@@ -131,13 +131,23 @@ impl Perlin {
     /// Plain sample (no y smear).
     #[inline]
     pub fn sample(&self, x: f64, y: f64, z: f64) -> f64 {
-        self.sample_smeared(x, y, z, 0.0, 0.0)
+        self.sample_smeared(x, y, z, 0.0, 0.0, 0.0)
     }
 
     /// cubiomes `samplePerlin`. With `y_amp != 0` the y used for the gradients is snapped down by
     /// a multiple of `y_amp` (the "smear"), while the fade curve still uses the unsnapped y.
-    #[inline]
-    pub fn sample_smeared(&self, x: f64, y: f64, z: f64, y_amp: f64, y_min: f64) -> f64 {
+    /// `y_min_steps` is `floor(y_min / y_amp)` worked out exactly by the caller: the oracle
+    /// (stage P_3DRAW, run 48787430822) shows vanilla gets the exact whole number there, where
+    /// dividing the two rounded products can land just below it.
+    pub fn sample_smeared(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        y_amp: f64,
+        y_min: f64,
+        y_min_steps: f64,
+    ) -> f64 {
         let x = x + self.a;
         let y = y + self.b;
         let z = z + self.c;
@@ -154,8 +164,12 @@ impl Perlin {
         let t2 = fade(d2);
         let t3 = fade(d3);
         if y_amp != 0.0 {
-            let y_clamp = if y_min < d2 { y_min } else { d2 };
-            d2 -= (y_clamp / y_amp).floor() * y_amp;
+            let steps = if y_min < d2 {
+                y_min_steps
+            } else {
+                (d2 / y_amp).floor()
+            };
+            d2 -= steps * y_amp;
         }
         let p = &self.perm;
         let a1 = p[h1 as usize].wrapping_add(h2);
@@ -304,6 +318,8 @@ impl BlendedNoise {
         let smear = ys * p.smear_scale_multiplier;
         let smear_main = y_main * p.smear_scale_multiplier;
 
+        // y_min / y_amp is y / smear_scale_multiplier for every octave.
+        let steps = (y / p.smear_scale_multiplier).floor();
         let mut main = 0.0;
         let mut persist = 1.0;
         for octave in &self.main {
@@ -314,6 +330,7 @@ impl BlendedNoise {
                 wrap(z * xz_main * persist),
                 smear_main * persist,
                 dy,
+                steps,
             ) / persist;
             persist *= 0.5;
         }
@@ -329,10 +346,10 @@ impl BlendedNoise {
             let sz = wrap(z * xz * persist);
             let amp = smear * persist;
             if need_min {
-                lo += self.min[i].sample_smeared(sx, sy, sz, amp, sy) / persist;
+                lo += self.min[i].sample_smeared(sx, sy, sz, amp, sy, steps) / persist;
             }
             if need_max {
-                hi += self.max[i].sample_smeared(sx, sy, sz, amp, sy) / persist;
+                hi += self.max[i].sample_smeared(sx, sy, sz, amp, sy, steps) / persist;
             }
             persist *= 0.5;
         }

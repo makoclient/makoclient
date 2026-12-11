@@ -30,6 +30,7 @@ fn golden_dir() -> PathBuf {
 struct Golden {
     seed_text: String,
     stage: String,
+    preset: String,
     min_section: i32,
     sections: usize,
     chunks: Vec<(i32, i32)>,
@@ -59,6 +60,7 @@ fn read_golden(path: &Path) -> Golden {
     Golden {
         seed_text: h["seed"].as_str().unwrap_or_default().to_owned(),
         stage: h["stage"].as_str().unwrap_or_default().to_owned(),
+        preset: h["preset"].as_str().unwrap_or("normal").to_owned(),
         min_section: h["min_section"].as_i64().unwrap_or(-4) as i32,
         sections: h["sections"].as_u64().unwrap_or(24) as usize,
         chunks,
@@ -321,7 +323,16 @@ fn terrain_shape_matches_vanilla() {
             let golden = read_golden(&file);
             let seed = seed_from_text(&golden.seed_text).unwrap_or(0);
             // The stage's own noise settings and density overrides, written by the oracle.
-            let pack = Path::new(&dir).join(format!("{}.datapack", golden.stage));
+            let suffix = if golden.preset == "normal" {
+                String::new()
+            } else {
+                format!("-{}", golden.preset)
+            };
+            let settings = match golden.preset.as_str() {
+                "normal" => "minecraft:overworld".to_owned(),
+                other => format!("minecraft:{other}"),
+            };
+            let pack = Path::new(&dir).join(format!("{}{suffix}.datapack", golden.stage));
             let mut stage_data = data.clone();
             if pack.is_dir() {
                 stage_data.overlay_dir(&pack).expect("stage data pack");
@@ -331,12 +342,11 @@ fn terrain_shape_matches_vanilla() {
                 let options = Options {
                     blended_seed: blend,
                 };
-                let shape = ShapeGenerator::new(&data, "minecraft:overworld", seed, options)
-                    .expect("generator");
+                let shape = ShapeGenerator::new(data, &settings, seed, options).expect("generator");
                 let _ = writeln!(
                     report,
-                    "seed {} ({seed}) stage {} blend {name}",
-                    golden.seed_text, golden.stage
+                    "seed {} ({seed}) stage {} preset {} blend {name}",
+                    golden.seed_text, golden.stage, golden.preset
                 );
                 let st = compare(&shape, &golden, &mut report);
                 let exact = pct(st.exact_chunks, st.chunks);

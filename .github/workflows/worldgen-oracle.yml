@@ -20,14 +20,14 @@ on:
         description: Seeds (space separated; text seeds use the Java string hash)
         default: 0 1 -1 mako 7489375462958107353
       stages:
-        description: Stage data packs (space separated; S0, P_NOCAVE, P_NO3D, P_3D, FULL)
+        description: Stage data packs (space separated; S0, P_NOCAVE, P_NO3D, P_3D, P_3DRAW, FULL)
         default: S0
-      radius:
-        description: Chunks from the origin (the square is 2*radius chunks wide)
-        default: '8'
+      runs:
+        description: JSON list of {preset, center, radius}; one job each
+        default: '[{"preset":"normal","center":"0 0","radius":16}]'
       blend:
         description: Blended-noise seeding hypothesis (terrain, world, java or all)
-        default: all
+        default: terrain
 
 permissions:
   contents: read
@@ -41,8 +41,13 @@ env:
 
 jobs:
   oracle:
+    name: oracle (${{ matrix.run.preset }}, center ${{ matrix.run.center }}, radius ${{ matrix.run.radius }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(inputs.runs || '[{"preset":"normal","center":"0 0","radius":16},{"preset":"large_biomes","center":"0 0","radius":8},{"preset":"amplified","center":"0 0","radius":8},{"preset":"normal","center":"12000 -9000","radius":8}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -51,21 +56,32 @@ jobs:
           java-version: '21'
       - name: Golden worlds from the vanilla server
         env:
-          SEEDS: ${{ inputs.seeds || '1 -1 mako' }}
-          STAGES: ${{ inputs.stages || 'P_3DRAW' }}
-          RADIUS: ${{ inputs.radius || '4' }}
+          SEEDS: ${{ inputs.seeds || '0 1 -1 mako 7489375462958107353' }}
+          STAGES: ${{ inputs.stages || 'S0' }}
+          PRESET: ${{ matrix.run.preset }}
+          CENTER: ${{ matrix.run.center }}
+          RADIUS: ${{ matrix.run.radius }}
         run: |
           set -euo pipefail
           case "$RADIUS" in ''|*[!0-9]*) echo "radius must be a number"; exit 1 ;; esac
+          case "$PRESET" in normal|large_biomes|amplified) ;; *) echo "unknown preset"; exit 1 ;; esac
           read -r -a seeds <<< "$SEEDS"
           read -r -a stages <<< "$STAGES"
+          read -r -a center <<< "$CENTER"
           python3 -I tools/worldgen-oracle/oracle.py --work "$RUNNER_TEMP/wg" --out golden \
-            --stages "${stages[@]}" --radius "$RADIUS" --seeds "${seeds[@]}"
+            --stages "${stages[@]}" --radius "$RADIUS" --center "${center[@]}" --preset "$PRESET" \
+            --seeds "${seeds[@]}"
           ls -la golden
+      - name: Artifact name
+        id: name
+        env:
+          PRESET: ${{ matrix.run.preset }}
+          CENTER: ${{ matrix.run.center }}
+        run: echo "suffix=${PRESET}-$(echo "$CENTER" | tr ' ' '_')-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: worldgen-golden-${{ github.run_id }}
+          name: worldgen-golden-${{ steps.name.outputs.suffix }}
           path: golden/
           retention-days: 7
       - uses: dtolnay/rust-toolchain@stable
@@ -80,7 +96,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: worldgen-report-${{ github.run_id }}
+          name: worldgen-report-${{ steps.name.outputs.suffix }}
           path: |
             golden/report.txt
             golden/*.hashes
