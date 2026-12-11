@@ -27,7 +27,8 @@ pub fn digest(input: &[u8]) -> [u8; 16] {
         message.push(0);
     }
     message.extend_from_slice(&bit_len.to_le_bytes());
-    for block in message.chunks_exact(64) {
+    let (blocks, _) = message.as_chunks::<64>();
+    for block in blocks {
         let mut m = [0u32; 16];
         for (i, word) in m.iter_mut().enumerate() {
             *word = u32::from_le_bytes([

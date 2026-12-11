@@ -9,7 +9,7 @@ Outputs per seed and stage, in OUT:
   <seed>-<stage>.blocks.gz  header line (JSON) + 24 * 4096 palette indices per chunk (CI only)
   <seed>-<stage>.hashes     one 64-bit hash per section (small; may be committed)
 
-Usage: oracle.py --work DIR --out DIR [--seeds 0 1 -1 mako] [--stage S0] [--radius 8]
+Usage: oracle.py --work DIR --out DIR [--seeds 0 1 -1 mako] [--stages S0 P_NOCAVE] [--radius 8]
 
 Formats are from the Minecraft Wiki pages "Region file format", "Chunk format" and "NBT format".
 """
@@ -34,7 +34,23 @@ import zlib
 MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 MIN_SECTION = -4
 SECTIONS = 24
-STAGES = ("S0", "FULL")
+# S0: terrain shape only. P_*: probes on top of S0 that isolate one part of the density.
+STAGES = ("S0", "P_NOCAVE", "P_NO3D", "P_3D", "FULL")
+SLOPED = "minecraft:overworld/sloped_cheese"
+
+
+def strip_caves(node):
+    """The overworld final density with the cave branch replaced by sloped_cheese and no noodles."""
+    if isinstance(node, dict):
+        if node.get("type") == "minecraft:range_choice" and node.get("input") == SLOPED:
+            return SLOPED
+        out = {k: strip_caves(v) for k, v in node.items()}
+        if out.get("type") == "minecraft:min" and out.get("argument2") == "minecraft:overworld/caves/noodle":
+            out["argument2"] = 1.0
+        return out
+    if isinstance(node, list):
+        return [strip_caves(v) for v in node]
+    return node
 
 
 # ---------------------------------------------------------------- download
@@ -76,8 +92,11 @@ def fetch_jars(version, work):
 # ---------------------------------------------------------------- data pack
 
 
-def build_datapack(client_jar, stage, world):
-    """Writes world/datapacks/stage/ from the jar's own JSON. Nothing from the jar is kept."""
+def build_datapack(client_jar, stage, world, export=None):
+    """Writes world/datapacks/stage/ from the jar's own JSON. Nothing from the jar is kept in git.
+
+    `export`, if given, also gets the noise_settings and density_function overrides (the files
+    the terrain-shape comparison needs) as data/minecraft/worldgen/... for the CI artifact."""
     if stage == "FULL":
         return
     pack = os.path.join(world, "datapacks", "stage")
@@ -87,25 +106,47 @@ def build_datapack(client_jar, stage, world):
         minor = version["pack_version"].get("data_minor", 0)
         files = {}
         settings = json.loads(jar.read("data/minecraft/worldgen/noise_settings/overworld.json"))
-        if stage == "S0":
-            settings["aquifers_enabled"] = False
-            settings["ore_veins_enabled"] = False
-            settings["surface_rule"] = {
-                "type": "minecraft:block",
-                "result_state": dict(settings["default_block"]),
+        settings["aquifers_enabled"] = False
+        settings["ore_veins_enabled"] = False
+        settings["surface_rule"] = {
+            "type": "minecraft:block",
+            "result_state": dict(settings["default_block"]),
+        }
+        df = "data/minecraft/worldgen/density_function/"
+        if stage != "S0":
+            router = settings["noise_router"]
+            router["final_density"] = strip_caves(router["final_density"])
+        if stage == "P_NO3D":
+            files[df + "overworld/base_3d_noise.json"] = 0.0
+        if stage == "P_3D":
+            files[df + "overworld/sloped_cheese.json"] = {
+                "type": "minecraft:add",
+                "argument1": "minecraft:overworld/base_3d_noise",
+                "argument2": {
+                    "type": "minecraft:y_clamped_gradient",
+                    "from_y": -64,
+                    "to_y": 320,
+                    "from_value": 1.5,
+                    "to_value": -1.5,
+                },
             }
         files["data/minecraft/worldgen/noise_settings/overworld.json"] = settings
+        shape_files = dict(files)
         for name in jar.namelist():
             if name.startswith("data/minecraft/worldgen/biome/") and name.endswith(".json"):
                 biome = json.loads(jar.read(name))
                 biome["carvers"] = []
                 biome["features"] = []
                 files[name] = biome
-    for name, value in files.items():
-        path = os.path.join(pack, name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            json.dump(value, f)
+    targets = [(pack, files)]
+    if export:
+        targets.append((export, shape_files))
+    for root, chosen in targets:
+        for name, value in chosen.items():
+            path = os.path.join(root, name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                json.dump(value, f)
     meta = {
         "pack": {
             "description": f"mako worldgen oracle stage {stage}",
@@ -168,12 +209,12 @@ class Server:
         self.log.close()
 
 
-def run_world(server_jar, client_jar, seed, stage, radius, root):
+def run_world(server_jar, client_jar, seed, stage, radius, root, export):
     if os.path.exists(root):
         shutil.rmtree(root)
     world = os.path.join(root, "world")
     os.makedirs(world)
-    build_datapack(client_jar, stage, world)
+    build_datapack(client_jar, stage, world, export)
     with open(os.path.join(root, "eula.txt"), "w") as f:
         f.write("eula=true\n")
     props = {
@@ -410,18 +451,20 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--version", default="1.21.11")
     ap.add_argument("--seeds", nargs="+", default=["0", "1", "-1", "mako", "7489375462958107353"])
-    ap.add_argument("--stage", default="S0", choices=STAGES)
+    ap.add_argument("--stages", nargs="+", default=["S0"], choices=STAGES)
     ap.add_argument("--radius", type=int, default=8)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     server_jar, client_jar = fetch_jars(args.version, args.work)
-    for seed in args.seeds:
-        print(f"seed {seed}, stage {args.stage}", flush=True)
-        root = os.path.join(args.work, f"run-{seed}-{args.stage}")
-        world = run_world(server_jar, client_jar, seed, args.stage, args.radius, root)
-        dump(world, seed, args.stage, args.radius, args.out)
-        shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{seed}-{args.stage}.server.log"))
-        shutil.rmtree(root)
+    for stage in args.stages:
+        export = os.path.join(args.out, f"{stage}.datapack")
+        for seed in args.seeds:
+            print(f"seed {seed}, stage {stage}", flush=True)
+            root = os.path.join(args.work, f"run-{seed}-{stage}")
+            world = run_world(server_jar, client_jar, seed, stage, args.radius, root, export)
+            dump(world, seed, stage, args.radius, args.out)
+            shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{seed}-{stage}.server.log"))
+            shutil.rmtree(root)
 
 
 if __name__ == "__main__":

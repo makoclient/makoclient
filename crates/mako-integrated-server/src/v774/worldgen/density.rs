@@ -132,8 +132,44 @@ pub enum Node {
         lower_bound: i32,
         cell_height: i32,
     },
+    /// A subtree that does not read Y, kept for the current column (exact: same value at any Y).
+    ColumnCache {
+        input: NodeId,
+        slot: u32,
+    },
     /// Not supported yet (End islands); evaluates to 0.
     Unsupported,
+}
+
+impl Node {
+    fn children_mut(&mut self) -> Vec<&mut NodeId> {
+        match self {
+            Node::Add(a, b) | Node::Mul(a, b) | Node::Min(a, b) | Node::Max(a, b) => vec![a, b],
+            Node::Abs(a)
+            | Node::Square(a)
+            | Node::Cube(a)
+            | Node::HalfNegative(a)
+            | Node::QuarterNegative(a)
+            | Node::Squeeze(a)
+            | Node::Invert(a) => vec![a],
+            Node::Clamp { input, .. } => vec![input],
+            Node::RangeChoice {
+                input,
+                inside,
+                outside,
+                ..
+            } => vec![input, inside, outside],
+            Node::ShiftedNoise {
+                shift_x,
+                shift_y,
+                shift_z,
+                ..
+            } => vec![shift_x, shift_y, shift_z],
+            Node::WeirdScaled { input, .. } => vec![input],
+            Node::Memo { input, .. } => vec![input],
+            _ => Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -176,6 +212,7 @@ pub struct Program {
     pub interpolated: Vec<NodeId>,
     pub flat_slots: u32,
     pub memo_slots: u32,
+    pub column_slots: u32,
 }
 
 struct Compiler<'a> {
@@ -453,6 +490,7 @@ pub struct Eval {
     flat_valid: Vec<u32>,
     flat_generation: u32,
     flat_origin: (i32, i32),
+    column: Vec<(i32, i32, u32, f64)>,
     /// Per interpolated slot: corner values, index `(cx * cells_z + cz) * cells_y + cy`.
     pub corners: Vec<Vec<f64>>,
     pub mode: Mode,
@@ -490,6 +528,7 @@ impl Eval {
             flat_valid: vec![0; program.flat_slots as usize * 25],
             flat_generation: 1,
             flat_origin: (i32::MIN, i32::MIN),
+            column: vec![(0, 0, 0, 0.0); program.column_slots as usize],
             corners: vec![Vec::new(); program.interpolated.len()],
             mode: Mode::Direct,
             cell: CellPos::default(),
@@ -512,6 +551,7 @@ impl Eval {
         self.flat_generation = self.flat_generation.wrapping_add(1);
         if self.flat_generation == 0 {
             self.flat_valid.iter_mut().for_each(|v| *v = 0);
+            self.column.iter_mut().for_each(|c| c.2 = 0);
             self.flat_generation = 1;
         }
         self.flat_origin = (x0 >> 2, z0 >> 2);
@@ -549,6 +589,7 @@ impl Program {
                 interpolated: Vec::new(),
                 flat_slots: 0,
                 memo_slots: 0,
+                column_slots: 0,
             },
             named: HashMap::new(),
             noise_ids: HashMap::new(),
@@ -557,7 +598,89 @@ impl Program {
         for root in roots {
             ids.push(c.compile(root)?);
         }
-        Ok((c.program, ids))
+        let mut program = c.program;
+        program.add_column_caches();
+        Ok((program, ids))
+    }
+
+    /// Whether each node's value can change with Y (nodes are stored children first).
+    fn depends_on_y(&self) -> Vec<bool> {
+        let mut dep = vec![false; self.nodes.len()];
+        for i in 0..self.nodes.len() {
+            dep[i] = match &self.nodes[i] {
+                Node::Const(_) | Node::FlatCache { .. } | Node::Unsupported => false,
+                Node::ShiftA(_) | Node::ShiftB(_) => false,
+                Node::Noise { y_scale, .. } => *y_scale != 0.0,
+                Node::ShiftedNoise {
+                    y_scale,
+                    shift_x,
+                    shift_y,
+                    shift_z,
+                    ..
+                } => {
+                    *y_scale != 0.0
+                        || dep[*shift_x as usize]
+                        || dep[*shift_y as usize]
+                        || dep[*shift_z as usize]
+                }
+                Node::Spline(s) => self.spline_depends_on_y(*s, &dep),
+                Node::YClampedGradient { .. }
+                | Node::Shift(_)
+                | Node::WeirdScaled { .. }
+                | Node::Blended(_)
+                | Node::Interpolated { .. }
+                | Node::FindTopSurface { .. } => true,
+                other => {
+                    let mut n = other.clone();
+                    n.children_mut().iter().any(|c| dep[**c as usize])
+                }
+            };
+        }
+        dep
+    }
+
+    fn spline_depends_on_y(&self, s: u32, dep: &[bool]) -> bool {
+        let sp = &self.splines[s as usize];
+        dep[sp.coordinate as usize]
+            || sp.values.iter().any(|v| match v {
+                SplineValue::Const(_) => false,
+                SplineValue::Spline(i) => self.spline_depends_on_y(*i, dep),
+            })
+    }
+
+    /// Puts a per-column cache above every Y-free subtree that a Y-dependent node reads.
+    fn add_column_caches(&mut self) {
+        let dep = self.depends_on_y();
+        let mut cache_of: HashMap<NodeId, NodeId> = HashMap::new();
+        for i in 0..dep.len() {
+            if !dep[i] {
+                continue;
+            }
+            let mut node = self.nodes[i].clone();
+            let mut changed = false;
+            for child in node.children_mut() {
+                let c = *child;
+                if dep[c as usize]
+                    || matches!(
+                        self.nodes[c as usize],
+                        Node::Const(_) | Node::FlatCache { .. } | Node::ColumnCache { .. }
+                    )
+                {
+                    continue;
+                }
+                let cached = *cache_of.entry(c).or_insert_with(|| {
+                    let slot = self.column_slots;
+                    self.column_slots += 1;
+                    self.nodes.push(Node::ColumnCache { input: c, slot });
+                    (self.nodes.len() - 1) as NodeId
+                });
+                *child = cached;
+                changed = true;
+            }
+            if changed {
+                self.nodes[i] = node;
+            }
+        }
     }
 
     pub fn noise_count(&self) -> usize {
@@ -753,6 +876,15 @@ impl Program {
                 }
                 e.generation = saved;
                 found
+            }
+            Node::ColumnCache { input, slot } => {
+                let c = e.column[*slot as usize];
+                if c.0 == x && c.1 == z && c.2 == e.flat_generation {
+                    return c.3;
+                }
+                let v = self.eval(*input, e, x, y, z);
+                e.column[*slot as usize] = (x, z, e.flat_generation, v);
+                v
             }
             Node::Unsupported => 0.0,
         }

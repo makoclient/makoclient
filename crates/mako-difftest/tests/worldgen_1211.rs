@@ -7,6 +7,8 @@
 //! seeding hypothesis and reports each. The exact-chunk share may never drop below
 //! `tests/golden/1.21.11/ratchet.txt`.
 
+#![allow(clippy::expect_used)]
+
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read};
@@ -135,6 +137,8 @@ struct Stats {
     by_y: BTreeMap<i32, u64>,
     first: Vec<(i32, i32, i32, u8, u8)>,
     map: Vec<char>,
+    /// The chunk with the most wrong blocks: (wrong, index, vanilla classes, ours).
+    worst: (u64, usize, Vec<u8>, Vec<u8>),
 }
 
 fn compare(shape: &ShapeGenerator, golden: &Golden, report: &mut String) -> Stats {
@@ -158,6 +162,7 @@ fn compare(shape: &ShapeGenerator, golden: &Golden, report: &mut String) -> Stat
         by_y: BTreeMap::new(),
         first: Vec::new(),
         map: vec!['?'; golden.chunks.len()],
+        worst: (0, 0, Vec::new(), Vec::new()),
     });
     let start = std::time::Instant::now();
     shape.generate_many(&golden.chunks, |i, ours| {
@@ -209,6 +214,10 @@ fn compare(shape: &ShapeGenerator, golden: &Golden, report: &mut String) -> Stat
         if st.first.len() < 20 {
             st.first.extend(local.into_iter().take(20));
         }
+        if wrong > st.worst.0 {
+            let want: Vec<u8> = theirs.iter().map(|&b| classes[b as usize]).collect();
+            st.worst = (wrong, i, want, ours.to_vec());
+        }
         st.map[i] = if wrong == 0 {
             '#'
         } else if wrong < 100 {
@@ -218,6 +227,46 @@ fn compare(shape: &ShapeGenerator, golden: &Golden, report: &mut String) -> Stat
         };
     });
     let st = stats.into_inner().expect("stats");
+    if st.worst.0 > 0 {
+        let (wrong, i, want, got) = &st.worst;
+        let (cx, cz) = golden.chunks[*i];
+        // The layer with most mismatches, as a 16x16 grid: ' ' same, 'V' only vanilla solid,
+        // 'O' only ours solid, '~' other difference.
+        let mut best = (0usize, 0usize);
+        for ly in 0..column / 256 {
+            let n = (0..256)
+                .filter(|j| want[ly * 256 + j] != got[ly * 256 + j])
+                .count();
+            if n > best.1 {
+                best = (ly, n);
+            }
+        }
+        let _ = writeln!(
+            report,
+            "    worst chunk ({cx}, {cz}): {wrong} wrong; layer y {} (x right, z down):",
+            min_y + best.0 as i32
+        );
+        for z in 0..16 {
+            let row: String = (0..16)
+                .map(|x| {
+                    let k = best.0 * 256 + z * 16 + x;
+                    match (want[k] == SOLID, got[k] == SOLID, want[k] == got[k]) {
+                        (_, _, true) => {
+                            if want[k] == SOLID {
+                                '#'
+                            } else {
+                                '.'
+                            }
+                        }
+                        (true, false, _) => 'V',
+                        (false, true, _) => 'O',
+                        _ => '~',
+                    }
+                })
+                .collect();
+            let _ = writeln!(report, "      {row}");
+        }
+    }
     let secs = start.elapsed().as_secs_f64();
     let _ = writeln!(
         report,
@@ -271,6 +320,13 @@ fn terrain_shape_matches_vanilla() {
         for file in files {
             let golden = read_golden(&file);
             let seed = seed_from_text(&golden.seed_text).unwrap_or(0);
+            // The stage's own noise settings and density overrides, written by the oracle.
+            let pack = Path::new(&dir).join(format!("{}.datapack", golden.stage));
+            let mut stage_data = data.clone();
+            if pack.is_dir() {
+                stage_data.overlay_dir(&pack).expect("stage data pack");
+            }
+            let data = &stage_data;
             for (name, blend) in blend_variants() {
                 let options = Options {
                     blended_seed: blend,

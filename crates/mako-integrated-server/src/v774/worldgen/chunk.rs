@@ -56,8 +56,9 @@ pub struct ShapeGenerator {
     pub aquifers_enabled: bool,
     pub default_block: String,
     pub default_fluid: String,
-    /// Lava instead of the default fluid at and below this Y when aquifers are off (oracle-fitted;
-    /// `None` until a stage shows it).
+    /// Lava instead of the default fluid at and below this Y when aquifers are off. Measured with
+    /// the oracle, stage S0 (run 48696548520, seeds 0 and "mako"): every non-solid block from
+    /// Y -64 to -55 is lava, from -54 to 62 water, air above.
     pub lava_at_or_below: Option<i32>,
 }
 
@@ -97,7 +98,7 @@ impl ShapeGenerator {
                 .unwrap_or(false),
             default_block: state_string(s.get("default_block")),
             default_fluid: state_string(s.get("default_fluid")),
-            lava_at_or_below: None,
+            lava_at_or_below: Some(-55),
         })
     }
 
@@ -137,9 +138,9 @@ impl ShapeGenerator {
         // Pass 1: every interpolated input at every cell corner.
         let slots = self.program.interpolated.len();
         let total = corners_x * corners_y * corners_z;
-        for slot in 0..slots {
-            e.corners[slot].clear();
-            e.corners[slot].resize(total, 0.0);
+        for corners in &mut e.corners {
+            corners.clear();
+            corners.resize(total, 0.0);
         }
         e.mode = Mode::Direct;
         for ix in 0..corners_x {
