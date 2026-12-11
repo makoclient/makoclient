@@ -1220,6 +1220,9 @@ public final class Oracle {
 		s.put("bb_height", Integer.toHexString(Float.floatToRawIntBits(p.getBbHeight())));
 		s.put("input", inputBits(p.input.keyPresses));
 		s.put("attack_progress", Integer.toHexString(Float.floatToRawIntBits(p.getAttackStrengthScale(0.5F))));
+		if (scenario.particles) {
+			s.put("particles", String.valueOf(Minecraft.getInstance().particleEngine.countParticles()));
+		}
 		if (scenario.fall) {
 			s.put("fall_distance", Long.toHexString(Double.doubleToRawLongBits(p.fallDistance)));
 			s.put("health", p.getHealth());
