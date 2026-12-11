@@ -23,7 +23,7 @@ pub use combat::{
 };
 pub use dig::{DigBlock, DigState, destroy_progress};
 pub use interact::{InteractionPacket, Interactor};
-pub use item_use::{ItemUser, UseAction, UseContext, UseEffects, UseKey};
+pub use item_use::{ItemCooldowns, ItemUser, UseAction, UseContext, UseEffects, UseKey};
 pub use math::view_vector;
 pub use player::{Input, MovePacket, Player, SentState, TickOutput, movement_flags};
 pub use pose::{Dimensions, Pose};

@@ -13,7 +13,7 @@ First filled in on 2026-12-10 from main at #229.
 | Area | 1.8.9 | 1.21.11 |
 | --- | --- | --- |
 | 1. Movement and physics | 96 % | 44 % |
-| 2. Combat | 86 % | 44 % |
+| 2. Combat | 86 % | 47 % |
 | 3. World and blocks | 65 % | 58 % |
 | 4. Entities | 97 % | 50 % |
 | 5. Inventory and items | 82 % | 50 % |
@@ -58,8 +58,8 @@ Update the score when a row changes.
 | Block digging on left click | 🟡 | | |
 | Right click use in the air (use packet with sequence, release) | 🟡 | | |
 | Eat, drink, bow draw and release: hold, retry every 4 ticks, release packet, server ends a meal (first-person eat and draw animations not yet) | 🟡 | trace (`1.21.11-use`) | |
-| **1.9+** Shield block (raise delay, block angle, disable by axe) | ⬜ | | |
-| **1.9+** Off hand: swap (F), use from the off hand, off-hand item drawn | 🟡 | | |
+| **1.9+** Shield block: raise delay (5 ticks), block angle, lower on release, off hand, axe cooldown with retry every 4 ticks (done); raised shield pose in the hand not yet | 🟡 | trace (`1.21.11-shield`) | |
+| **1.9+** Off hand: swap (F), use from the off hand (done, `offhand_sword`), off-hand item drawn | 🟡 | trace (`1.21.11-shield`) | |
 | Block placement on a face (sequence, cursor, inside-player check) | 🟡 | | |
 | Directional placement (stairs, slabs, logs, doors, beds) | 🟡 | | |
 | Right click on entities | ⬜ | | |

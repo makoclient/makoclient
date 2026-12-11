@@ -13,6 +13,8 @@ const USE_EFFECTS_ID: i32 = 5;
 pub struct HeldUse {
     pub action: UseAction,
     pub effects: UseEffects,
+    /// Ticks of use before the item blocks attacks (`blocks_attacks` block delay).
+    pub block_delay: Option<u32>,
 }
 
 /// The use of an item from its id and default components.
@@ -61,7 +63,18 @@ pub fn default_use(name: &str, components: &Map<String, Value>) -> HeldUse {
                 .and_then(Value::as_f64)
                 .map_or(UseEffects::DEFAULT.speed_multiplier, |v| v as f32),
         });
-    HeldUse { action, effects }
+    let block_delay = components.get("minecraft:blocks_attacks").map(|blocks| {
+        let seconds = blocks
+            .get("block_delay_seconds")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0) as f32;
+        (seconds * 20.0).round() as u32
+    });
+    HeldUse {
+        action,
+        effects,
+        block_delay,
+    }
 }
 
 /// `base` with the slot's component patch applied.
@@ -212,9 +225,11 @@ mod tests {
         assert_eq!(spear.effects.speed_multiplier, 1.0);
         let shield = default_use(
             "minecraft:shield",
-            &components(json!({"minecraft:blocks_attacks": {}})),
+            &components(json!({"minecraft:blocks_attacks": {"block_delay_seconds": 0.25}})),
         );
         assert_eq!(shield.action, UseAction::Hold);
+        assert_eq!(shield.block_delay, Some(5));
+        assert_eq!(spear.block_delay, None);
         assert_eq!(
             default_use("minecraft:stone", &Map::new()).action,
             UseAction::None

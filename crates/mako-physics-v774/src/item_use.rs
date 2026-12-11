@@ -15,6 +15,11 @@
 //! - While using, movement input is scaled by the item's `use_effects` speed
 //!   (0.2 by default) and a sprint cannot start unless `can_sprint`; a sprint
 //!   that was already running keeps going.
+//! - A shield blocks once it has been held for its `blocks_attacks` block
+//!   delay (5 ticks). An axe hit makes the server end the use and put the
+//!   shield on cooldown; the held key keeps retrying every 4 ticks and the
+//!   shield rises again on the first retry after the cooldown ran out
+//!   (`scenarios/1.21.11-shield`).
 
 use mako_protocol::v774::entities::serverbound::PlayerAction;
 use mako_protocol::v774::play::BlockPos;
@@ -105,6 +110,8 @@ pub enum UseKey {
 pub struct ItemUser {
     delay: u8,
     using: Option<UseEffects>,
+    ticks: u32,
+    block_delay: Option<u32>,
 }
 
 impl ItemUser {
@@ -153,7 +160,31 @@ impl ItemUser {
     /// The held item started: it is in use until the key is released or the
     /// server says the hand is no longer active.
     pub fn start(&mut self, effects: UseEffects) {
+        self.start_blocking(effects, None);
+    }
+
+    /// Like [`Self::start`] for an item that blocks attacks after `block_delay` ticks of use.
+    pub fn start_blocking(&mut self, effects: UseEffects, block_delay: Option<u32>) {
         self.using = Some(effects);
+        self.ticks = 0;
+        self.block_delay = block_delay;
+    }
+
+    /// Ticks the current use has run; counted after the player tick.
+    pub fn use_ticks(&self) -> u32 {
+        if self.using.is_some() { self.ticks } else { 0 }
+    }
+
+    /// A raised shield that has been held for its block delay.
+    pub fn blocking(&self) -> bool {
+        self.using.is_some() && self.block_delay.is_some_and(|delay| self.ticks >= delay)
+    }
+
+    /// Once per client tick, after the player moved.
+    pub fn tick(&mut self) {
+        if self.using.is_some() {
+            self.ticks = self.ticks.saturating_add(1);
+        }
     }
 
     /// Stops a use without a packet: the held item changed, the player died
@@ -167,10 +198,45 @@ impl ItemUser {
     /// meal) by clearing the flag.
     pub fn server_flag(&mut self, active: bool, effects: UseEffects) {
         match (active, self.using.is_some()) {
-            (true, false) => self.using = Some(effects),
+            (true, false) => self.start(effects),
             (false, true) => self.using = None,
             _ => {}
         }
+    }
+}
+
+/// Item cooldowns from the server's Cooldown packets, by cooldown group
+/// (the item id unless the item has a `use_cooldown` group).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ItemCooldowns {
+    groups: Vec<(String, u32)>,
+}
+
+impl ItemCooldowns {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A Cooldown packet; 0 ticks clears the group.
+    pub fn set(&mut self, group: &str, ticks: i32) {
+        self.groups.retain(|(name, _)| name != group);
+        if let Ok(ticks) = u32::try_from(ticks)
+            && ticks > 0
+        {
+            self.groups.push((group.to_string(), ticks));
+        }
+    }
+
+    pub fn is_cooling(&self, group: &str) -> bool {
+        self.groups.iter().any(|(name, _)| name == group)
+    }
+
+    /// Once per client tick: a cooldown of n ticks covers the n - 1 tick ends after it arrived.
+    pub fn tick(&mut self) {
+        for (_, ticks) in &mut self.groups {
+            *ticks -= 1;
+        }
+        self.groups.retain(|(_, ticks)| *ticks > 0);
     }
 }
 
@@ -266,6 +332,37 @@ mod tests {
         };
         assert_eq!(packet.status, ACTION_RELEASE_USE_ITEM);
         assert!(!user.is_using());
+    }
+
+    #[test]
+    fn a_shield_blocks_after_its_delay() {
+        let mut user = ItemUser::new();
+        user.start_blocking(UseEffects::DEFAULT, Some(5));
+        for _ in 0..4 {
+            user.tick();
+        }
+        assert!(!user.blocking());
+        user.tick();
+        assert!(user.blocking());
+        assert_eq!(user.use_ticks(), 5);
+        user.stop();
+        assert!(!user.blocking());
+        assert_eq!(user.use_ticks(), 0);
+    }
+
+    #[test]
+    fn a_cooldown_lasts_its_ticks_minus_one_tick_end() {
+        let mut cooldowns = ItemCooldowns::new();
+        cooldowns.set("minecraft:shield", 100);
+        let mut cooling = 0;
+        while cooldowns.is_cooling("minecraft:shield") {
+            cooldowns.tick();
+            cooling += 1;
+        }
+        assert_eq!(cooling, 100);
+        cooldowns.set("minecraft:shield", 20);
+        cooldowns.set("minecraft:shield", 0);
+        assert!(!cooldowns.is_cooling("minecraft:shield"));
     }
 
     #[test]
