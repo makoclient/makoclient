@@ -363,12 +363,17 @@ fn terrain_shape_matches_vanilla() {
                     v.iter().take(8).map(|(y, n)| format!("y{y}:{n}")).collect()
                 };
                 let _ = writeln!(report, "    most wrong at {}", worst_y.join(" "));
+                let mut e = shape.new_eval();
+                let mut column = vec![0.0; shape.height as usize];
                 for (x, y, z, want, got) in &st.first {
+                    shape.prepare_chunk(x >> 4, z >> 4, &mut e);
+                    shape.column_density(x >> 4, z >> 4, x & 15, z & 15, &mut e, &mut column);
                     let _ = writeln!(
                         report,
-                        "    ({x}, {y}, {z}) vanilla {} ours {}",
+                        "    ({x}, {y}, {z}) vanilla {} ours {} (our density {:.3e})",
                         class_name(*want),
-                        class_name(*got)
+                        class_name(*got),
+                        column[(y - shape.min_y) as usize]
                     );
                 }
                 let side = (golden.chunks.len() as f64).sqrt() as usize;

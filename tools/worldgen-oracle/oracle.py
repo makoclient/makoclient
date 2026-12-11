@@ -35,7 +35,7 @@ MANIFEST = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 MIN_SECTION = -4
 SECTIONS = 24
 # S0: terrain shape only. P_*: probes on top of S0 that isolate one part of the density.
-STAGES = ("S0", "P_NOCAVE", "P_NO3D", "P_3D", "FULL")
+STAGES = ("S0", "P_NOCAVE", "P_NO3D", "P_3D", "P_3DRAW", "FULL")
 SLOPED = "minecraft:overworld/sloped_cheese"
 
 
@@ -116,6 +116,20 @@ def build_datapack(client_jar, stage, world, export=None):
         if stage != "S0":
             router = settings["noise_router"]
             router["final_density"] = strip_caves(router["final_density"])
+        if stage == "P_3DRAW":
+            # The blended noise at every block (no cells), plus a falling line: the surface shows
+            # where the noise equals the line.
+            settings["noise_router"]["final_density"] = {
+                "type": "minecraft:add",
+                "argument1": "minecraft:overworld/base_3d_noise",
+                "argument2": {
+                    "type": "minecraft:y_clamped_gradient",
+                    "from_y": -64,
+                    "to_y": 320,
+                    "from_value": 1.5,
+                    "to_value": -1.5,
+                },
+            }
         if stage == "P_NO3D":
             files[df + "overworld/base_3d_noise.json"] = 0.0
         if stage == "P_3D":

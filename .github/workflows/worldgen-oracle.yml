@@ -52,8 +52,8 @@ jobs:
       - name: Golden worlds from the vanilla server
         env:
           SEEDS: ${{ inputs.seeds || '1 -1 mako' }}
-          STAGES: ${{ inputs.stages || 'S0 P_NOCAVE P_NO3D P_3D' }}
-          RADIUS: ${{ inputs.radius || '8' }}
+          STAGES: ${{ inputs.stages || 'P_3DRAW' }}
+          RADIUS: ${{ inputs.radius || '4' }}
         run: |
           set -euo pipefail
           case "$RADIUS" in ''|*[!0-9]*) echo "radius must be a number"; exit 1 ;; esac

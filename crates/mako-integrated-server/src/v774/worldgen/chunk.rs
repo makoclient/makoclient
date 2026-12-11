@@ -123,19 +123,21 @@ impl ShapeGenerator {
         self.program.eval(self.final_density, e, x, y, z)
     }
 
-    /// Fills `out` (`column_len` bytes, index `((y - min_y) * 16 + z) * 16 + x`) with
-    /// [`AIR`], [`SOLID`], [`FLUID`] or [`LAVA`] for chunk (cx, cz).
-    pub fn generate(&self, cx: i32, cz: i32, e: &mut Eval, out: &mut [u8]) {
-        let x0 = cx * 16;
-        let z0 = cz * 16;
-        let cw = self.cell_width;
-        let ch = self.cell_height;
-        let corners_x = (16 / cw) as usize + 1;
-        let corners_z = corners_x;
-        let corners_y = (self.height / ch) as usize + 1;
-        e.start_chunk(x0, z0);
+    fn corner_counts(&self) -> (usize, usize, usize) {
+        let corners_xz = (16 / self.cell_width) as usize + 1;
+        (
+            corners_xz,
+            (self.height / self.cell_height) as usize + 1,
+            corners_xz,
+        )
+    }
 
-        // Pass 1: every interpolated input at every cell corner.
+    /// Pass 1: every interpolated input at every cell corner of chunk (cx, cz).
+    pub fn prepare_chunk(&self, cx: i32, cz: i32, e: &mut Eval) {
+        let (x0, z0) = (cx * 16, cz * 16);
+        let (cw, ch) = (self.cell_width, self.cell_height);
+        let (corners_x, corners_y, corners_z) = self.corner_counts();
+        e.start_chunk(x0, z0);
         let slots = self.program.interpolated.len();
         let total = corners_x * corners_y * corners_z;
         for corners in &mut e.corners {
@@ -163,38 +165,53 @@ impl ShapeGenerator {
                 }
             }
         }
+    }
 
-        // Pass 2: every block, one column at a time.
+    /// Pass 2 for one column (lx, lz) of the chunk last given to [`Self::prepare_chunk`]:
+    /// the final density of every block from `min_y` up.
+    pub fn column_density(
+        &self,
+        cx: i32,
+        cz: i32,
+        lx: i32,
+        lz: i32,
+        e: &mut Eval,
+        out: &mut [f64],
+    ) {
+        let (cw, ch) = (self.cell_width, self.cell_height);
+        let (corners_x, corners_y, corners_z) = self.corner_counts();
         e.mode = Mode::Interpolate;
+        let cell = CellPos {
+            ix: (lx / cw) as usize,
+            iy: 0,
+            iz: (lz / cw) as usize,
+            fx: f64::from(lx % cw) / f64::from(cw),
+            fy: 0.0,
+            fz: f64::from(lz % cw) / f64::from(cw),
+            corners_x,
+            corners_y,
+            corners_z,
+        };
+        let col = ColumnPos {
+            x: cx * 16 + lx,
+            z: cz * 16 + lz,
+            min_y: self.min_y,
+            cell_height: ch,
+            cell,
+        };
+        self.program.eval_batch(self.final_density, e, &col, out);
+    }
+
+    /// Fills `out` (`column_len` bytes, index `((y - min_y) * 16 + z) * 16 + x`) with
+    /// [`AIR`], [`SOLID`], [`FLUID`] or [`LAVA`] for chunk (cx, cz).
+    pub fn generate(&self, cx: i32, cz: i32, e: &mut Eval, out: &mut [u8]) {
+        self.prepare_chunk(cx, cz, e);
         let mut density = std::mem::take(&mut e.column_buffer);
         density.clear();
         density.resize(self.height as usize, 0.0);
         for lz in 0..16 {
-            let iz = (lz / cw) as usize;
-            let fz = f64::from(lz % cw) / f64::from(cw);
             for lx in 0..16 {
-                let ix = (lx / cw) as usize;
-                let fx = f64::from(lx % cw) / f64::from(cw);
-                let cell = CellPos {
-                    ix,
-                    iy: 0,
-                    iz,
-                    fx,
-                    fy: 0.0,
-                    fz,
-                    corners_x,
-                    corners_y,
-                    corners_z,
-                };
-                let col = ColumnPos {
-                    x: x0 + lx,
-                    z: z0 + lz,
-                    min_y: self.min_y,
-                    cell_height: ch,
-                    cell,
-                };
-                self.program
-                    .eval_batch(self.final_density, e, &col, &mut density);
+                self.column_density(cx, cz, lx, lz, e, &mut density);
                 for (ly, d) in density.iter().enumerate() {
                     let y = self.min_y + ly as i32;
                     let block = if *d > 0.0 {
