@@ -22,7 +22,7 @@ First filled in on 2026-12-10 from main at #229.
 | 8. Sound | 93 % | 43 % |
 | 9. Network and protocol | 88 % | 50 % |
 | 10. Client basics | 86 % | 50 % |
-| **All** | **83 %** | **50 %** |
+| **All** | **83 %** | **51 %** |
 
 Update the score when a row changes.
 
@@ -65,7 +65,7 @@ Update the score when a row changes.
 | Right click on entities | ⬜ | | |
 | Right click on blocks with an action (doors, buttons, levers) | 🟡 | | |
 | Hurt animation, red flash, damage tilt | 🟡 | | |
-| Critical and enchanted hit particles | ⬜ | | |
+| Critical and enchanted hit particles (Animate action 4 and 5 and the Particle packet; the burst numbers are from the 1.8.9 system, not checked against a 1.21.11 trace) | 🟡 | | |
 | Projectiles: arrows, snowballs, pearls, tridents | ⬜ | | |
 
 ## 3. World and blocks
@@ -83,7 +83,7 @@ Update the score when a row changes.
 | Block placing | 🟡 | | |
 | Block outline (follows the block shape) | ✅ | | |
 | Block entities: signs, banners, skulls, chests, beds | ⬜ | | |
-| Particles (break, walk, crit, potion, smoke) | 🟡 | | |
+| Particles: break (also your own breaks), mining, and from the Particle packet crit, enchanted hit, sweep, damage indicator, smoke, explosion, cloud, flame, heart, block (walk, potion, item crack not yet) | 🟡 | | |
 | Animated textures | 🟡 | | |
 
 ## 4. Entities

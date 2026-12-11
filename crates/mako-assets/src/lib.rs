@@ -842,6 +842,41 @@ impl VersionJar {
     pub fn footprint_texture(&mut self) -> Result<Image> {
         decode_png(&self.read(FOOTPRINT_TEXTURE)?)
     }
+
+    /// Builds a 16 x 16 cell sheet from single particle textures
+    /// (`textures/particle/<name>.png`), each scaled to its cell. A missing
+    /// texture leaves its cell empty.
+    pub fn particle_sprite_sheet(&mut self, cells: &[(usize, String)]) -> Image {
+        const CELL: usize = 32;
+        const SIDE: usize = CELL * 16;
+        let mut rgba = vec![0u8; SIDE * SIDE * 4];
+        for (cell, name) in cells {
+            let Ok(bytes) = self.read(&format!("assets/minecraft/textures/particle/{name}.png"))
+            else {
+                continue;
+            };
+            let Ok(image) = decode_png(&bytes) else {
+                continue;
+            };
+            let (width, height) = (image.width as usize, image.height as usize);
+            if *cell >= 256 || image.rgba.len() != width * height * 4 {
+                continue;
+            }
+            let (left, top) = (cell % 16 * CELL, cell / 16 * CELL);
+            for y in 0..CELL {
+                for x in 0..CELL {
+                    let from = ((y * height / CELL) * width + x * width / CELL) * 4;
+                    let to = ((top + y) * SIDE + left + x) * 4;
+                    rgba[to..to + 4].copy_from_slice(&image.rgba[from..from + 4]);
+                }
+            }
+        }
+        Image {
+            width: SIDE as u32,
+            height: SIDE as u32,
+            rgba,
+        }
+    }
 }
 
 pub const CLOUDS_TEXTURE: &str = "assets/minecraft/textures/environment/clouds.png";

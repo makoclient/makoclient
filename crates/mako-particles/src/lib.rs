@@ -247,11 +247,24 @@ impl ParticleSystem {
     }
 
     pub fn tick(&mut self, world: &World) {
+        self.run(world, None);
+    }
+
+    pub fn tick_with_light(&mut self, world: &World, light: impl Fn(i32, i32, i32) -> [u8; 2]) {
+        self.run(world, Some(&light));
+    }
+
+    fn run(&mut self, world: &World, light: Option<&dyn Fn(i32, i32, i32) -> [u8; 2]>) {
         profiling::scope!("particles tick");
         self.tick_emitters();
         let mut i = 0;
         while i < self.items.len() {
             if step(&mut self.items[i], world, &mut self.boxes, &mut self.rng) {
+                if let Some(light) = light {
+                    let p = &mut self.items[i];
+                    let [x, y, z] = p.pos.map(|v| v.floor() as i32);
+                    p.light = light(x, y, z);
+                }
                 i += 1;
             } else {
                 self.items.swap_remove(i);

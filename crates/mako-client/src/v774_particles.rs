@@ -4,8 +4,11 @@
 //! block's particle texture.
 
 use mako_particles::Rng;
+use mako_physics_v774::InteractionPacket;
 use mako_physics_v774::{Aabb, CollisionWorld, collide_swept};
 use mako_render::{ParticleBatch, ParticleInstance};
+
+use crate::v774_player::Outgoing;
 
 const CAP: usize = 4096;
 const GRID: i32 = 4;
@@ -20,6 +23,8 @@ const HIT_MARGIN: f64 = 0.1;
 const LIFETIME: f64 = 4.0;
 const QUAD_HALF: f32 = 0.1;
 const FACE_AXIS: [usize; 6] = [1, 1, 2, 2, 0, 0];
+const ACTION_START_DESTROY: i32 = 0;
+const ACTION_STOP_DESTROY: i32 = 2;
 
 type Box3 = [[f32; 3]; 2];
 
@@ -43,6 +48,30 @@ struct Particle {
     rect: [f32; 4],
     on_ground: bool,
     light: [u8; 2],
+}
+
+/// The blocks the player breaks with the packets of this tick, for the break
+/// particles (the server does not send Level Event 2001 to the breaker). A
+/// block breaks with Stop Destroy, or with Start Destroy alone when no dig
+/// goes on afterwards (a block that breaks on the first tick).
+pub fn broken_blocks(packets: &[Outgoing], digging: bool) -> Vec<[i32; 3]> {
+    let mut broken = Vec::new();
+    for (index, packet) in packets.iter().enumerate() {
+        let Outgoing::Interact(InteractionPacket::Action(action)) = packet else {
+            continue;
+        };
+        let stop_follows = matches!(
+            packets.get(index + 1),
+            Some(Outgoing::Interact(InteractionPacket::Action(next)))
+                if next.status == ACTION_STOP_DESTROY && next.location == action.location
+        );
+        let breaks = action.status == ACTION_STOP_DESTROY
+            || (action.status == ACTION_START_DESTROY && !digging && !stop_follows);
+        if breaks {
+            broken.push([action.location.x, action.location.y, action.location.z]);
+        }
+    }
+    broken
 }
 
 /// A random 4x4-pixel piece of a 16x16 texture: a quarter of its width and
@@ -260,6 +289,8 @@ impl BlockParticles {
 mod tests {
     use mako_physics_v774::BlockPhysics;
     use mako_physics_v774::collision::push_block_boxes;
+    use mako_protocol::v774::entities::serverbound::PlayerAction;
+    use mako_protocol::v774::play::BlockPos;
 
     use super::*;
 
@@ -291,6 +322,26 @@ mod tests {
         tint: [1.0; 3],
     };
     const CUBE: Box3 = [[0.0; 3], [1.0; 3]];
+
+    fn action(status: i32, x: i32) -> Outgoing {
+        Outgoing::Interact(InteractionPacket::Action(PlayerAction {
+            status,
+            location: BlockPos { x, y: 64, z: 0 },
+            face: 1,
+            sequence: 1,
+        }))
+    }
+
+    #[test]
+    fn a_stop_destroy_breaks_a_block_and_a_lone_start_only_when_no_dig_goes_on() {
+        let stop = [action(0, 1), action(2, 1)];
+        assert_eq!(broken_blocks(&stop, false), [[1, 64, 0]]);
+        let instant = [action(0, 2)];
+        assert_eq!(broken_blocks(&instant, false), [[2, 64, 0]]);
+        assert!(broken_blocks(&instant, true).is_empty());
+        assert!(broken_blocks(&[action(1, 2)], false).is_empty());
+        assert!(broken_blocks(&[], false).is_empty());
+    }
 
     #[test]
     fn a_broken_block_throws_a_four_by_four_by_four_grid() {

@@ -12,6 +12,7 @@ use mako_physics_v774::{BlockHit, BlockPhysicsTable, Input, InteractionPacket, W
 use mako_protocol::Packet;
 use mako_protocol::v774::entities::clientbound::CloseContainer as ClosedContainer;
 use mako_protocol::v774::entities::serverbound::{CloseContainer, HashedSlot, PlayerAction};
+use mako_protocol::v774::metadata::ParticleData;
 use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::play::clientbound::SyncPosition;
 use mako_protocol::v774::play::serverbound::PickItemFromBlock;
@@ -42,6 +43,7 @@ use crate::v774_crafting::{draw_table, menu_click, table_icons, table_open, tabl
 use crate::v774_creative::Creative;
 use crate::v774_death::Death;
 use crate::v774_debug::{self, DebugScreen};
+use crate::v774_effects::{self, Effects};
 use crate::v774_hand::{Hand, HandScene};
 use crate::v774_hud::{
     Hud, HudInput, MENU_HOTBAR_END, MENU_HOTBAR_FIRST, SlotIcon, SpriteSheet, draw_inventory,
@@ -102,6 +104,7 @@ struct Assets {
     containers: ContainerTextures,
     language: std::collections::HashMap<String, String>,
     entity_textures: Vec<(u16, [u32; 2], Vec<u8>)>,
+    particle_sheet: mako_assets::Image,
     label_font: Option<mako_assets::Image>,
 }
 
@@ -164,6 +167,7 @@ struct Game {
     sounds: Sounds,
     debug: DebugScreen,
     hand: Hand,
+    effects: Effects,
     particles: BlockParticles,
     particle_clock: f32,
     server_hud: ServerHud,
@@ -263,6 +267,7 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
         sounds: Sounds::start(),
         debug: DebugScreen::default(),
         hand: Hand::default(),
+        effects: Effects::new(particle_seed()),
         particles: BlockParticles::new(particle_seed()),
         particle_clock: 0.0,
         server_hud: ServerHud::default(),
@@ -375,6 +380,7 @@ fn load_assets() -> Result<Assets> {
             None
         }
     };
+    let particle_sheet = jar.particle_sprite_sheet(&v774_effects::sheet_cells());
     let icons = ItemIcons::new(move |path| jar.read(path).ok());
     Ok(Assets {
         physics: BlockPhysicsTable::new(&registry),
@@ -388,6 +394,7 @@ fn load_assets() -> Result<Assets> {
         containers,
         language,
         entity_textures,
+        particle_sheet,
         label_font,
     })
 }
@@ -560,6 +567,9 @@ impl Game {
         renderer.set_brightness(self.options.gamma);
         self.assets.sprites.upload(&renderer);
         self.assets.containers.upload(&renderer);
+        if !renderer.set_particle_sheet(&self.assets.particle_sheet) {
+            log::warn!("the particle sheet was rejected, effect particles are hidden");
+        }
         for (slot, tex_size, rgba) in &self.assets.entity_textures {
             if !renderer.write_entity_v774_texture(*slot, *tex_size, rgba) {
                 log::warn!("entity texture cell {slot} rejected");
@@ -892,6 +902,7 @@ impl Game {
             PlayEvent::Respawn(respawn) => {
                 self.dirty.clear();
                 self.particles.clear();
+                self.effects.clear();
                 let entity_id = self.local.entity_id();
                 let hardcore = self.local.hardcore();
                 self.local
@@ -1005,6 +1016,9 @@ impl Game {
             PlayEvent::PlayerInfoRemove(p) => {
                 self.world.players.apply_remove(&p);
             }
+            PlayEvent::Animate(p) if p.animation == 4 || p.animation == 5 => {
+                self.crit_effect(p.entity_id, p.animation == 5);
+            }
             PlayEvent::Animate(p) if p.animation == 0 || p.animation == 3 => {
                 self.entities.event(p.entity_id, MotionEvent::Swing);
             }
@@ -1034,8 +1048,39 @@ impl Game {
                     }
                 }
             }
+            PlayEvent::LevelParticles(packet) => {
+                let eye = self.local.eye();
+                let block = match packet.particle.data {
+                    ParticleData::BlockState(state) => self.particle_texture(state as BlockState),
+                    _ => None,
+                };
+                self.effects.set_setting(self.effect_setting());
+                self.effects
+                    .on_packet(&packet, [eye.x, eye.y, eye.z], |_| block);
+            }
             _ => {}
         }
+    }
+
+    fn effect_setting(&self) -> mako_particles::Setting {
+        mako_particles::Setting::from_option(self.options.particles as u8)
+    }
+
+    fn crit_effect(&mut self, entity_id: i32, magic: bool) {
+        let Some(feet) = self.sound_position(entity_id) else {
+            return;
+        };
+        let (width, height) = self
+            .world
+            .entities
+            .get(entity_id)
+            .and_then(|entity| self.world.registries.entity_type_name(entity.kind))
+            .and_then(mako_world_v774::sizes::entity_size)
+            .map_or((0.6, 1.8), |size| {
+                (f64::from(size.width), f64::from(size.height))
+            });
+        self.effects.set_setting(self.effect_setting());
+        self.effects.crit_burst(feet, width, height, magic);
     }
 
     fn sound_position(&self, entity_id: i32) -> Option<[f64; 3]> {
@@ -1207,6 +1252,8 @@ impl Game {
         let collider =
             WorldCollider::new(&self.world, &self.assets.registry).with_table(&self.assets.physics);
         self.local.advance(dt, input, &collider, &mut self.outgoing);
+        let broken =
+            v774_particles::broken_blocks(&self.outgoing, self.local.dig_progress().is_some());
         let sender = self.net.as_ref().map(|net| net.sender.clone());
         for packet in self.outgoing.drain(..) {
             if matches!(packet, Outgoing::Interact(InteractionPacket::Swing(_))) {
@@ -1221,6 +1268,14 @@ impl Game {
             }
         }
         self.outgoing.clear();
+        if self.options.particles != Particles::Minimal {
+            for at in broken {
+                let state = self.world.block(at[0], at[1], at[2]);
+                if let Some(texture) = state.and_then(|state| self.particle_texture(state)) {
+                    self.particles.destroy(at, texture);
+                }
+            }
+        }
         // Vanilla widens the view while sprinting and eases toward the new
         // value; the step here is frame-rate independent.
         let target = if self.local.sprinting() {
@@ -1281,6 +1336,7 @@ impl Game {
             let batch = gfx.renderer.particle_batch_mut();
             batch.clear();
             let partial = f64::from(self.particle_clock / PARTICLE_TICK);
+            self.effects.fill(batch, partial);
             self.particles.fill(batch, partial);
             gfx.renderer.set_outline_boxes(&outline);
             let (cube, faces) = match &crack {
@@ -1593,13 +1649,15 @@ impl Game {
             .and_then(|(pos, _)| hit.filter(|hit| hit.pos == [pos.x, pos.y, pos.z]));
         let collider =
             WorldCollider::new(&self.world, &self.assets.registry).with_table(&self.assets.physics);
+        let light = |x, y, z| {
+            [
+                self.world.sky_light(x, y, z).unwrap_or(15),
+                self.world.block_light(x, y, z).unwrap_or(0),
+            ]
+        };
         for _ in 0..ticks {
-            self.particles.tick(&collider, |x, y, z| {
-                [
-                    self.world.sky_light(x, y, z).unwrap_or(15),
-                    self.world.block_light(x, y, z).unwrap_or(0),
-                ]
-            });
+            self.particles.tick(&collider, light);
+            self.effects.tick(light);
             let Some(hit) = digging.filter(|_| self.options.particles == Particles::All) else {
                 continue;
             };

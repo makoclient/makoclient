@@ -64,6 +64,10 @@ pub enum Behaviour {
         frame: i32,
         frames: i32,
     },
+    Frames {
+        first: i32,
+        frames: i32,
+    },
 }
 
 pub fn sheet_uv(cell: [i32; 2]) -> [f32; 4] {
@@ -300,6 +304,12 @@ pub(crate) fn tick(p: &mut Particle, world: &World, boxes: &mut Vec<Aabb>, rng: 
                 p.vel[2] *= f64::from(0.7f32);
             }
             alive && !below_liquid_surface(world, p.pos)
+        }
+        Behaviour::Frames { first, frames } => {
+            let dead = aged_out(p);
+            let step = p.age * (frames - 1) / p.max_age.max(1);
+            p.set_index(first + step.clamp(0, frames - 1));
+            !dead
         }
         Behaviour::Fixed { frame, frames } => {
             let frame = frame + 1;
