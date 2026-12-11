@@ -1,8 +1,9 @@
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use mako_assets::{Image, MinecraftDir};
@@ -330,6 +331,7 @@ pub struct Menu {
     generation: u64,
     results: Receiver<(u64, u64, Ping)>,
     sender: Sender<(u64, u64, Ping)>,
+    live_generation: Arc<AtomicU64>,
     path: Option<PathBuf>,
     username: String,
     profile: Profile,
@@ -481,6 +483,39 @@ enum Action {
     KeepAccount,
 }
 
+const PING_WORKERS: usize = 4;
+
+fn run_pings(
+    jobs: VecDeque<(u64, ServerEntry)>,
+    workers: usize,
+    generation: u64,
+    live: Arc<AtomicU64>,
+    sender: Sender<(u64, u64, Ping)>,
+    ping: impl Fn(&ServerEntry) -> Ping + Send + Sync + 'static,
+) {
+    let count = workers.min(jobs.len());
+    let queue = Arc::new(Mutex::new(jobs));
+    let ping = Arc::new(ping);
+    for _ in 0..count {
+        let queue = Arc::clone(&queue);
+        let live = Arc::clone(&live);
+        let sender = sender.clone();
+        let ping = Arc::clone(&ping);
+        std::thread::spawn(move || {
+            while live.load(Ordering::Acquire) == generation {
+                let job = queue
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .pop_front();
+                let Some((id, entry)) = job else { break };
+                if sender.send((generation, id, ping(&entry))).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+}
+
 fn ping_entry(entry: &ServerEntry, lang: &Translations) -> Ping {
     let target = match Target::parse(&entry.address, "") {
         Ok(t) => t,
@@ -528,6 +563,7 @@ impl Menu {
             generation: 0,
             results,
             sender,
+            live_generation: Arc::new(AtomicU64::new(0)),
             path,
             username: username.to_string(),
             profile: Profile::default(),
@@ -770,15 +806,24 @@ impl Menu {
         for slot in &mut self.pings {
             slot.ping = Ping::Pending;
         }
-        for (index, entry) in self.servers.iter().cloned().enumerate() {
-            let sender = self.sender.clone();
-            let generation = self.generation;
-            let id = self.pings[index].id;
-            let lang = Arc::clone(lang);
-            std::thread::spawn(move || {
-                let _ = sender.send((generation, id, ping_entry(&entry, &lang)));
-            });
-        }
+        self.live_generation
+            .store(self.generation, Ordering::Release);
+        let jobs = self
+            .servers
+            .iter()
+            .cloned()
+            .enumerate()
+            .map(|(index, entry)| (self.pings[index].id, entry))
+            .collect();
+        let lang = Arc::clone(lang);
+        run_pings(
+            jobs,
+            PING_WORKERS,
+            self.generation,
+            Arc::clone(&self.live_generation),
+            self.sender.clone(),
+            move |entry| ping_entry(entry, &lang),
+        );
     }
 
     pub fn poll(&mut self, now: Instant) {
@@ -3729,6 +3774,65 @@ mod tests {
         m.poll(Instant::now());
         assert!(matches!(&m.pings[2].ping, Ping::Failed(r) if r == "late"));
         assert!(matches!(&m.pings[0].ping, Ping::Failed(r) if r == "b"));
+    }
+
+    fn pool_entries(n: u64) -> VecDeque<(u64, ServerEntry)> {
+        (0..n)
+            .map(|id| {
+                (
+                    id,
+                    ServerEntry {
+                        name: format!("s{id}"),
+                        address: format!("127.0.0.1:{}", 20000 + id),
+                        icon: None,
+                        packs: PackMode::default(),
+                    },
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn server_pings_run_in_a_small_pool() {
+        use std::sync::atomic::AtomicUsize;
+        let (sender, results) = channel();
+        let running = Arc::new(AtomicUsize::new(0));
+        let peak = Arc::new(AtomicUsize::new(0));
+        let (r, k) = (Arc::clone(&running), Arc::clone(&peak));
+        run_pings(
+            pool_entries(20),
+            PING_WORKERS,
+            1,
+            Arc::new(AtomicU64::new(1)),
+            sender,
+            move |_| {
+                let now = r.fetch_add(1, Ordering::SeqCst) + 1;
+                k.fetch_max(now, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(5));
+                r.fetch_sub(1, Ordering::SeqCst);
+                Ping::Failed("test".into())
+            },
+        );
+        let mut ids: Vec<u64> = (0..20)
+            .map(|_| results.recv_timeout(Duration::from_secs(5)).unwrap().1)
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, (0..20).collect::<Vec<_>>());
+        assert!(peak.load(Ordering::SeqCst) <= PING_WORKERS);
+    }
+
+    #[test]
+    fn a_new_refresh_stops_the_old_ping_round() {
+        let (sender, results) = channel();
+        let live = Arc::new(AtomicU64::new(1));
+        let stop = Arc::clone(&live);
+        run_pings(pool_entries(50), 1, 1, live, sender, move |_| {
+            stop.store(2, Ordering::Release);
+            Ping::Failed("test".into())
+        });
+        let first = results.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(first.0, 1);
+        assert!(results.recv_timeout(Duration::from_millis(200)).is_err());
     }
 
     #[test]
