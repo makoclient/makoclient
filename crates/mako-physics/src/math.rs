@@ -107,6 +107,17 @@ pub fn sqrt_float(value: f32) -> f32 {
     f64::from(value).sqrt() as f32
 }
 
+pub(crate) fn wrap_degrees(angle: f64) -> f64 {
+    let mut angle = angle % 360.0;
+    if angle >= 180.0 {
+        angle -= 360.0;
+    }
+    if angle < -180.0 {
+        angle += 360.0;
+    }
+    angle
+}
+
 pub fn floor_double(value: f64) -> i32 {
     let i = value as i32;
     if value < f64::from(i) {

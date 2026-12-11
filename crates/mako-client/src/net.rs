@@ -193,6 +193,8 @@ pub enum PlayerUpdate {
     AddMotion([f64; 3]),
     Abilities(Abilities),
     SprintFlag(bool),
+    ServerTeleport { pos: [i32; 3], yaw: i8, pitch: i8 },
+    ServerMove([i8; 3]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -828,6 +830,9 @@ impl NetSession {
                 delta,
                 on_ground,
             } => {
+                if self.joined && id == self.entity_id {
+                    changes.player.push(PlayerUpdate::ServerMove(delta));
+                }
                 world.entities.move_relative(id, delta, on_ground);
                 push_object_up(world, id);
             }
@@ -844,6 +849,13 @@ impl NetSession {
                 pitch,
                 on_ground,
             } => {
+                if self.joined && id == self.entity_id {
+                    changes.player.push(PlayerUpdate::ServerTeleport {
+                        pos: [pos.x, pos.y, pos.z],
+                        yaw,
+                        pitch,
+                    });
+                }
                 world.entities.teleport(id, pos, yaw, pitch, on_ground);
                 push_object_up(world, id);
             }

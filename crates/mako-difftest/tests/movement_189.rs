@@ -1475,6 +1475,26 @@ fn replay(scenario_path: &Path, mode: Mode) -> Result<Vec<String>> {
         }
         for event in &events {
             if i64::from(int(&event["tick"])?) == tick
+                && let Some(spec) = event.get("self_move")
+            {
+                let triple = |key: &str| -> Result<Option<[i32; 3]>> {
+                    spec.get(key)
+                        .map(|v| -> Result<[i32; 3]> {
+                            let a = v.as_array().ok_or("self_move triple")?;
+                            Ok([int(&a[0])?, int(&a[1])?, int(&a[2])?])
+                        })
+                        .transpose()
+                };
+                if let Some(pos) = triple("teleport")? {
+                    let byte = |key: &str| -> Result<i8> {
+                        Ok(spec.get(key).map(int).transpose()?.unwrap_or(0) as i8)
+                    };
+                    player.server_teleport(pos, byte("yaw")?, byte("pitch")?);
+                } else if let Some(delta) = triple("delta")? {
+                    player.server_move_relative(delta.map(|v| v as i8));
+                }
+            }
+            if i64::from(int(&event["tick"])?) == tick
                 && let Some(spec) = event.get("client_effect")
             {
                 world.effects.apply(Effect {
