@@ -9,6 +9,7 @@ use crate::dig::DESTROY_DELAY_TICKS;
 use crate::raycast::{BlockHit, Direction};
 
 pub const MAIN_HAND: i32 = 0;
+pub const OFF_HAND: i32 = 1;
 pub const HOTBAR_SLOTS: i16 = 9;
 
 const ACTION_START_DESTROY: i32 = 0;
@@ -216,24 +217,33 @@ impl Interactor {
         yaw: f32,
         pitch: f32,
     ) -> Vec<InteractionPacket> {
-        let sequence = self.next_sequence();
         match hit {
-            Some(hit) => vec![InteractionPacket::UseItemOn(UseItemOn {
-                hand: MAIN_HAND,
-                location: block_pos(hit),
-                direction: hit.face.id(),
-                cursor: hit.cursor(),
-                inside_block: hit.inside,
-                world_border_hit: false,
-                sequence,
-            })],
-            None => vec![InteractionPacket::UseItem(UseItem {
-                hand: MAIN_HAND,
-                sequence,
-                yaw,
-                pitch,
-            })],
+            Some(hit) => vec![self.use_item_on_in(MAIN_HAND, hit)],
+            None => vec![self.use_item_in(MAIN_HAND, yaw, pitch)],
         }
+    }
+
+    /// Use Item On the block under the crosshair with `hand`.
+    pub fn use_item_on_in(&mut self, hand: i32, hit: &BlockHit) -> InteractionPacket {
+        InteractionPacket::UseItemOn(UseItemOn {
+            hand,
+            location: block_pos(hit),
+            direction: hit.face.id(),
+            cursor: hit.cursor(),
+            inside_block: hit.inside,
+            world_border_hit: false,
+            sequence: self.next_sequence(),
+        })
+    }
+
+    /// Use Item for `hand` with nothing under the crosshair.
+    pub fn use_item_in(&mut self, hand: i32, yaw: f32, pitch: f32) -> InteractionPacket {
+        InteractionPacket::UseItem(UseItem {
+            hand,
+            sequence: self.next_sequence(),
+            yaw,
+            pitch,
+        })
     }
 
     pub fn select_slot(&mut self, slot: i16) -> Option<InteractionPacket> {

@@ -3,6 +3,6 @@
   "minVersion": "0.8",
   "package": "eu.makoclient.oracle.mixin",
   "compatibilityLevel": "JAVA_21",
-  "client": ["MinecraftMixin", "ConnectionMixin", "LocalPlayerAccessor", "MultiPlayerGameModeAccessor"],
+  "client": ["MinecraftMixin", "ConnectionMixin", "LocalPlayerAccessor", "MultiPlayerGameModeAccessor", "ClientPacketListenerMixin"],
   "injectors": { "defaultRequire": 1 }
 }

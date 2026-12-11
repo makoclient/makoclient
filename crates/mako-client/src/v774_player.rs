@@ -4,9 +4,10 @@ use std::sync::Arc;
 use glam::DVec3;
 use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{
-    BlockHit, BlockKind, CollisionWorld, EntityHit, Input, InteractionPacket, Interactor, ItemUser,
-    MovePacket, PickTarget, Player, UseAction, UseContext, UseKey, WorldCollider,
-    attack_knocks_back, movement_flags, pick_entity, raycast_block, view_vector,
+    BlockHit, BlockKind, CollisionWorld, EntityHit, Input, InteractionPacket, Interactor,
+    ItemCooldowns, ItemUser, MovePacket, OFF_HAND, PickTarget, Player, UseAction, UseContext,
+    UseKey, WorldCollider, attack_knocks_back, movement_flags, pick_entity, raycast_block,
+    view_vector,
 };
 use mako_protocol::v774::PlaySender;
 use mako_protocol::v774::entities::clientbound::{
@@ -22,7 +23,7 @@ use mako_protocol::v774::play::serverbound::{
     ClientCommand, ClientTickEnd, MovePlayerPosRot, PlayerAbilities, PlayerInput,
 };
 use mako_protocol::v774::session::PlayEvent;
-use mako_protocol::v774::slot::Slot;
+use mako_protocol::v774::slot::{DataComponent, Slot};
 use mako_world_v774::{
     AttributeInstance, ItemRegistry, RegistryLookups, ReportNames, Tool,
     player_inventory_slot_to_menu_index,
@@ -250,6 +251,11 @@ pub struct LocalPlayer {
     held_use: HeldUse,
     /// The main-hand stack at the end of the last tick. A change restarts the attack charge.
     held: Slot,
+    offhand: Slot,
+    offhand_use: HeldUse,
+    /// The off hand holds the item in use.
+    using_offhand: bool,
+    cooldowns: ItemCooldowns,
     vitals: VitalSigns,
     xp_progress: f32,
     xp_level: i32,
@@ -285,6 +291,10 @@ impl LocalPlayer {
             use_down: false,
             held_use: HeldUse::default(),
             held: Slot::empty(),
+            offhand: Slot::empty(),
+            offhand_use: HeldUse::default(),
+            using_offhand: false,
+            cooldowns: ItemCooldowns::new(),
             vitals: VitalSigns::default(),
             xp_progress: 0.0,
             xp_level: 0,
@@ -532,6 +542,9 @@ impl LocalPlayer {
             PlayEvent::GameEvent(event) if event.reason == GAME_EVENT_CHANGE_GAME_MODE => {
                 self.game_mode = event.value as i8;
             }
+            PlayEvent::Cooldown(cooldown) => self
+                .cooldowns
+                .set(&cooldown.cooldown_group, cooldown.cooldown_ticks),
             _ => return false,
         }
         true
@@ -602,8 +615,9 @@ impl LocalPlayer {
                 (METADATA_LIVING_FLAGS, EntityDataValue::Byte(flags)) => {
                     // The server ends a meal or drink by clearing the flag.
                     let active = (*flags as u8) & LIVING_FLAG_HAND_ACTIVE != 0;
-                    self.item_user.server_flag(active, self.held_use.effects);
-                    self.player.use_effects = self.held_use.effects;
+                    let effects = self.active_use().effects;
+                    self.item_user.server_flag(active, effects);
+                    self.player.use_effects = effects;
                 }
                 _ => {}
             }
@@ -710,6 +724,42 @@ impl LocalPlayer {
             self.held_use = self.dig_data.held_use(current, &view.world.registries);
             self.interactor.reset_attack();
         }
+        let offhand = view.world.inventory.offhand_item();
+        if *offhand != self.offhand {
+            if self.using_offhand && offhand.item_id != self.offhand.item_id {
+                self.item_user.stop();
+            }
+            self.offhand = offhand.clone();
+            self.offhand_use = self.dig_data.held_use(offhand, &view.world.registries);
+        }
+    }
+
+    fn active_use(&self) -> HeldUse {
+        if self.using_offhand {
+            self.offhand_use
+        } else {
+            self.held_use
+        }
+    }
+
+    /// The stack's cooldown group (its `use_cooldown` group, else the item id) is cooling down.
+    fn cooling_down(&self, slot: &Slot, world: &impl CollisionWorld) -> bool {
+        if slot.is_empty() {
+            return false;
+        }
+        let named = slot.added.iter().find_map(|component| match component {
+            DataComponent::UseCooldown(cooldown) => cooldown.cooldown_group.as_deref(),
+            _ => None,
+        });
+        if let Some(group) = named {
+            return self.cooldowns.is_cooling(group);
+        }
+        let Some(view) = world.dig_world() else {
+            return false;
+        };
+        self.dig_data
+            .item_name(slot.item_id, &view.world.registries)
+            .is_some_and(|group| self.cooldowns.is_cooling(group))
     }
 
     fn held_tool<'a>(&'a self, view: &WorldCollider<'a>) -> Option<&'a Tool> {
@@ -875,14 +925,17 @@ impl LocalPlayer {
     /// One use attempt (vanilla `startUseItem`): Use Item On for a block
     /// under the crosshair, then Use Item when the block did nothing and the
     /// held item has a use of its own; the item is then held if it can start.
+    /// When the main hand starts nothing the off hand gets its own Use Item
+    /// (a shield in the off hand with a sword in the main hand).
     fn use_item(&mut self, world: &impl CollisionWorld, out: &mut Vec<Outgoing>) {
         let hit = self.crosshair_hit(world);
         let (yaw, pitch) = (self.player.yaw, self.player.pitch);
         let mut packets = self.interactor.press_use(hit.as_ref(), yaw, pitch);
         let action = self.held_use.action;
+        let offhand_action = self.offhand_use.action;
         if let Some(hit) = &hit {
             let block_acts = !self.player.crouching && self.block_has_action(world, hit);
-            if action == UseAction::None || block_acts {
+            if block_acts || (action == UseAction::None && offhand_action == UseAction::None) {
                 self.interact(packets, out);
                 return;
             }
@@ -894,10 +947,30 @@ impl LocalPlayer {
             instabuild: self.player.abilities.instabuild || self.player.abilities.invulnerable,
             has_ammo: self.has_arrows(world),
         };
-        if action.starts(context) {
-            self.item_user.start(self.held_use.effects);
-            self.player.use_effects = self.held_use.effects;
+        if action.starts(context) && !self.cooling_down(&self.held, world) {
+            self.start_use(false);
+            return;
         }
+        if self.offhand.is_empty() {
+            return;
+        }
+        let mut packets = Vec::new();
+        if let Some(hit) = &hit {
+            packets.push(self.interactor.use_item_on_in(OFF_HAND, hit));
+        }
+        packets.push(self.interactor.use_item_in(OFF_HAND, yaw, pitch));
+        self.interact(packets, out);
+        if offhand_action.starts(context) && !self.cooling_down(&self.offhand, world) {
+            self.start_use(true);
+        }
+    }
+
+    fn start_use(&mut self, offhand: bool) {
+        self.using_offhand = offhand;
+        let held = self.active_use();
+        self.item_user
+            .start_blocking(held.effects, held.block_delay);
+        self.player.use_effects = held.effects;
     }
 
     fn block_has_action(&self, world: &impl CollisionWorld, hit: &BlockHit) -> bool {
@@ -976,6 +1049,8 @@ impl LocalPlayer {
         self.previous = self.player.position;
         self.update_flight(input, out);
         let tick = self.player.tick(input, world);
+        self.item_user.tick();
+        self.cooldowns.tick();
         self.interactor.tick_attack();
         self.track_held_item(world);
         self.interactor

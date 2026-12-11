@@ -4,9 +4,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mako_physics_v774::{
-    Aabb, BlockKind, BlockPhysics, CollisionWorld, Input, InteractionPacket, Interactor, ItemUser,
-    MovePacket, PickTarget, Player, Pose, SentState, TickOutput, UseAction, UseContext, UseEffects,
-    UseKey, attack_knocks_back, movement_flags, pick_entity, raycast_block, view_vector,
+    Aabb, BlockKind, BlockPhysics, CollisionWorld, Input, InteractionPacket, Interactor,
+    ItemCooldowns, ItemUser, MovePacket, PickTarget, Player, Pose, SentState, TickOutput,
+    UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, movement_flags, pick_entity,
+    raycast_block, shield_blocks, view_vector,
 };
 use serde_json::Value;
 
@@ -16,13 +17,21 @@ const TRACE_HINT: &str = "record it with tools/oracle-1211 (see docs/17-minecraf
 
 /// Scenario sets replayed here: movement, combat (attack clicks, slot changes, knockback) and
 /// item use while moving (eat, drink, bow, crossbow, shield, spyglass, trident), and effects
-/// (speed, slowness, jump boost, levitation, slow falling, blindness).
-const SETS: [&str; 4] = [
+/// (speed, slowness, jump boost, levitation, slow falling, blindness), and shields (raise
+/// delay, off hand, blocked and unblocked hits, axe cooldown).
+const SETS: [&str; 5] = [
     "1.21.11",
     "1.21.11-combat",
     "1.21.11-use",
     "1.21.11-effects",
+    "1.21.11-shield",
 ];
+
+/// Ticks a shield needs to be held before it blocks (`blocks_attacks` block delay 0.25 s).
+const SHIELD_BLOCK_DELAY: u32 = 5;
+
+/// The shield cooldown an axe hit causes (5 seconds), from the server's Cooldown packet.
+const SHIELD_DISABLE_TICKS: i32 = 100;
 
 fn dir(kind: &str, set: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(kind).join(set)
@@ -364,6 +373,26 @@ fn compare_tick(
             combat.user.is_using()
         ));
     }
+    if let Some(blocking) = expected.get("blocking").and_then(Value::as_bool) {
+        if blocking != combat.user.blocking() {
+            diffs.push(format!(
+                "blocking: ours {} vs vanilla {blocking}",
+                combat.user.blocking()
+            ));
+        }
+        let ticks = u32::try_from(int(&expected["use_ticks"])?)?;
+        if ticks != combat.user.use_ticks() {
+            diffs.push(format!(
+                "use_ticks: ours {} vs vanilla {ticks}",
+                combat.user.use_ticks()
+            ));
+        }
+        let cooling = expected["cooldown"].as_bool().ok_or("cooldown")?;
+        let ours = combat.cooldowns.is_cooling("minecraft:shield");
+        if cooling != ours {
+            diffs.push(format!("cooldown: ours {ours} vs vanilla {cooling}"));
+        }
+    }
     let strength = combat.interactor.attack_strength(0.5).to_bits();
     let theirs_strength = hex32(&expected["attack_progress"])?;
     if strength != theirs_strength {
@@ -568,6 +597,8 @@ struct Combat {
     has_ammo: bool,
     /// A thrown trident leaves the hand: (tick the client sees the empty slot, slot).
     thrown: Option<(usize, i16)>,
+    offhand: Option<String>,
+    cooldowns: ItemCooldowns,
 }
 
 impl Combat {
@@ -624,7 +655,29 @@ impl Combat {
                 .flatten()
                 .any(|stack| stack["item"].as_str() == Some("minecraft:arrow")),
             thrown: None,
+            offhand: scenario["offhand"]["item"].as_str().map(str::to_string),
+            cooldowns: ItemCooldowns::new(),
         })
+    }
+
+    /// Starts using `item` if it can start and is not cooling down.
+    fn try_start(&mut self, item: Option<&str>, context: UseContext, player: &mut Player) -> bool {
+        if !use_item(item).action.starts(context)
+            || item.is_some_and(|item| self.cooldowns.is_cooling(item))
+        {
+            return false;
+        }
+        let block_delay = (item == Some("minecraft:shield")).then_some(SHIELD_BLOCK_DELAY);
+        self.user.start_blocking(UseEffects::DEFAULT, block_delay);
+        player.use_effects = UseEffects::DEFAULT;
+        self.use_ticks = 0;
+        true
+    }
+
+    /// An axe hit on the raised shield: the server ends the use and sends the cooldown.
+    fn shield_disabled(&mut self) {
+        self.user.server_flag(false, UseEffects::DEFAULT);
+        self.cooldowns.set("minecraft:shield", SHIELD_DISABLE_TICKS);
     }
 
     /// Key handling at the start of a tick, before the player moves (vanilla order).
@@ -725,16 +778,19 @@ impl Combat {
             }
             UseKey::Use => {
                 self.sent.push("use".to_string());
-                let held = self.hotbar.get(&self.interactor.selected_slot());
+                let held = self.hotbar.get(&self.interactor.selected_slot()).cloned();
                 let context = UseContext {
                     food_level: self.food_level,
                     instabuild: player.abilities.instabuild,
                     has_ammo: self.has_ammo,
                 };
-                if use_item(held.map(String::as_str)).action.starts(context) {
-                    self.user.start(UseEffects::DEFAULT);
-                    player.use_effects = UseEffects::DEFAULT;
-                    self.use_ticks = 0;
+                // Main hand first; the off hand gets its own Use Item when the main hand
+                // item did not start (`offhand_sword`).
+                if !self.try_start(held.as_deref(), context, player)
+                    && let Some(offhand) = self.offhand.clone()
+                {
+                    self.sent.push("use".to_string());
+                    self.try_start(Some(offhand.as_str()), context, player);
                 }
             }
         }
@@ -746,6 +802,8 @@ impl Combat {
         if self.user.is_using() {
             self.use_ticks += 1;
         }
+        self.user.tick();
+        self.cooldowns.tick();
         self.interactor.tick_attack();
         // A slot the server emptied (a thrown trident) gets its attack speed update two
         // ticks later (`trident_walk`); a client slot change waits for the round trip.
@@ -795,8 +853,28 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
     let mut combat = Combat::from_scenario(&scenario)?;
     let mut expected = recorded.iter();
     let mut tick = 0usize;
+    let mut cooling = false;
+    let mut block_check = None;
+    let attack_tick = server_attack_tick(&scenario)?;
     for step in steps(&scenario)? {
         for n in 0..step.ticks {
+            let want = expected
+                .next()
+                .ok_or_else(|| format!("{name}: trace has fewer ticks than the scenario"))?;
+            // Server packets the client handled before this tick: knockback from a hit and
+            // the shield cooldown after an axe hit.
+            if let Some(motion) = want.get("motion_after_packet").and_then(Value::as_array) {
+                player.velocity = [
+                    f64::from_bits(hex64(&motion[0])?),
+                    f64::from_bits(hex64(&motion[1])?),
+                    f64::from_bits(hex64(&motion[2])?),
+                ];
+            }
+            let cooling_now = want["cooldown"].as_bool().unwrap_or(false);
+            if cooling_now && !cooling {
+                combat.shield_disabled();
+            }
+            cooling = cooling_now;
             if let Some(yaw) = step.yaw {
                 player.yaw = yaw;
             }
@@ -814,9 +892,9 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
             input.using_item = combat.user.is_using();
             let out = player.tick(input, &world);
             combat.after_tick(tick);
-            let want = expected
-                .next()
-                .ok_or_else(|| format!("{name}: trace has fewer ticks than the scenario"))?;
+            if Some(tick) == attack_tick {
+                block_check = Some((combat.user.blocking(), player.position, player.yaw));
+            }
             let diffs = compare_tick(&player, &out, step.input, &combat, want)?;
             if let Some(first) = diffs.first() {
                 return Ok(vec![format!("{name} tick {tick}: {first}")]);
@@ -827,7 +905,40 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
     if expected.next().is_some() {
         return Err(format!("{name}: trace has more ticks than the scenario").into());
     }
+    if let Some((raised, position, yaw)) = block_check {
+        let attacker = server_attacker(&scenario)?;
+        let ours = raised && shield_blocks(position, yaw, attacker);
+        let last = recorded.last().ok_or("empty trace")?;
+        let health = f32::from_bits(hex32(&last["health"])?);
+        let theirs = health >= 20.0;
+        if ours != theirs {
+            return Ok(vec![format!(
+                "{name}: shield blocked ours {ours} vs vanilla {theirs} (health {health})"
+            )]);
+        }
+    }
     Ok(Vec::new())
+}
+
+/// The tick of a scenario's `server_mob_attack` event, if it has one.
+fn server_attack_tick(scenario: &Value) -> Result<Option<usize>> {
+    for event in scenario["events"].as_array().into_iter().flatten() {
+        if event["server_mob_attack"].as_bool() == Some(true) {
+            return Ok(Some(usize::try_from(int(&event["tick"])?)?));
+        }
+    }
+    Ok(None)
+}
+
+/// Where the scenario's server mob stands.
+fn server_attacker(scenario: &Value) -> Result<[f64; 3]> {
+    for event in scenario["events"].as_array().into_iter().flatten() {
+        let mob = &event["server_mob"];
+        if mob.is_object() {
+            return Ok([num(&mob["x"])?, num(&mob["y"])?, num(&mob["z"])?]);
+        }
+    }
+    Err("server_mob_attack without a server_mob".into())
 }
 
 fn scenario_paths(set: &str) -> Result<Vec<PathBuf>> {

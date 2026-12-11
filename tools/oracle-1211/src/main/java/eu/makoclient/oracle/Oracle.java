@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Options;
@@ -36,6 +37,7 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetHeldSlotPacket;
 import net.minecraft.network.protocol.game.ServerboundClientCommandPacket;
 import net.minecraft.network.protocol.game.ServerboundContainerClickPacket;
@@ -65,6 +67,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
@@ -126,6 +130,8 @@ public final class Oracle {
 	private boolean abilitiesTouched;
 	private final List<Object[]> modifiersAdded = new ArrayList<>();
 	private ItemStack lastHeld;
+	private final List<Entity> serverMobs = new CopyOnWriteArrayList<>();
+	private Vec3 motionAfterPacket;
 
 	public static Oracle get() {
 		return INSTANCE;
@@ -255,6 +261,9 @@ public final class Oracle {
 				if (mc.screen instanceof AbstractSignEditScreen) {
 					state.put("sign_editor", true);
 				}
+				if (scenario.combat) {
+					combatState(mc, state);
+				}
 				if (scenario.probe.length > 0) {
 					List<String> probed = new ArrayList<>();
 					for (int[] at : scenario.probe) {
@@ -292,6 +301,7 @@ public final class Oracle {
 					}
 					removeTargets(mc);
 					removeMount(mc);
+					serverMobs.clear();
 					write();
 					next(mc);
 				}
@@ -326,6 +336,22 @@ public final class Oracle {
 			return hex(buf);
 		} catch (ReflectiveOperationException e) {
 			throw new IllegalStateException("cannot serialize " + packet.getClass().getName(), e);
+		}
+	}
+
+	@SuppressWarnings("unchecked")
+	private static ClientboundSetEntityMotionPacket roundTrip(ClientboundSetEntityMotionPacket packet) {
+		RegistryAccess registries = Minecraft.getInstance().level.registryAccess();
+		try {
+			Field field = packet.getClass().getDeclaredField("STREAM_CODEC");
+			field.setAccessible(true);
+			StreamCodec<FriendlyByteBuf, ClientboundSetEntityMotionPacket> codec =
+					(StreamCodec<FriendlyByteBuf, ClientboundSetEntityMotionPacket>) field.get(null);
+			RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
+			codec.encode(buf, packet);
+			return codec.decode(buf);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException("cannot round-trip " + packet.getClass().getName(), e);
 		}
 	}
 
@@ -461,6 +487,9 @@ public final class Oracle {
 			player.setItemSlot(EquipmentSlot.LEGS, ItemStack.EMPTY);
 			player.setItemSlot(EquipmentSlot.FEET, ItemStack.EMPTY);
 			player.setItemSlot(EquipmentSlot.OFFHAND, ItemStack.EMPTY);
+			if (target.offhand != null) {
+				player.setItemSlot(EquipmentSlot.OFFHAND, stack(target.offhand));
+			}
 			for (Scenario.Stack stack : target.inventory) {
 				player.getInventory().setItem(stack.slot + 9, stack(stack));
 			}
@@ -510,6 +539,45 @@ public final class Oracle {
 			if (event.velocity != null) {
 				double[] v = event.velocity;
 				mc.player.setDeltaMovement(v[0], v[1], v[2]);
+			}
+			if (event.serverMotion != null) {
+				double[] v = event.serverMotion;
+				ClientboundSetEntityMotionPacket packet =
+						new ClientboundSetEntityMotionPacket(mc.player.getId(), new Vec3(v[0], v[1], v[2]));
+				roundTrip(packet).handle(mc.getConnection());
+			}
+			if (event.serverMob != null) {
+				Scenario.Target t = event.serverMob;
+				server.execute(() -> {
+					ServerLevel level = server.overworld();
+					EntityType<?> type = BuiltInRegistries.ENTITY_TYPE.getValue(Identifier.parse(t.name));
+					Entity entity = type.create(level, EntitySpawnReason.COMMAND);
+					if (entity == null) {
+						throw new IllegalStateException("cannot create server mob " + t.name);
+					}
+					entity.setPos(t.x, t.y, t.z);
+					entity.setYRot(0.0F);
+					entity.setXRot(0.0F);
+					entity.setSilent(true);
+					if (entity instanceof Mob mob) {
+						mob.setNoAi(true);
+						if (t.item != null) {
+							mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(item(t.item), 1));
+						}
+					}
+					level.addFreshEntity(entity);
+					serverMobs.add(entity);
+				});
+			}
+			if (Boolean.TRUE.equals(event.serverMobAttack)) {
+				server.execute(() -> {
+					ServerPlayer player = serverPlayer(mc);
+					for (Entity entity : serverMobs) {
+						if (entity instanceof Mob mob) {
+							mob.doHurtTarget(server.overworld(), player);
+						}
+					}
+				});
 			}
 			if (event.heldSlot != null) {
 				int slot = event.heldSlot;
@@ -669,6 +737,12 @@ public final class Oracle {
 			if (seen.isEmpty() || !itemId(seen.getItem()).equals(itemId(item(stack.item)))
 					|| seen.getCount() != stack.count) {
 				return false;
+			}
+		}
+		if (scenario.offhand != null) {
+			ItemStack seen = mc.player.getItemBySlot(EquipmentSlot.OFFHAND);
+			if (seen.isEmpty() || !itemId(seen.getItem()).equals(itemId(item(scenario.offhand.item)))) {
+				return stuck("the off hand holds " + seen);
 			}
 		}
 		for (Scenario.Stack stack : scenario.armor) {
@@ -957,6 +1031,9 @@ public final class Oracle {
 		} else if (packet instanceof ServerboundInteractPacket) {
 			p.put("type", "use_entity");
 			p.put("sneak", ((ServerboundInteractPacket) packet).isUsingSecondaryAction());
+			if (scenario.combat) {
+				p.put("wire", packetWire(packet));
+			}
 			if (scenario.wire) {
 				p.put("wire", packetWire(packet));
 			}
@@ -992,10 +1069,70 @@ public final class Oracle {
 			}
 		} else if (packet instanceof ServerboundSwingPacket) {
 			p.put("type", "swing");
+			p.put("hand", ((ServerboundSwingPacket) packet).getHand().name());
+		} else if (scenario.combat && packet.getClass().getName().contains(".Serverbound")) {
+			p.put("type", "other");
+			p.put("class", packet.getClass().getSimpleName());
 		} else {
 			return;
 		}
 		packets.add(p);
+	}
+
+	private Vec3 motionBefore;
+
+	public void beforeMotion() {
+		Minecraft mc = Minecraft.getInstance();
+		if (capturing && mc.isSameThread() && mc.player != null) {
+			motionBefore = mc.player.getDeltaMovement();
+		}
+	}
+
+	public void afterMotion() {
+		Minecraft mc = Minecraft.getInstance();
+		if (motionBefore != null && mc.isSameThread() && mc.player != null) {
+			Vec3 now = mc.player.getDeltaMovement();
+			if (!now.equals(motionBefore)) {
+				motionAfterPacket = now;
+			}
+			motionBefore = null;
+		}
+	}
+
+	private void combatState(Minecraft mc, Map<String, Object> state) {
+		LocalPlayer p = mc.player;
+		state.put("attack_speed", bits(p.getAttributeValue(Attributes.ATTACK_SPEED)));
+		state.put("using", p.isUsingItem());
+		state.put("use_ticks", p.getTicksUsingItem());
+		state.put("blocking", p.isBlocking());
+		state.put("cooldown", p.getCooldowns().isOnCooldown(p.getMainHandItem())
+				|| p.getCooldowns().isOnCooldown(p.getOffhandItem()));
+		state.put("health", Integer.toHexString(Float.floatToRawIntBits(p.getHealth())));
+		if (p.isUsingItem()) {
+			state.put("use_hand", p.getUsedItemHand().name());
+		}
+		Entity picked = mc.crosshairPickEntity;
+		if (picked != null) {
+			state.put("crosshair_entity", picked.getId());
+		}
+		if (motionAfterPacket != null) {
+			state.put("motion_after_packet", Arrays.asList(bits(motionAfterPacket.x), bits(motionAfterPacket.y),
+					bits(motionAfterPacket.z)));
+			motionAfterPacket = null;
+		}
+		if (!serverMobs.isEmpty()) {
+			List<Map<String, Object>> mobs = new ArrayList<>();
+			for (Entity entity : serverMobs) {
+				Map<String, Object> m = new LinkedHashMap<>();
+				m.put("id", entity.getId());
+				if (entity instanceof LivingEntity living) {
+					m.put("health", Integer.toHexString(Float.floatToRawIntBits(living.getHealth())));
+				}
+				m.put("on_client", mc.level.getEntity(entity.getId()) != null);
+				mobs.add(m);
+			}
+			state.put("server_mobs", mobs);
+		}
 	}
 
 	private static int inputBits(net.minecraft.world.entity.player.Input input) {

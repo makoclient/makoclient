@@ -1,0 +1,10 @@
+{
+ "name": "offhand_sword",
+ "combat": true,
+ "wire": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "blocks": [{"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"}],
+ "hotbar": [{"slot": 0, "item": "minecraft:diamond_sword"}],
+ "offhand": {"slot": 0, "item": "minecraft:shield"},
+ "steps": [{"ticks": 3, "keys": ""}, {"ticks": 15, "keys": "U"}, {"ticks": 8, "keys": ""}]
+}
