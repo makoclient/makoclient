@@ -33,6 +33,9 @@ const NO_PAGE: u32 = u32::MAX;
 const SORT_EVERY: Duration = Duration::from_millis(250);
 const HIZ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const HIZ_MAX_LEVELS: usize = 16;
+const SINGLE: usize = 2;
+const PROBE_EVERY: Duration = Duration::from_secs(1);
+const OCCLUDED_SHARE: u32 = 8;
 
 type LevelSizes = [[u32; 4]; HIZ_MAX_LEVELS / 2];
 
@@ -86,6 +89,36 @@ pub struct CullStats {
     pub quads: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct OcclusionGate {
+    on: bool,
+    off_since: Instant,
+}
+
+impl OcclusionGate {
+    fn new(now: Instant) -> Self {
+        Self {
+            on: true,
+            off_since: now,
+        }
+    }
+
+    fn wanted(&mut self, now: Instant) -> bool {
+        if !self.on && now.duration_since(self.off_since) >= PROBE_EVERY {
+            self.on = true;
+        }
+        self.on
+    }
+
+    fn measured(&mut self, stats: CullStats, now: Instant) {
+        let tested = stats.visible.saturating_add(stats.occluded);
+        if stats.occluded.saturating_mul(OCCLUDED_SHARE) <= tested {
+            self.on = false;
+            self.off_since = now;
+        }
+    }
+}
+
 struct Hiz {
     size: (u32, u32),
     levels: u32,
@@ -115,13 +148,14 @@ fn hiz_steps(levels: usize) -> Vec<(usize, usize)> {
 struct StatSlot {
     buffer: wgpu::Buffer,
     state: Arc<AtomicU8>,
+    occlusion: bool,
 }
 
 struct Kernels {
-    test: [wgpu::ComputePipeline; 2],
+    test: [wgpu::ComputePipeline; 3],
     scan_blocks: wgpu::ComputePipeline,
-    scan_pages: [wgpu::ComputePipeline; 2],
-    write: [wgpu::ComputePipeline; 2],
+    scan_pages: [wgpu::ComputePipeline; 3],
+    write: [wgpu::ComputePipeline; 3],
 }
 
 pub struct GpuCull {
@@ -163,6 +197,7 @@ pub struct GpuCull {
     slots: u32,
     pages: u32,
     occlusion: bool,
+    gate: OcclusionGate,
     frame: u64,
     stat_slots: Vec<StatSlot>,
     stats: CullStats,
@@ -300,7 +335,7 @@ impl GpuCull {
             ],
         });
         let phased = |entry: &str| {
-            [0.0, 1.0].map(|phase| {
+            [0.0, 1.0, 2.0].map(|phase| {
                 compute_pipeline(device, entry, &layout, &module, entry, &[("phase", phase)])
             })
         };
@@ -363,6 +398,7 @@ impl GpuCull {
                     mapped_at_creation: false,
                 }),
                 state: Arc::new(AtomicU8::new(FREE)),
+                occlusion: false,
             })
             .collect();
         let mut cull = Self {
@@ -404,6 +440,7 @@ impl GpuCull {
             slots: 0,
             pages: 0,
             occlusion: true,
+            gate: OcclusionGate::new(Instant::now()),
             frame: 0,
             stat_slots,
             stats: CullStats::default(),
@@ -813,8 +850,8 @@ impl GpuCull {
         self.pages = pages;
         self.lay_out(queue);
         self.sort_lists(queue, eye);
-        self.occlusion = occlusion;
         self.collect_stats();
+        self.occlusion = occlusion && self.gate.wanted(Instant::now());
         let Some(hiz) = &self.hiz else {
             return;
         };
@@ -844,7 +881,7 @@ impl GpuCull {
         }
         let chunk = |v: f32| (v / 16.0).floor() as i32;
         let want_stats = (self.frame + 1).is_multiple_of(STATS_EVERY);
-        let base_flags = u32::from(occlusion);
+        let base_flags = u32::from(self.occlusion);
         let mut params = Params {
             view_proj: view_proj.to_cols_array_2d(),
             planes,
@@ -903,53 +940,67 @@ impl GpuCull {
         pass.dispatch_workgroups(blocks, 1, 1);
     }
 
-    pub fn cull_early(&self, encoder: &mut wgpu::CommandEncoder) {
+    pub fn splits(&self) -> bool {
+        self.occlusion
+    }
+
+    pub fn cull_early(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Readback> {
         if self.bind_group.is_none() || !self.run {
-            return;
+            return None;
         }
         encoder.clear_buffer(&self.counts, 0, None);
-        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-            label: Some("cull early"),
-            timestamp_writes: None,
-        });
-        self.select(&mut pass, 0);
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("cull early"),
+                timestamp_writes: None,
+            });
+            self.select(&mut pass, if self.occlusion { 0 } else { SINGLE });
+        }
+        if self.occlusion {
+            return None;
+        }
+        self.finish(encoder)
     }
 
     pub fn cull_late(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Readback> {
         let (Some(_), Some(hiz)) = (&self.bind_group, &self.hiz) else {
             return None;
         };
-        if !self.run {
+        if !self.run || !self.occlusion {
             return None;
         }
-        self.culled = self.pending.take();
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("cull late"),
                 timestamp_writes: None,
             });
-            if self.occlusion {
-                for step in &hiz.steps {
-                    pass.set_pipeline(&self.reduce[step.reduce]);
-                    pass.set_bind_group(0, &step.bind_group, &[]);
-                    pass.dispatch_workgroups(
-                        step.size.0.div_ceil(HIZ_GROUP),
-                        step.size.1.div_ceil(HIZ_GROUP),
-                        1,
-                    );
-                }
+            for step in &hiz.steps {
+                pass.set_pipeline(&self.reduce[step.reduce]);
+                pass.set_bind_group(0, &step.bind_group, &[]);
+                pass.dispatch_workgroups(
+                    step.size.0.div_ceil(HIZ_GROUP),
+                    step.size.1.div_ceil(HIZ_GROUP),
+                    1,
+                );
             }
             self.select(&mut pass, 1);
         }
+        self.finish(encoder)
+    }
+
+    fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Readback> {
+        self.culled = self.pending.take();
         self.frame += 1;
         if !self.frame.is_multiple_of(STATS_EVERY) {
             return None;
         }
+        let occlusion = self.occlusion;
         let slot = self
             .stat_slots
-            .iter()
+            .iter_mut()
             .find(|slot| slot.state.load(Ordering::Acquire) == FREE)?;
         encoder.copy_buffer_to_buffer(&self.counts, 0, &slot.buffer, 0, STAT_WORDS * 4);
+        slot.occlusion = occlusion;
         slot.state.store(IN_FLIGHT, Ordering::Release);
         Some(Readback::new(slot.buffer.clone(), slot.state.clone()))
     }
@@ -972,6 +1023,9 @@ impl GpuCull {
                     draws: words[2],
                     quads: words[3],
                 };
+                if slot.occlusion {
+                    self.gate.measured(self.stats, Instant::now());
+                }
             }
             slot.buffer.unmap();
             slot.state.store(FREE, Ordering::Release);
@@ -1011,6 +1065,55 @@ impl GpuCull {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sample(visible: u32, occluded: u32) -> CullStats {
+        CullStats {
+            visible,
+            occluded,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn occlusion_stays_on_while_it_hides_enough() {
+        let start = Instant::now();
+        let mut gate = OcclusionGate::new(start);
+        assert!(gate.wanted(start));
+        gate.measured(sample(600, 400), start);
+        assert!(gate.wanted(start + Duration::from_millis(10)));
+        gate.measured(sample(70, 11), start);
+        assert!(gate.wanted(start + Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn occlusion_turns_off_when_it_hides_almost_nothing() {
+        let start = Instant::now();
+        let mut gate = OcclusionGate::new(start);
+        gate.measured(sample(280, 3), start);
+        assert!(!gate.wanted(start));
+        assert!(!gate.wanted(start + PROBE_EVERY / 2));
+        let mut empty = OcclusionGate::new(start);
+        empty.measured(sample(0, 0), start);
+        assert!(!empty.wanted(start));
+        let mut edge = OcclusionGate::new(start);
+        edge.measured(sample(70, 10), start);
+        assert!(!edge.wanted(start));
+    }
+
+    #[test]
+    fn occlusion_is_probed_again_after_a_while() {
+        let start = Instant::now();
+        let mut gate = OcclusionGate::new(start);
+        gate.measured(sample(280, 3), start);
+        let probe = start + PROBE_EVERY;
+        assert!(gate.wanted(probe));
+        assert!(gate.wanted(probe));
+        gate.measured(sample(300, 500), probe);
+        assert!(gate.wanted(probe + PROBE_EVERY * 5));
+        gate.measured(sample(300, 2), probe + PROBE_EVERY * 5);
+        assert!(!gate.wanted(probe + PROBE_EVERY * 5));
+        assert!(gate.wanted(probe + PROBE_EVERY * 6));
+    }
 
     #[test]
     fn hiz_steps_build_two_levels_at_a_time() {

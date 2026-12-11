@@ -2094,9 +2094,9 @@ impl Renderer {
             a: 1.0,
         };
         let gpu_culled = self.world.culls_on_gpu();
-        let split = self.world.culls_this_frame();
-        if split {
-            self.world.cull_early(&mut encoder);
+        let split = self.world.culls_this_frame() && self.world.cull_splits();
+        if self.world.culls_this_frame() {
+            self.cull_readback = self.world.cull_early(&mut encoder);
             timer.mark_encoder(&mut encoder, Section::Cull);
         }
         {

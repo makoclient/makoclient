@@ -1234,9 +1234,14 @@ impl WorldRenderer {
         self.culling_now && self.cull.as_ref().is_some_and(GpuCull::runs)
     }
 
-    pub fn cull_early(&self, encoder: &mut wgpu::CommandEncoder) {
-        if let (true, Some(cull)) = (self.culling_now, &self.cull) {
-            cull.cull_early(encoder);
+    pub fn cull_splits(&self) -> bool {
+        self.cull.as_ref().is_some_and(GpuCull::splits)
+    }
+
+    pub fn cull_early(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Readback> {
+        match (self.culling_now, &mut self.cull) {
+            (true, Some(cull)) => cull.cull_early(encoder),
+            _ => None,
         }
     }
 
@@ -1536,7 +1541,7 @@ impl WorldRenderer {
             visible_sections: gpu.visible,
             culled_sections: sections.saturating_sub(gpu.visible + gpu.occluded),
             occluded_sections: gpu.occluded,
-            occlusion_active: self.occlusion_enabled,
+            occlusion_active: cull.splits(),
             draw_calls: gpu.draws + translucent_draws,
             draw_api_calls: culled_api_calls as u32 + translucent_draws,
             drawn_quads: u64::from(gpu.quads) + translucent_quads,
@@ -1990,7 +1995,7 @@ mod tests {
         r.prepare(&mut uniforms, &view, eye);
         assert!(r.culls_on_gpu());
         let mut encoder = r.device.create_command_encoder(&Default::default());
-        r.cull_early(&mut encoder);
+        let _ = r.cull_early(&mut encoder);
         let _ = r.cull_late(&mut encoder);
         r.queue.raw().submit([encoder.finish()]);
         r.prepare(&mut uniforms, &view, eye);
