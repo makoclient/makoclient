@@ -8,6 +8,7 @@ use reqwest::header::CONTENT_TYPE;
 use serde::Serialize;
 
 use crate::menu::config_dir;
+use crate::os_info;
 
 pub const ENDPOINT: &str = "https://telemetry.makoclient.com";
 const SENDS: bool = !cfg!(any(debug_assertions, feature = "dev"));
@@ -30,6 +31,20 @@ const DAILY: &str = "daily";
 const MAX_DAY_MINUTES: u64 = 1440;
 const BUCKET_MS: f64 = 0.25;
 const BUCKETS: usize = 1024;
+/// Version 2 of the session and "playing now" messages carry the system, settings and slow frame counts.
+const BODY_VERSION: u8 = 2;
+/// The first "playing now" message waits until the window is open, so it can say which display server it uses.
+const ONLINE_FIRST: Duration = Duration::from_secs(10);
+/// A frame is slow when it takes more than this many times the usual frame time...
+const SLOW_FACTOR: f32 = 2.0;
+/// ...and at least this many milliseconds more, so frames of a few milliseconds are not counted for jitter.
+const SLOW_EXCESS_MS: f32 = 1.0;
+/// Frames that only set the usual frame time at the start of a session.
+const SLOW_WARMUP: u32 = 120;
+/// A frame that took this long was a pause (the window was moved or the game was suspended), not a slow frame.
+const SLOW_PAUSE_MS: f32 = 1000.0;
+/// A part must take this share of a slow frame to be named as its cause.
+const CAUSE_SHARE: f32 = 0.3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Consent {
@@ -47,8 +62,82 @@ pub struct Gpu {
     pub driver: String,
 }
 
+/// What the player is doing, for the "playing now" count and the time spent in each mode.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Activity {
+    /// In a menu or on a loading screen.
+    #[default]
+    Menu,
+    /// In a world of their own (the built-in server).
+    Singleplayer,
+    /// Connected to a server.
+    Multiplayer,
+}
+
+impl Activity {
+    pub const fn in_game(self) -> bool {
+        !matches!(self, Self::Menu)
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Menu => "menu",
+            Self::Singleplayer => "singleplayer",
+            Self::Multiplayer => "multiplayer",
+        }
+    }
+
+    const fn code(self) -> u8 {
+        match self {
+            Self::Menu => 0,
+            Self::Singleplayer => 1,
+            Self::Multiplayer => 2,
+        }
+    }
+
+    const fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Singleplayer,
+            2 => Self::Multiplayer,
+            _ => Self::Menu,
+        }
+    }
+}
+
+/// Says which Minecraft version this run plays (`1.8.9` or `1.21.11`). The 1.8.9 client is the default.
+pub fn set_game(version: &'static str) {
+    let _ = GAME.set(version);
+}
+
+fn game() -> &'static str {
+    GAME.get().copied().unwrap_or("1.8.9")
+}
+
+/// Says which display server the window really uses (`wayland` or `x11`); it can differ from the session when
+/// the game runs through XWayland.
+pub fn set_display_server(name: &'static str) {
+    let _ = DISPLAY.set(name);
+}
+
+fn display_server() -> &'static str {
+    if let Some(name) = DISPLAY.get() {
+        return name;
+    }
+    if !cfg!(target_os = "linux") {
+        return "";
+    }
+    match std::env::var("XDG_SESSION_TYPE").as_deref() {
+        Ok("wayland") => "wayland",
+        Ok("x11") => "x11",
+        _ => "",
+    }
+}
+
 static CONSENT: OnceLock<Consent> = OnceLock::new();
 static GPU: OnceLock<Gpu> = OnceLock::new();
+static GAME: OnceLock<&'static str> = OnceLock::new();
+static DISPLAY: OnceLock<&'static str> = OnceLock::new();
+static ACTIVITY: AtomicU8 = AtomicU8::new(0);
 static RUN: std::sync::Mutex<Option<Run>> = std::sync::Mutex::new(None);
 static HAS_RUN: AtomicBool = AtomicBool::new(false);
 static HEARTBEAT_STATE: AtomicU8 = AtomicU8::new(2);
@@ -169,10 +258,12 @@ pub fn set_gpu(info: &wgpu::AdapterInfo) {
 }
 
 /// Called every frame. Rewrites the running marker when the player enters or leaves a world, and every 30 seconds.
-pub fn heartbeat(in_game: bool) {
+pub fn heartbeat(activity: Activity) {
+    ACTIVITY.store(activity.code(), Ordering::Relaxed);
     if !HAS_RUN.load(Ordering::Relaxed) {
         return;
     }
+    let in_game = activity.in_game();
     let state = u8::from(in_game);
     let now_secs = monotonic_secs();
     let prev = HEARTBEAT_STATE.load(Ordering::Relaxed);
@@ -251,30 +342,38 @@ fn online_loop(endpoint: &str) {
         return;
     };
     let url = format!("{endpoint}/v1/online");
+    std::thread::sleep(ONLINE_FIRST);
     loop {
         let _ = client
             .post(&url)
             .header(CONTENT_TYPE, "application/json")
-            .body(online_body(&session, in_game()))
+            .body(online_body(&session, activity()))
             .send();
         std::thread::sleep(ONLINE_EVERY);
     }
 }
 
-fn online_body(session: &str, in_game: bool) -> Vec<u8> {
+/// The message holds a random id, what the player is doing and a coarse description of the system and the
+/// game: nothing that names the player or the machine, and nothing that is the same for one player only.
+fn online_body(session: &str, activity: Activity) -> Vec<u8> {
+    let os = os_info::detect();
     serde_json::to_vec(&serde_json::json!({
-        "v": 1,
+        "v": BODY_VERSION,
         "session": session,
-        "in_game": in_game,
+        "activity": activity.name(),
+        "version": env!("MAKO_RELEASE_VERSION"),
+        "game": game(),
+        "os": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "os_name": os.name,
+        "os_version": os.version,
+        "display": display_server(),
     }))
     .unwrap_or_default()
 }
 
-fn in_game() -> bool {
-    RUN.lock()
-        .ok()
-        .and_then(|run| run.as_ref().map(|run| run.note.in_game))
-        .unwrap_or(false)
+fn activity() -> Activity {
+    Activity::from_code(ACTIVITY.load(Ordering::Relaxed))
 }
 
 fn random_hex() -> Option<String> {
@@ -486,11 +585,177 @@ impl CrashBody {
     }
 }
 
+/// The settings that explain how fast the game ran, as they were when the session ended.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SessionView {
     pub render_distance: u8,
     pub width: u32,
     pub height: u32,
+    /// Render scale in percent.
+    pub render_scale: u8,
+    pub motion_blur: bool,
+    /// The frame rate limit, 0 for none.
+    pub fps_limit: u32,
+    pub vsync: bool,
+    pub low_latency: bool,
+    pub fullscreen: bool,
+    pub fancy_graphics: bool,
+    /// 0 off, 1 minimum, 2 maximum.
+    pub smooth_lighting: u8,
+    pub present_mode: &'static str,
+}
+
+/// The name the statistics service knows a wgpu present mode by.
+pub fn present_mode_name(mode: wgpu::PresentMode) -> &'static str {
+    match mode {
+        wgpu::PresentMode::AutoVsync => "AutoVsync",
+        wgpu::PresentMode::AutoNoVsync => "AutoNoVsync",
+        wgpu::PresentMode::Fifo => "Fifo",
+        wgpu::PresentMode::FifoRelaxed => "FifoRelaxed",
+        wgpu::PresentMode::Immediate => "Immediate",
+        wgpu::PresentMode::Mailbox => "Mailbox",
+    }
+}
+
+/// How long the parts of one frame took, as far as the game measures them all the time. A frame that was
+/// slow gets the part that took most of it as its cause.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameParts {
+    /// Waiting for the next image of the window.
+    pub acquire: Duration,
+    /// Waiting for the graphics card to finish an earlier frame.
+    pub gpu_wait: Duration,
+    /// The game tick (the built-in server and the player's physics).
+    pub tick: Duration,
+    /// Building and uploading terrain meshes.
+    pub mesh: Duration,
+    /// Preparing and encoding the frame's draw commands.
+    pub render: Duration,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cause {
+    Acquire,
+    GpuWait,
+    Tick,
+    Mesh,
+    Render,
+    Other,
+}
+
+impl FrameParts {
+    fn cause(&self, frame_ms: f32) -> Cause {
+        let parts = [
+            (Cause::Acquire, self.acquire),
+            (Cause::GpuWait, self.gpu_wait),
+            (Cause::Tick, self.tick),
+            (Cause::Mesh, self.mesh),
+            (Cause::Render, self.render),
+        ];
+        let (cause, longest) = parts
+            .into_iter()
+            .max_by_key(|(_, time)| *time)
+            .unwrap_or((Cause::Other, Duration::ZERO));
+        if longest.as_secs_f32() * 1000.0 >= frame_ms * CAUSE_SHARE {
+            cause
+        } else {
+            Cause::Other
+        }
+    }
+}
+
+/// Finds slow frames: those far above the usual frame time, which follows the game as it changes.
+#[derive(Debug, Default)]
+struct Typical {
+    ms: f32,
+    seen: u32,
+}
+
+impl Typical {
+    fn slow(&mut self, ms: f32) -> bool {
+        if self.seen < SLOW_WARMUP {
+            self.seen += 1;
+            self.ms = if self.seen == 1 {
+                ms
+            } else {
+                self.ms + (ms - self.ms) / 16.0
+            };
+            return false;
+        }
+        let slow = ms > self.ms * SLOW_FACTOR && ms - self.ms > SLOW_EXCESS_MS;
+        // A slow frame hardly moves the usual time, but a lasting change (a bigger scene, a lower frame rate
+        // limit) is followed in the end.
+        self.ms += (ms - self.ms) / if slow { 256.0 } else { 32.0 };
+        slow
+    }
+}
+
+/// Time and frames in one mode, and how many of its frames were slow for each cause.
+#[derive(Debug, Default, Clone, PartialEq)]
+struct ModeStats {
+    seconds: f64,
+    frames: u64,
+    slow: u64,
+    causes: [u64; 6],
+}
+
+impl ModeStats {
+    fn body(&self) -> ModeBody {
+        let [acquire, gpu_wait, tick, mesh, render, other] = self.causes;
+        ModeBody {
+            seconds: self.seconds as u64,
+            frames: self.frames,
+            slow: self.slow,
+            acquire,
+            gpu_wait,
+            tick,
+            mesh,
+            render,
+            other,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct ModeBody {
+    seconds: u64,
+    frames: u64,
+    slow: u64,
+    acquire: u64,
+    gpu_wait: u64,
+    tick: u64,
+    mesh: u64,
+    render: u64,
+    other: u64,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct PlayBody {
+    singleplayer: ModeBody,
+    multiplayer: ModeBody,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct SystemBody {
+    name: String,
+    version: String,
+    edition: String,
+    kernel: String,
+    display: &'static str,
+    desktop: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+struct SettingsBody {
+    render_scale: u8,
+    motion_blur: bool,
+    fps_limit: u32,
+    vsync: bool,
+    low_latency: bool,
+    fullscreen: bool,
+    graphics: &'static str,
+    smooth_lighting: u8,
+    present_mode: &'static str,
 }
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -509,6 +774,10 @@ struct SessionBody {
     render_distance: u8,
     width: u32,
     height: u32,
+    game: &'static str,
+    system: SystemBody,
+    settings: SettingsBody,
+    play: PlayBody,
 }
 
 pub struct SessionStats {
@@ -516,6 +785,11 @@ pub struct SessionStats {
     in_game: f64,
     frames: u64,
     histogram: Box<[u32; BUCKETS]>,
+    singleplayer: ModeStats,
+    multiplayer: ModeStats,
+    typical: Typical,
+    /// The parts of the frame that just ended; the next call to `frame` says how long that frame took.
+    pending: FrameParts,
 }
 
 impl Default for SessionStats {
@@ -525,20 +799,43 @@ impl Default for SessionStats {
             in_game: 0.0,
             frames: 0,
             histogram: Box::new([0; BUCKETS]),
+            singleplayer: ModeStats::default(),
+            multiplayer: ModeStats::default(),
+            typical: Typical::default(),
+            pending: FrameParts::default(),
         }
     }
 }
 
 impl SessionStats {
-    pub fn frame(&mut self, seconds: f32, in_game: bool) {
-        if !in_game || !seconds.is_finite() || seconds <= 0.0 {
+    /// Remembers how the frame that just ended spent its time.
+    pub fn parts(&mut self, parts: FrameParts) {
+        self.pending = parts;
+    }
+
+    /// Counts a frame that took `seconds`, in the mode the player was in.
+    pub fn frame(&mut self, seconds: f32, activity: Activity) {
+        let parts = std::mem::take(&mut self.pending);
+        if !activity.in_game() || !seconds.is_finite() || seconds <= 0.0 {
             return;
         }
-        let seconds = f64::from(seconds);
-        self.in_game += seconds;
+        let secs = f64::from(seconds);
+        self.in_game += secs;
         self.frames += 1;
-        let bucket = ((seconds * 1000.0 / BUCKET_MS) as usize).min(BUCKETS - 1);
+        let bucket = ((secs * 1000.0 / BUCKET_MS) as usize).min(BUCKETS - 1);
         self.histogram[bucket] += 1;
+        let ms = seconds * 1000.0;
+        let slow = ms < SLOW_PAUSE_MS && self.typical.slow(ms);
+        let mode = match activity {
+            Activity::Multiplayer => &mut self.multiplayer,
+            _ => &mut self.singleplayer,
+        };
+        mode.seconds += secs;
+        mode.frames += 1;
+        if slow {
+            mode.slow += 1;
+            mode.causes[parts.cause(ms) as usize] += 1;
+        }
     }
 
     fn slow_frame_ms(&self) -> f64 {
@@ -557,8 +854,9 @@ impl SessionStats {
         if self.frames == 0 {
             return None;
         }
+        let os = os_info::detect();
         Some(SessionBody {
-            v: 1,
+            v: BODY_VERSION,
             install: install?,
             version: VERSION,
             os: std::env::consts::OS,
@@ -572,6 +870,30 @@ impl SessionStats {
             render_distance: view.render_distance,
             width: view.width,
             height: view.height,
+            game: game(),
+            system: SystemBody {
+                name: os.name.clone(),
+                version: os.version.clone(),
+                edition: os.edition.clone(),
+                kernel: os.kernel.clone(),
+                display: display_server(),
+                desktop: os.desktop.clone(),
+            },
+            settings: SettingsBody {
+                render_scale: view.render_scale,
+                motion_blur: view.motion_blur,
+                fps_limit: view.fps_limit,
+                vsync: view.vsync,
+                low_latency: view.low_latency,
+                fullscreen: view.fullscreen,
+                graphics: if view.fancy_graphics { "fancy" } else { "fast" },
+                smooth_lighting: view.smooth_lighting,
+                present_mode: view.present_mode,
+            },
+            play: PlayBody {
+                singleplayer: self.singleplayer.body(),
+                multiplayer: self.multiplayer.body(),
+            },
         })
     }
 }
@@ -868,12 +1190,12 @@ mod tests {
     fn slow_frames_give_the_one_percent_low() {
         let mut stats = SessionStats::default();
         for _ in 0..990 {
-            stats.frame(0.004, true);
+            stats.frame(0.004, Activity::Singleplayer);
         }
         for _ in 0..10 {
-            stats.frame(0.020, true);
+            stats.frame(0.020, Activity::Singleplayer);
         }
-        stats.frame(0.5, false);
+        stats.frame(0.5, Activity::Menu);
         let body = stats
             .body(Some("a".repeat(32)), SessionView::default())
             .unwrap();
@@ -891,7 +1213,7 @@ mod tests {
                 .body(Some("a".repeat(32)), SessionView::default())
                 .is_none()
         );
-        stats.frame(0.01, true);
+        stats.frame(0.01, Activity::Singleplayer);
         assert!(stats.body(None, SessionView::default()).is_none());
     }
 
@@ -1167,15 +1489,196 @@ mod tests {
     }
 
     #[test]
-    fn the_online_message_holds_only_a_random_id_and_the_world_flag() {
+    fn the_online_message_holds_a_random_id_and_coarse_facts_only() {
         let a = random_hex().unwrap();
         let b = random_hex().unwrap();
         assert_eq!(a.len(), 32);
         assert_ne!(a, b);
-        let body: serde_json::Value = serde_json::from_slice(&online_body(&a, true)).unwrap();
+        let body: serde_json::Value =
+            serde_json::from_slice(&online_body(&a, Activity::Singleplayer)).unwrap();
+        let mut keys: Vec<_> = body.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
         assert_eq!(
-            body,
-            serde_json::json!({"v": 1, "session": a, "in_game": true})
+            keys,
+            [
+                "activity",
+                "arch",
+                "display",
+                "game",
+                "os",
+                "os_name",
+                "os_version",
+                "session",
+                "v",
+                "version"
+            ]
+        );
+        assert_eq!(body["v"], 2);
+        assert_eq!(body["session"], a);
+        assert_eq!(body["activity"], "singleplayer");
+        assert_eq!(body["game"], "1.8.9");
+        let menu: serde_json::Value =
+            serde_json::from_slice(&online_body(&a, Activity::Menu)).unwrap();
+        assert_eq!(menu["activity"], "menu");
+    }
+
+    #[test]
+    fn the_activity_survives_the_trip_through_the_atomic() {
+        for activity in [
+            Activity::Menu,
+            Activity::Singleplayer,
+            Activity::Multiplayer,
+        ] {
+            assert_eq!(Activity::from_code(activity.code()), activity);
+        }
+        assert!(!Activity::Menu.in_game());
+        assert!(Activity::Multiplayer.in_game());
+    }
+
+    fn parts(acquire: u64, gpu_wait: u64, tick: u64, mesh: u64, render: u64) -> FrameParts {
+        let ms = Duration::from_millis;
+        FrameParts {
+            acquire: ms(acquire),
+            gpu_wait: ms(gpu_wait),
+            tick: ms(tick),
+            mesh: ms(mesh),
+            render: ms(render),
+        }
+    }
+
+    fn warmed_up() -> SessionStats {
+        let mut stats = SessionStats::default();
+        for _ in 0..SLOW_WARMUP + 10 {
+            stats.frame(0.004, Activity::Singleplayer);
+        }
+        stats
+    }
+
+    #[test]
+    fn a_slow_frame_is_blamed_on_the_part_that_took_most_of_it() {
+        let mut stats = warmed_up();
+        // 12 ms frames, three times the usual 4 ms, one for each part.
+        for (parts, expect) in [
+            (parts(9, 0, 0, 0, 1), 0),
+            (parts(0, 9, 0, 0, 1), 1),
+            (parts(0, 0, 9, 0, 1), 2),
+            (parts(0, 0, 0, 9, 1), 3),
+            (parts(0, 0, 0, 0, 9), 4),
+            (parts(1, 1, 1, 1, 1), 5),
+        ] {
+            stats.parts(parts);
+            stats.frame(0.012, Activity::Singleplayer);
+            for _ in 0..50 {
+                stats.frame(0.004, Activity::Singleplayer);
+            }
+            let causes = stats.singleplayer.causes;
+            assert_eq!(causes[expect], 1, "cause {expect}: {causes:?}");
+        }
+        assert_eq!(stats.singleplayer.slow, 6);
+        assert_eq!(stats.singleplayer.causes, [1; 6]);
+        assert_eq!(stats.multiplayer.slow, 0);
+    }
+
+    #[test]
+    fn frames_of_normal_length_and_pauses_are_not_slow() {
+        let mut stats = warmed_up();
+        // Jitter of under a millisecond, a bit more than twice the usual time at high frame rates.
+        stats.frame(0.0009, Activity::Singleplayer);
+        stats.frame(0.0035, Activity::Singleplayer);
+        stats.frame(0.0049, Activity::Singleplayer);
+        // The window was moved for two seconds.
+        stats.frame(2.0, Activity::Singleplayer);
+        assert_eq!(stats.singleplayer.slow, 0);
+    }
+
+    #[test]
+    fn slow_frames_in_a_server_count_for_multiplayer_only() {
+        let mut stats = SessionStats::default();
+        for _ in 0..SLOW_WARMUP + 10 {
+            stats.frame(0.004, Activity::Multiplayer);
+        }
+        stats.parts(parts(0, 0, 0, 0, 20));
+        stats.frame(0.03, Activity::Multiplayer);
+        assert_eq!(stats.multiplayer.slow, 1);
+        assert_eq!(stats.multiplayer.causes[4], 1);
+        assert_eq!(stats.singleplayer.frames, 0);
+        // Menu frames are not counted at all.
+        stats.frame(0.5, Activity::Menu);
+        assert_eq!(stats.multiplayer.frames, u64::from(SLOW_WARMUP) + 11);
+    }
+
+    #[test]
+    fn a_lasting_change_in_frame_time_stops_being_slow() {
+        let mut stats = warmed_up();
+        let mut slow_late = 0;
+        for i in 0..3000 {
+            let before = stats.singleplayer.slow;
+            stats.frame(0.010, Activity::Singleplayer);
+            if i >= 2000 && stats.singleplayer.slow > before {
+                slow_late += 1;
+            }
+        }
+        assert_eq!(slow_late, 0);
+    }
+
+    #[test]
+    fn the_session_message_carries_the_system_settings_and_slow_counts() {
+        let mut stats = warmed_up();
+        stats.parts(parts(0, 0, 9, 0, 1));
+        stats.frame(0.012, Activity::Singleplayer);
+        let view = SessionView {
+            render_distance: 12,
+            width: 1920,
+            height: 1080,
+            render_scale: 80,
+            motion_blur: true,
+            fps_limit: 0,
+            vsync: false,
+            low_latency: true,
+            fullscreen: true,
+            fancy_graphics: false,
+            smooth_lighting: 2,
+            present_mode: present_mode_name(wgpu::PresentMode::Mailbox),
+        };
+        let body = stats.body(Some("a".repeat(32)), view).unwrap();
+        let json = serde_json::to_value(&body).unwrap();
+        assert_eq!(json["v"], 2);
+        assert_eq!(json["game"], "1.8.9");
+        assert_eq!(json["settings"]["render_scale"], 80);
+        assert_eq!(json["settings"]["motion_blur"], true);
+        assert_eq!(json["settings"]["graphics"], "fast");
+        assert_eq!(json["settings"]["present_mode"], "Mailbox");
+        assert_eq!(json["play"]["singleplayer"]["slow"], 1);
+        assert_eq!(json["play"]["singleplayer"]["tick"], 1);
+        assert_eq!(json["play"]["multiplayer"]["frames"], 0);
+        for field in ["name", "version", "edition", "kernel", "display", "desktop"] {
+            assert!(json["system"][field].is_string(), "{field}");
+        }
+        // Nothing that names the player or the machine: these are all the fields there are.
+        let mut keys: Vec<_> = json.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "arch",
+                "avg_fps",
+                "frames",
+                "game",
+                "gpu",
+                "height",
+                "install",
+                "low1_fps",
+                "os",
+                "play",
+                "render_distance",
+                "seconds_in_game",
+                "seconds_total",
+                "settings",
+                "system",
+                "v",
+                "version",
+                "width"
+            ]
         );
     }
 
