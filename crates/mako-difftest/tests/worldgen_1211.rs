@@ -496,3 +496,48 @@ fn terrain_shape_matches_vanilla() {
         "exact chunks {worst_exact:.2} % fell below the ratchet {floor:.2} %"
     );
 }
+
+/// Speed of the shape generator (prints only): one thread split into passes, then all cores.
+#[test]
+fn terrain_shape_speed() {
+    let Ok(jar) = std::env::var("MAKO_WORLDGEN_JAR") else {
+        return;
+    };
+    let data = WorldgenData::from_jar(Path::new(&jar)).expect("worldgen data from the jar");
+    let shape = ShapeGenerator::new(&data, "minecraft:overworld", 0, Options::default())
+        .expect("generator");
+    let mut e = shape.new_eval();
+    let mut out = vec![0u8; shape.column_len()];
+    let mut density = vec![0.0; shape.height as usize];
+    let n = 32;
+    let mut corners = std::time::Duration::ZERO;
+    let mut blocks = std::time::Duration::ZERO;
+    for i in 0..n {
+        let (cx, cz) = (i % 8 - 4, i / 8 - 2);
+        let t = std::time::Instant::now();
+        shape.prepare_chunk(cx, cz, &mut e);
+        corners += t.elapsed();
+        let t = std::time::Instant::now();
+        for lz in 0..16 {
+            for lx in 0..16 {
+                shape.column_density(cx, cz, lx, lz, &mut e, &mut density);
+            }
+        }
+        blocks += t.elapsed();
+    }
+    let start = std::time::Instant::now();
+    for i in 0..n {
+        shape.generate(i % 8 - 4, i / 8 + 10, &mut e, &mut out);
+    }
+    let single = start.elapsed().as_secs_f64() * 1000.0 / f64::from(n);
+    let chunks: Vec<(i32, i32)> = (0..256).map(|i| (i % 16 + 40, i / 16)).collect();
+    let start = std::time::Instant::now();
+    shape.generate_many(&chunks, |_, _| {});
+    let all = start.elapsed().as_secs_f64();
+    println!(
+        "speed: one thread {single:.2} ms/chunk (corners {:.2} ms, blocks {:.2} ms); all cores {:.0} chunks/s",
+        corners.as_secs_f64() * 1000.0 / f64::from(n),
+        blocks.as_secs_f64() * 1000.0 / f64::from(n),
+        256.0 / all
+    );
+}

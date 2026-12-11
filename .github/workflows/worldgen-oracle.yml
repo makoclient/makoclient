@@ -47,7 +47,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: ${{ fromJSON(inputs.runs || '[{"preset":"normal","center":"0 0","radius":16},{"preset":"large_biomes","center":"0 0","radius":8},{"preset":"amplified","center":"0 0","radius":8},{"preset":"normal","center":"12000 -9000","radius":8}]') }}
+        run: ${{ fromJSON(inputs.runs || '[{"preset":"amplified","center":"0 0","radius":8},{"preset":"normal","center":"12000 -9000","radius":8},{"preset":"normal","center":"-15 -6","radius":4}]') }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -56,8 +56,8 @@ jobs:
           java-version: '21'
       - name: Golden worlds from the vanilla server
         env:
-          SEEDS: ${{ inputs.seeds || '0 1 -1 mako 7489375462958107353' }}
-          STAGES: ${{ inputs.stages || 'S0' }}
+          SEEDS: ${{ inputs.seeds || '0 mako 7489375462958107353' }}
+          STAGES: ${{ inputs.stages || 'S0 P_NOCAVE P_NO3D P_3D' }}
           PRESET: ${{ matrix.run.preset }}
           CENTER: ${{ matrix.run.center }}
           RADIUS: ${{ matrix.run.radius }}

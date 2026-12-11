@@ -37,7 +37,8 @@ MIN_SECTION = -4
 SECTIONS = 24
 # S0: terrain shape only. P_*: probes on top of S0 that isolate one part of the density.
 STAGES = ("S0", "P_NOCAVE", "P_NO3D", "P_3D", "P_3DRAW", "FULL")
-SLOPED = "minecraft:overworld/sloped_cheese"
+# The cave branch is a range_choice on sloped_cheese (overworld/ or overworld_amplified/, ...).
+SLOPED_SUFFIX = "/sloped_cheese"
 # World preset -> noise settings file it uses.
 SETTINGS = {"normal": "overworld", "large_biomes": "large_biomes", "amplified": "amplified"}
 
@@ -54,8 +55,13 @@ def area(center, radius):
 def strip_caves(node):
     """The overworld final density with the cave branch replaced by sloped_cheese and no noodles."""
     if isinstance(node, dict):
-        if node.get("type") == "minecraft:range_choice" and node.get("input") == SLOPED:
-            return SLOPED
+        sloped = node.get("input")
+        if (
+            node.get("type") == "minecraft:range_choice"
+            and isinstance(sloped, str)
+            and sloped.endswith(SLOPED_SUFFIX)
+        ):
+            return sloped
         out = {k: strip_caves(v) for k, v in node.items()}
         if out.get("type") == "minecraft:min" and out.get("argument2") == "minecraft:overworld/caves/noodle":
             out["argument2"] = 1.0
@@ -146,7 +152,8 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
         if stage == "P_NO3D":
             files[df + "overworld/base_3d_noise.json"] = 0.0
         if stage == "P_3D":
-            files[df + "overworld/sloped_cheese.json"] = {
+            folder = "overworld_amplified" if preset == "amplified" else "overworld"
+            files[df + f"{folder}/sloped_cheese.json"] = {
                 "type": "minecraft:add",
                 "argument1": "minecraft:overworld/base_3d_noise",
                 "argument2": {
@@ -158,6 +165,17 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                 },
             }
         files[settings_file] = settings
+        # One fixed biome: frozen oceans otherwise get icebergs (packed ice, snow) from a built-in
+        # surface step that the surface rule does not control (seen at chunk 12000, -9000 in run
+        # 48788881170). Biomes do not feed the noise router, so the shape is unchanged.
+        preset_file = f"data/minecraft/worldgen/world_preset/{preset}.json"
+        world_preset = json.loads(jar.read(preset_file))
+        overworld = world_preset["dimensions"]["minecraft:overworld"]
+        overworld["generator"]["biome_source"] = {
+            "type": "minecraft:fixed",
+            "biome": "minecraft:plains",
+        }
+        files[preset_file] = world_preset
         shape_files = dict(files)
         for name in jar.namelist():
             if name.startswith("data/minecraft/worldgen/biome/") and name.endswith(".json"):
