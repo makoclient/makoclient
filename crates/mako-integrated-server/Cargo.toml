@@ -19,6 +19,7 @@ rkyv = { version = "0.8", features = ["bytecheck"] }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 divan.workspace = true

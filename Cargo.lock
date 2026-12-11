@@ -4603,8 +4603,10 @@ dependencies = [
 name = "mako-difftest"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "glam",
  "mako-assets",
+ "mako-integrated-server",
  "mako-inventory",
  "mako-mods",
  "mako-particles",
@@ -4614,6 +4616,7 @@ dependencies = [
  "mako-render",
  "mako-world",
  "serde_json",
+ "sha2 0.11.1",
 ]
 
 [[package]]
@@ -4646,6 +4649,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]

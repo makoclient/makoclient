@@ -11,6 +11,7 @@ mod tcp;
 mod terrain;
 mod vitals;
 mod world;
+pub mod worldgen;
 
 pub use announce::{LAN_GROUP, LAN_PORT, LanAnnouncement};
 pub use recipes::{Crafted, RecipeBook};

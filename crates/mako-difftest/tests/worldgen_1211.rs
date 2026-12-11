@@ -1,0 +1,427 @@
+//! Vanilla 1.21.11 terrain against golden worlds made by the real server (`tools/worldgen-oracle`).
+//!
+//! Needs the player's game jar for the worldgen JSON (`MAKO_WORLDGEN_JAR`); skipped without it.
+//! With `MAKO_WORLDGEN_GOLDEN` (a folder of `<seed>-<stage>.blocks.gz` from the oracle) every block
+//! is compared and a report is printed; without it the committed per-section hashes in
+//! `tests/golden/1.21.11/` are compared. `MAKO_WORLDGEN_BLEND=all` runs every blended-noise
+//! seeding hypothesis and reports each. The exact-chunk share may never drop below
+//! `tests/golden/1.21.11/ratchet.txt`.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use mako_integrated_server::v774::worldgen::{
+    AIR, BlendedSeed, FLUID, LAVA, Options, SOLID, ShapeGenerator, WorldgenData, seed_from_text,
+};
+use sha2::{Digest, Sha256};
+
+const OTHER: u8 = 255;
+const SECTION: usize = 4096;
+
+fn golden_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/1.21.11")
+}
+
+struct Golden {
+    seed_text: String,
+    stage: String,
+    min_section: i32,
+    sections: usize,
+    chunks: Vec<(i32, i32)>,
+    palette: Vec<String>,
+    blocks: Vec<u8>,
+}
+
+fn read_golden(path: &Path) -> Golden {
+    let file = std::fs::File::open(path).expect("golden file");
+    let mut reader = BufReader::new(flate2::read::GzDecoder::new(file));
+    let mut header = String::new();
+    reader.read_line(&mut header).expect("header");
+    let h: serde_json::Value = serde_json::from_str(&header).expect("header json");
+    let mut blocks = Vec::new();
+    reader.read_to_end(&mut blocks).expect("blocks");
+    let chunks = h["chunks"]
+        .as_array()
+        .expect("chunks")
+        .iter()
+        .map(|c| {
+            (
+                c[0].as_i64().unwrap_or_default() as i32,
+                c[1].as_i64().unwrap_or_default() as i32,
+            )
+        })
+        .collect();
+    Golden {
+        seed_text: h["seed"].as_str().unwrap_or_default().to_owned(),
+        stage: h["stage"].as_str().unwrap_or_default().to_owned(),
+        min_section: h["min_section"].as_i64().unwrap_or(-4) as i32,
+        sections: h["sections"].as_u64().unwrap_or(24) as usize,
+        chunks,
+        palette: h["palette"]
+            .as_array()
+            .expect("palette")
+            .iter()
+            .map(|s| s.as_str().unwrap_or_default().to_owned())
+            .collect(),
+        blocks,
+    }
+}
+
+fn class_of(state: &str, default_block: &str) -> u8 {
+    if state == "minecraft:air" {
+        AIR
+    } else if state == default_block {
+        SOLID
+    } else if state.starts_with("minecraft:water") {
+        FLUID
+    } else if state.starts_with("minecraft:lava") {
+        LAVA
+    } else {
+        OTHER
+    }
+}
+
+fn class_name(c: u8) -> &'static str {
+    match c {
+        AIR => "air",
+        SOLID => "solid",
+        FLUID => "water",
+        LAVA => "lava",
+        _ => "other",
+    }
+}
+
+fn state_id(state: &str) -> u32 {
+    let d = Sha256::digest(state.as_bytes());
+    u32::from_le_bytes([d[0], d[1], d[2], d[3]])
+}
+
+/// Same hash as the oracle: SHA-256 over 4096 little-endian state ids, first 8 bytes as u64 LE.
+fn section_hash(classes: &[u8], ids: &[u32; 4]) -> String {
+    let mut h = Sha256::new();
+    for &c in classes {
+        h.update(ids[c.min(3) as usize].to_le_bytes());
+    }
+    let d = h.finalize();
+    let mut b = [0u8; 8];
+    b.copy_from_slice(&d[..8]);
+    format!("{:016x}", u64::from_le_bytes(b))
+}
+
+fn blend_variants() -> Vec<(&'static str, BlendedSeed)> {
+    let all = [
+        ("terrain", BlendedSeed::TerrainHash),
+        ("world", BlendedSeed::WorldSeed),
+        ("java", BlendedSeed::JavaWorldSeed),
+    ];
+    match std::env::var("MAKO_WORLDGEN_BLEND").as_deref() {
+        Ok("all") => all.to_vec(),
+        Ok(name) => all.iter().copied().filter(|(n, _)| *n == name).collect(),
+        Err(_) => vec![all[0]],
+    }
+}
+
+struct Stats {
+    blocks: u64,
+    wrong: u64,
+    sections: u64,
+    exact_sections: u64,
+    chunks: u64,
+    exact_chunks: u64,
+    kinds: BTreeMap<(u8, u8), u64>,
+    by_y: BTreeMap<i32, u64>,
+    first: Vec<(i32, i32, i32, u8, u8)>,
+    map: Vec<char>,
+}
+
+fn compare(shape: &ShapeGenerator, golden: &Golden, report: &mut String) -> Stats {
+    let classes: Vec<u8> = golden
+        .palette
+        .iter()
+        .map(|s| class_of(s, &shape.default_block))
+        .collect();
+    let column = golden.sections * SECTION;
+    assert_eq!(column, shape.column_len(), "height differs from the oracle");
+    let min_y = golden.min_section * 16;
+    assert_eq!(min_y, shape.min_y);
+    let stats = Mutex::new(Stats {
+        blocks: 0,
+        wrong: 0,
+        sections: 0,
+        exact_sections: 0,
+        chunks: 0,
+        exact_chunks: 0,
+        kinds: BTreeMap::new(),
+        by_y: BTreeMap::new(),
+        first: Vec::new(),
+        map: vec!['?'; golden.chunks.len()],
+    });
+    let start = std::time::Instant::now();
+    shape.generate_many(&golden.chunks, |i, ours| {
+        let (cx, cz) = golden.chunks[i];
+        let theirs = &golden.blocks[i * column..(i + 1) * column];
+        let mut wrong = 0u64;
+        let mut exact_sections = 0u64;
+        let mut local: Vec<(i32, i32, i32, u8, u8)> = Vec::new();
+        let mut kinds: BTreeMap<(u8, u8), u64> = BTreeMap::new();
+        let mut by_y: BTreeMap<i32, u64> = BTreeMap::new();
+        for s in 0..golden.sections {
+            let mut section_ok = true;
+            for j in 0..SECTION {
+                let k = s * SECTION + j;
+                let want = classes[theirs[k] as usize];
+                let got = ours[k];
+                if want != got {
+                    section_ok = false;
+                    wrong += 1;
+                    let y = min_y + (k / 256) as i32;
+                    *kinds.entry((want, got)).or_default() += 1;
+                    *by_y.entry(y).or_default() += 1;
+                    if local.len() < 20 {
+                        let x = cx * 16 + (k % 16) as i32;
+                        let z = cz * 16 + ((k / 16) % 16) as i32;
+                        local.push((x, y, z, want, got));
+                    }
+                }
+            }
+            if section_ok {
+                exact_sections += 1;
+            }
+        }
+        let mut st = stats.lock().expect("stats");
+        st.blocks += column as u64;
+        st.wrong += wrong;
+        st.sections += golden.sections as u64;
+        st.exact_sections += exact_sections;
+        st.chunks += 1;
+        if wrong == 0 {
+            st.exact_chunks += 1;
+        }
+        for (k, v) in kinds {
+            *st.kinds.entry(k).or_default() += v;
+        }
+        for (k, v) in by_y {
+            *st.by_y.entry(k).or_default() += v;
+        }
+        if st.first.len() < 20 {
+            st.first.extend(local.into_iter().take(20));
+        }
+        st.map[i] = if wrong == 0 {
+            '#'
+        } else if wrong < 100 {
+            '+'
+        } else {
+            '.'
+        };
+    });
+    let st = stats.into_inner().expect("stats");
+    let secs = start.elapsed().as_secs_f64();
+    let _ = writeln!(
+        report,
+        "  {} chunks in {secs:.2} s ({:.0} chunks/s on {} threads)",
+        st.chunks,
+        st.chunks as f64 / secs.max(1e-9),
+        std::thread::available_parallelism().map_or(1, |n| n.get())
+    );
+    st
+}
+
+fn pct(a: u64, b: u64) -> f64 {
+    if b == 0 {
+        0.0
+    } else {
+        a as f64 * 100.0 / b as f64
+    }
+}
+
+fn ratchet(stage: &str) -> f64 {
+    std::fs::read_to_string(golden_dir().join("ratchet.txt"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split_whitespace();
+            (it.next()? == stage).then(|| it.next()?.parse().ok())?
+        })
+        .next()
+        .unwrap_or(0.0)
+}
+
+#[test]
+fn terrain_shape_matches_vanilla() {
+    let Ok(jar) = std::env::var("MAKO_WORLDGEN_JAR") else {
+        eprintln!("MAKO_WORLDGEN_JAR not set; skipping (the oracle workflow sets it)");
+        return;
+    };
+    let data = WorldgenData::from_jar(Path::new(&jar)).expect("worldgen data from the jar");
+    let mut report = String::new();
+    let mut worst_exact = 100.0f64;
+
+    if let Ok(dir) = std::env::var("MAKO_WORLDGEN_GOLDEN") {
+        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+            .expect("golden dir")
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().ends_with(".blocks.gz"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "no .blocks.gz in {dir}");
+        for file in files {
+            let golden = read_golden(&file);
+            let seed = seed_from_text(&golden.seed_text).unwrap_or(0);
+            for (name, blend) in blend_variants() {
+                let options = Options {
+                    blended_seed: blend,
+                };
+                let shape = ShapeGenerator::new(&data, "minecraft:overworld", seed, options)
+                    .expect("generator");
+                let _ = writeln!(
+                    report,
+                    "seed {} ({seed}) stage {} blend {name}",
+                    golden.seed_text, golden.stage
+                );
+                let st = compare(&shape, &golden, &mut report);
+                let exact = pct(st.exact_chunks, st.chunks);
+                worst_exact = worst_exact.min(exact);
+                let _ = writeln!(
+                    report,
+                    "  blocks {:.4} % ({} wrong of {}), sections {:.2} % exact, chunks {exact:.2} % exact",
+                    pct(st.blocks - st.wrong, st.blocks),
+                    st.wrong,
+                    st.blocks,
+                    pct(st.exact_sections, st.sections)
+                );
+                for ((want, got), n) in &st.kinds {
+                    let _ = writeln!(
+                        report,
+                        "    vanilla {} / ours {}: {n}",
+                        class_name(*want),
+                        class_name(*got)
+                    );
+                }
+                let worst_y: Vec<String> = {
+                    let mut v: Vec<(&i32, &u64)> = st.by_y.iter().collect();
+                    v.sort_by(|a, b| b.1.cmp(a.1));
+                    v.iter().take(8).map(|(y, n)| format!("y{y}:{n}")).collect()
+                };
+                let _ = writeln!(report, "    most wrong at {}", worst_y.join(" "));
+                for (x, y, z, want, got) in &st.first {
+                    let _ = writeln!(
+                        report,
+                        "    ({x}, {y}, {z}) vanilla {} ours {}",
+                        class_name(*want),
+                        class_name(*got)
+                    );
+                }
+                let side = (golden.chunks.len() as f64).sqrt() as usize;
+                if side * side == golden.chunks.len() {
+                    let _ = writeln!(report, "    chunk map (# exact, + <100 wrong, . more):");
+                    for row in st.map.chunks(side) {
+                        let _ = writeln!(report, "    {}", row.iter().collect::<String>());
+                    }
+                }
+            }
+        }
+    } else {
+        // Committed hashes only.
+        let mut found = false;
+        for entry in std::fs::read_dir(golden_dir())
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(stem) = name.strip_suffix(".hashes") else {
+                continue;
+            };
+            let Some((seed_text, stage)) = stem.rsplit_once('-') else {
+                continue;
+            };
+            found = true;
+            let seed = seed_from_text(seed_text).unwrap_or(0);
+            let shape = ShapeGenerator::new(&data, "minecraft:overworld", seed, Options::default())
+                .expect("generator");
+            let ids = [
+                state_id("minecraft:air"),
+                state_id(&shape.default_block),
+                state_id(&shape.default_fluid),
+                state_id("minecraft:lava[level=0]"),
+            ];
+            let text = std::fs::read_to_string(&path).expect("hashes");
+            let rows: Vec<(i32, i32, Vec<String>)> = text
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .map(|l| {
+                    let f: Vec<&str> = l.split_whitespace().collect();
+                    (
+                        f[0].parse().unwrap_or_default(),
+                        f[1].parse().unwrap_or_default(),
+                        f[2..].iter().map(|s| (*s).to_owned()).collect(),
+                    )
+                })
+                .collect();
+            let chunks: Vec<(i32, i32)> = rows.iter().map(|r| (r.0, r.1)).collect();
+            let exact = Mutex::new((0u64, 0u64, 0u64));
+            shape.generate_many(&chunks, |i, ours| {
+                let mut ok = 0u64;
+                for (s, want) in rows[i].2.iter().enumerate() {
+                    if section_hash(&ours[s * SECTION..(s + 1) * SECTION], &ids) == *want {
+                        ok += 1;
+                    }
+                }
+                let mut e = exact.lock().expect("exact");
+                e.0 += ok;
+                e.1 += rows[i].2.len() as u64;
+                if ok == rows[i].2.len() as u64 {
+                    e.2 += 1;
+                }
+            });
+            let (ok, total, chunks_ok) = exact.into_inner().expect("exact");
+            let exact_chunks = pct(chunks_ok, chunks.len() as u64);
+            worst_exact = worst_exact.min(exact_chunks);
+            let _ = writeln!(
+                report,
+                "seed {seed_text} stage {stage}: sections {:.2} % exact, chunks {exact_chunks:.2} % exact",
+                pct(ok, total)
+            );
+        }
+        if !found {
+            // Nothing to compare: show the top solid block of a few columns and the speed.
+            let shape = ShapeGenerator::new(&data, "minecraft:overworld", 0, Options::default())
+                .expect("generator");
+            let chunks: Vec<(i32, i32)> = (-4..4)
+                .flat_map(|cx| (-4..4).map(move |cz| (cx, cz)))
+                .collect();
+            let start = std::time::Instant::now();
+            let tops = Mutex::new(vec![0i32; chunks.len()]);
+            shape.generate_many(&chunks, |i, ours| {
+                let top = (0..shape.height)
+                    .rev()
+                    .find(|ly| ours[(*ly as usize) * 256] == SOLID)
+                    .map_or(shape.min_y, |ly| shape.min_y + ly);
+                tops.lock().expect("tops")[i] = top;
+            });
+            let secs = start.elapsed().as_secs_f64();
+            println!(
+                "no committed hashes; seed 0, 64 chunks in {secs:.2} s; top solid at each chunk's corner: {:?}",
+                tops.into_inner().expect("tops")
+            );
+            return;
+        }
+    }
+
+    println!("{report}");
+    if let Ok(path) = std::env::var("MAKO_WORLDGEN_REPORT") {
+        let _ = std::fs::write(path, &report);
+    }
+    let floor = ratchet("S0");
+    assert!(
+        worst_exact >= floor,
+        "exact chunks {worst_exact:.2} % fell below the ratchet {floor:.2} %"
+    );
+}

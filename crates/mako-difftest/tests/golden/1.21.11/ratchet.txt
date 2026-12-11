@@ -1,0 +1,2 @@
+# stage  minimum exact-chunk percent over all golden seeds (may only go up)
+S0 0
