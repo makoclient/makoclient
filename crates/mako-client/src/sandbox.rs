@@ -1316,6 +1316,110 @@ mod tests {
 
     #[test]
     #[ignore = "measurement, run with --release --ignored --nocapture"]
+    fn world_load_main_thread_cost() {
+        let view: u8 = std::env::var("MAKO_LOAD_VIEW")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(8);
+        for seed in [0, 1, 2] {
+            for time in [6_000, 18_000] {
+                measure_load(view, seed, time);
+            }
+        }
+    }
+
+    fn cpu_now() -> Duration {
+        mako_sysmem::thread_cpu_time().unwrap_or_default()
+    }
+
+    #[derive(Default)]
+    struct Spent {
+        wall: Vec<Duration>,
+        cpu: Vec<Duration>,
+    }
+
+    impl Spent {
+        fn measure<T>(&mut self, work: impl FnOnce() -> T) -> T {
+            let (wall, cpu) = (Instant::now(), cpu_now());
+            let out = work();
+            self.cpu.push(cpu_now().saturating_sub(cpu));
+            self.wall.push(wall.elapsed());
+            out
+        }
+
+        fn line(&mut self, name: &str) -> String {
+            format!(
+                "  {name:<11} wall {}\n  {:<11} cpu  {}",
+                summary(&mut self.wall),
+                "",
+                summary(&mut self.cpu)
+            )
+        }
+    }
+
+    fn measure_load(view: u8, seed: i64, time: u64) {
+        use crate::block_ticks::BlockTicks;
+        use crate::mobs::Mobs;
+        use crate::survival::{Mode, Rng, Survival};
+        const RUN: Duration = Duration::from_secs(20);
+        let (mut session, mut world, spawn) =
+            open(Terrain::new(seed), ChunkStore::default(), None);
+        session.set_view(view);
+        let mut mobs = Mobs::seeded(Rng::new(7));
+        let mut survival = Survival::new(Mode::Survival, spawn, Some(time));
+        let mut player = mako_physics::Player::new(spawn[0], spawn[1], spawn[2], 0.0, 0.0);
+        let mut ticks = BlockTicks::new(&mut world, 1);
+        ticks.set_radius(view);
+        let loaded: Vec<_> = world.columns().map(|(pos, _)| *pos).collect();
+        for pos in loaded {
+            ticks.adopt_column(&world, pos);
+            mobs.populate(&world, (pos.x, pos.z));
+        }
+        let mut intake = Spent::default();
+        let mut tick = Spent::default();
+        let mut mob = Spent::default();
+        let mut block = Spent::default();
+        let mut relit = Vec::new();
+        let mut blasted = Vec::new();
+        let clock = Instant::now();
+        let mut next_tick = clock;
+        while clock.elapsed() < RUN {
+            intake.measure(|| {
+                session.grow(spawn[0], spawn[2]);
+                session.deliver(|(cx, cz, column)| {
+                    world.insert_lit_column(ColumnPos { x: cx, z: cz }, column, &mut relit);
+                    relit.clear();
+                    mobs.populate(&world, (cx, cz));
+                    ticks.adopt_column(&world, ColumnPos { x: cx, z: cz });
+                });
+            });
+            if Instant::now() >= next_tick {
+                next_tick += Duration::from_millis(50);
+                tick.measure(|| {
+                    survival.tick(&mut world, &mut player, |_| None);
+                    mob.measure(|| {
+                        mobs.tick(&mut world, &mut player, &mut survival, &mut blasted);
+                    });
+                    blasted.clear();
+                    block.measure(|| ticks.tick(&mut world, [spawn[0], spawn[2]], 0));
+                    ticks.output().dirty.clear();
+                });
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        println!(
+            "view {view} seed {seed} time {time}: {} ticks, {} mobs",
+            tick.wall.len(),
+            mobs.len()
+        );
+        println!("{}", intake.line("intake"));
+        println!("{}", tick.line("tick"));
+        println!("{}", mob.line("mob tick"));
+        println!("{}", block.line("block tick"));
+    }
+
+    #[test]
+    #[ignore = "measurement, run with --release --ignored --nocapture"]
     fn walk_back_frame_times() {
         let view: u8 = std::env::var("MAKO_LOAD_VIEW")
             .ok()
