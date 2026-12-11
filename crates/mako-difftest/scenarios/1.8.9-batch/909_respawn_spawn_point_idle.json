@@ -1,0 +1,67 @@
+{
+  "name": "respawn_spawn_point_idle",
+  "allow_death": true,
+  "start": {
+    "x": 0.5,
+    "y": 4,
+    "z": 0.5,
+    "yaw": 0,
+    "pitch": 0
+  },
+  "wire": true,
+  "blocks": [
+    {
+      "from": [
+        -8,
+        3,
+        -8
+      ],
+      "to": [
+        8,
+        3,
+        60
+      ],
+      "id": 1,
+      "meta": 0
+    }
+  ],
+  "steps": [
+    {
+      "ticks": 4,
+      "keys": ""
+    },
+    {
+      "ticks": 30,
+      "keys": ""
+    },
+    {
+      "ticks": 6,
+      "keys": ""
+    }
+  ],
+  "events": [
+    {
+      "tick": 5,
+      "spawn_point": [
+        20,
+        10,
+        -5
+      ]
+    },
+    {
+      "tick": 10,
+      "server_respawn": 0
+    },
+    {
+      "tick": 20,
+      "teleport": {
+        "x": 0.5,
+        "y": 4.0,
+        "z": 20.5,
+        "yaw": 0.0,
+        "pitch": 0.0,
+        "flags": 0
+      }
+    }
+  ]
+}

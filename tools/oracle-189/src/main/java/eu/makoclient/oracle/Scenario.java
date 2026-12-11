@@ -95,6 +95,8 @@ final class Scenario {
 		Blast explosion;
 		@SerializedName("server_respawn")
 		Integer serverRespawn;
+		@SerializedName("spawn_point")
+		int[] spawnPoint;
 		@SerializedName("server_flags")
 		Integer serverFlags;
 		@SerializedName("server_speed")

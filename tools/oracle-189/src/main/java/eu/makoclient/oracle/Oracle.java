@@ -88,6 +88,7 @@ import net.minecraft.network.packet.c2s.play.PlayerInputC2SPacket;
 import net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket;
 import net.minecraft.network.packet.c2s.play.UpdatePlayerAbilitiesC2SPacket;
 import net.minecraft.network.packet.s2c.play.BlockUpdateS2CPacket;
+import net.minecraft.network.packet.s2c.play.PlayerSpawnPositionS2CPacket;
 import net.minecraft.network.packet.s2c.play.ChatMessageS2CPacket;
 import net.minecraft.network.packet.s2c.play.ChunkDeltaUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.CloseScreenS2CPacket;
@@ -903,6 +904,18 @@ public final class Oracle {
 			if (event.clientEffect != null) {
 				Scenario.Effect effect = event.clientEffect;
 				mc.player.addStatusEffect(new StatusEffectInstance(effect.id, effect.duration, effect.amplifier, false, false));
+			}
+			if (event.spawnPoint != null) {
+				int[] at = event.spawnPoint;
+				PacketByteBuf buf = new PacketByteBuf(Unpooled.buffer());
+				buf.writeLong(((long) (at[0] & 0x3FFFFFF) << 38) | ((long) (at[1] & 0xFFF) << 26) | (at[2] & 0x3FFFFFF));
+				PlayerSpawnPositionS2CPacket packet = new PlayerSpawnPositionS2CPacket();
+				try {
+					packet.read(buf);
+				} catch (IOException e) {
+					throw new IllegalStateException(e);
+				}
+				packet.apply(mc.getNetworkHandler());
 			}
 			if (event.serverRespawn != null) {
 				PacketByteBuf buf = new PacketByteBuf(Unpooled.buffer());
