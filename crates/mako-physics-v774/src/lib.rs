@@ -22,7 +22,7 @@ pub use combat::{
     evaluate_attack, mace_smash_bonus, pick_entity, shield_blocks, spear_kinetic_bonus,
 };
 pub use dig::{DigBlock, DigState, destroy_progress};
-pub use interact::{InteractionPacket, Interactor};
+pub use interact::{InteractionPacket, Interactor, OFF_HAND};
 pub use item_use::{ItemCooldowns, ItemUser, UseAction, UseContext, UseEffects, UseKey};
 pub use math::view_vector;
 pub use player::{Input, MovePacket, Player, SentState, TickOutput, movement_flags};
