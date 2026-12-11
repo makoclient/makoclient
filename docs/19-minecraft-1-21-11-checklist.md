@@ -13,7 +13,7 @@ First filled in on 2026-12-10 from main at #229.
 | Area | 1.8.9 | 1.21.11 |
 | --- | --- | --- |
 | 1. Movement and physics | 96 % | 44 % |
-| 2. Combat | 86 % | 50 % |
+| 2. Combat | 86 % | 53 % |
 | 3. World and blocks | 65 % | 58 % |
 | 4. Entities | 97 % | 50 % |
 | 5. Inventory and items | 82 % | 50 % |
@@ -62,10 +62,10 @@ Update the score when a row changes.
 | **1.9+** Off hand: swap (F), use from the off hand (done, `offhand_sword`), off-hand item drawn | 🟡 | trace (`1.21.11-shield`) | |
 | Block placement on a face (sequence, cursor, inside-player check) | 🟡 | | |
 | Directional placement (stairs, slabs, logs, doors, beds) | 🟡 | | |
-| Right click on entities | ⬜ | | |
+| Right click on entities: Interact At then Interact for each hand, then the held item; armor stand takes Interact At, villager and wandering trader take Interact and swing (done); other types that act on the client (boats, minecarts, horses, item frames) are treated as doing nothing until traced | 🟡 | trace (`1.21.11-interact`) | |
 | Right click on blocks with an action (doors, buttons, levers) | 🟡 | | |
 | Hurt animation, red flash, damage tilt | 🟡 | | |
-| Critical and enchanted hit particles (Animate action 4 and 5 and the Particle packet; the burst numbers are from the 1.8.9 system, not checked against a 1.21.11 trace) | 🟡 | | |
+| Critical and enchanted hit particles (Animate action 4 and 5 and the Particle packet; the burst numbers are from the 1.8.9 system, not checked against a 1.21.11 trace). The client spawns none on its own hits (`crit_particles`) | 🟡 | | |
 | Projectiles: arrows, snowballs, pearls, tridents | ⬜ | | |
 
 ## 3. World and blocks

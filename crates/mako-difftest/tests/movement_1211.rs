@@ -20,13 +20,14 @@ const TRACE_HINT: &str = "record it with tools/oracle-1211 (see docs/17-minecraf
 /// Scenario sets replayed here: movement, combat (attack clicks, slot changes, knockback) and
 /// item use while moving (eat, drink, bow, crossbow, shield, spyglass, trident), and effects
 /// (speed, slowness, jump boost, levitation, slow falling, blindness), and shields (raise
-/// delay, off hand, blocked and unblocked hits, axe cooldown).
-const SETS: [&str; 5] = [
+/// delay, off hand, blocked and unblocked hits, axe cooldown), and right clicks on entities.
+const SETS: [&str; 6] = [
     "1.21.11",
     "1.21.11-combat",
     "1.21.11-use",
     "1.21.11-effects",
     "1.21.11-shield",
+    "1.21.11-interact",
 ];
 
 /// Ticks a shield needs to be held before it blocks (`blocks_attacks` block delay 0.25 s).
@@ -840,12 +841,15 @@ impl Combat {
                     self.use_on_entity(target, [held, offhand], step.input.shift, context, player);
                     return;
                 }
-                self.sent.push("use".to_string());
                 // Main hand first; the off hand gets its own Use Item when the main hand
-                // item did not start (`offhand_sword`).
-                if !self.try_start(held.as_deref(), context, player)
-                    && let Some(offhand) = self.offhand.clone()
-                {
+                // item did not start (`offhand_sword`). Empty hands send nothing (`boat`).
+                if let Some(held) = held {
+                    self.sent.push("use".to_string());
+                    if self.try_start(Some(held.as_str()), context, player) {
+                        return;
+                    }
+                }
+                if let Some(offhand) = self.offhand.clone() {
                     self.sent.push("use".to_string());
                     self.try_start(Some(offhand.as_str()), context, player);
                 }

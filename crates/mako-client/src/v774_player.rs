@@ -934,7 +934,13 @@ impl LocalPlayer {
             self.use_on_entity(world, target, out);
             return;
         }
-        let mut packets = self.interactor.press_use(hit.as_ref(), yaw, pitch);
+        // An empty hand sends no Use Item (`boat`: a miss with empty hands sends nothing).
+        let main_empty = self.held.is_empty();
+        let mut packets = if hit.is_none() && main_empty {
+            Vec::new()
+        } else {
+            self.interactor.press_use(hit.as_ref(), yaw, pitch)
+        };
         let action = self.held_use.action;
         let offhand_action = self.offhand_use.action;
         if let Some(hit) = &hit {
@@ -943,7 +949,9 @@ impl LocalPlayer {
                 self.interact(packets, out);
                 return;
             }
-            packets.extend(self.interactor.press_use(None, yaw, pitch));
+            if !main_empty {
+                packets.extend(self.interactor.press_use(None, yaw, pitch));
+            }
         }
         self.interact(packets, out);
         let context = UseContext {
