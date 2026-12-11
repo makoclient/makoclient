@@ -53,7 +53,7 @@ Update the score when a row changes.
 | --- | --- | --- | --- |
 | Pick target under crosshair (entity interaction range attribute, creative +2, blocks in front) | ✅ | trace (`reach_*`) | |
 | Attack packet and arm swing in vanilla order, miss swing, hold does not repeat | ✅ | trace (`cd_*`) | |
-| **1.9+** Attack cooldown: charge, reset on attack, miss and held item change (done); indicator and sweep not yet | 🟡 | trace (`cd_*`) | |
+| **1.9+** Attack cooldown: charge, reset on attack, miss and held item change; attack indicator under the crosshair or next to the hotbar (`attackIndicator` option, full sprite on a living target); sweep damage, particle and sound come from the server | ✅ | trace (`cd_*`) | |
 | Mobs and objects as targets with real hitbox sizes (baby and `scale` sizes not yet) | 🟡 | trace (`reach_mob_*`) | |
 | Block digging on left click | 🟡 | | |
 | Right click use in the air (use packet with sequence, release) | 🟡 | | |

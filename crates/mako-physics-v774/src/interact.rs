@@ -81,6 +81,11 @@ impl Interactor {
         self.cooldown.strength_scale(partial_ticks)
     }
 
+    /// Ticks a full attack charge takes with the current attack speed.
+    pub fn attack_period(&self) -> f32 {
+        self.cooldown.period_ticks()
+    }
+
     pub fn selected_slot(&self) -> i16 {
         self.selected_slot
     }

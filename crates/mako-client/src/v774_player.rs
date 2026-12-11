@@ -49,6 +49,7 @@ const METADATA_FROZEN_TICKS: u8 = 7;
 const METADATA_ADDITIONAL_HEARTS: u8 = 17;
 /// Living entity flags; bit 0 is "hand active" (an item in use).
 const METADATA_LIVING_FLAGS: u8 = 8;
+const ATTACK_READY_MIN_PERIOD: f32 = 5.0;
 /// Id of the movement speed modifier vanilla adds while sprinting.
 const SPRINTING_MODIFIER: &str = "minecraft:sprinting";
 const LIVING_FLAG_HAND_ACTIVE: u8 = 0x01;
@@ -863,6 +864,30 @@ impl LocalPlayer {
             self.player.slow_after_hit();
         }
         self.interact(packets, out);
+    }
+
+    /// The attack charge the attack indicator shows.
+    pub fn attack_strength(&self) -> f32 {
+        self.interactor.attack_strength(0.0)
+    }
+
+    /// The fully charged indicator: the charge is full, it takes more than 5 ticks, and the
+    /// crosshair is on an entity that `is_living` accepts.
+    pub fn attack_ready(
+        &self,
+        world: &impl CollisionWorld,
+        targets: impl IntoIterator<Item = PickTarget>,
+        is_living: impl Fn(i32) -> bool,
+    ) -> bool {
+        if !self.positioned
+            || self.attack_strength() < 1.0
+            || self.interactor.attack_period() <= ATTACK_READY_MIN_PERIOD
+        {
+            return false;
+        }
+        let hit = self.crosshair_hit(world);
+        self.crosshair_entity(hit.as_ref(), targets)
+            .is_some_and(|entity| is_living(entity.id))
     }
 
     fn eye_array(&self) -> [f64; 3] {
