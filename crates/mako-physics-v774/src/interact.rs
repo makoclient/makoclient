@@ -4,7 +4,7 @@ use mako_protocol::v774::entities::serverbound::{
 use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::play::serverbound::{SetHeldSlot, SwingArm};
 
-use crate::combat::{AttackCooldown, EntityHit};
+use crate::combat::{AttackCooldown, EntityHit, EntityUse};
 use crate::dig::DESTROY_DELAY_TICKS;
 use crate::raycast::{BlockHit, Direction};
 
@@ -205,6 +205,42 @@ impl Interactor {
         self.destroy_delay = DESTROY_DELAY_TICKS;
         let stop = self.action(ACTION_STOP_DESTROY, pos, face);
         vec![self.swing(), stop]
+    }
+
+    /// A right click on an entity with `hand`: Interact At with the hit point relative to the
+    /// entity's feet, then Interact unless that consumed the click, then a swing for entities
+    /// that swing. The bool is true when the click was consumed and the item is not used.
+    pub fn use_on_entity(
+        &self,
+        hand: i32,
+        target: i32,
+        location: [f32; 3],
+        sneaking: bool,
+        kind: EntityUse,
+    ) -> (Vec<InteractionPacket>, bool) {
+        let mut packets = vec![InteractionPacket::Attack(Interact {
+            target,
+            kind: InteractKind::InteractAt {
+                x: location[0],
+                y: location[1],
+                z: location[2],
+                hand,
+            },
+            sneaking,
+        })];
+        if kind == EntityUse::ConsumeAt {
+            return (packets, true);
+        }
+        packets.push(InteractionPacket::Attack(Interact {
+            target,
+            kind: InteractKind::Interact { hand },
+            sneaking,
+        }));
+        if kind == EntityUse::ConsumeSwing {
+            packets.push(InteractionPacket::Swing(SwingArm { hand }));
+            return (packets, true);
+        }
+        (packets, false)
     }
 
     pub fn release_attack(&mut self) -> Vec<InteractionPacket> {
