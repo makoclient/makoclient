@@ -6,6 +6,14 @@ name: Worldgen oracle
 # are never committed; only the per-section hash files may be.
 
 on:
+  # Manual runs need this file on main; until then, pushes to worldgen branches run it with the defaults.
+  push:
+    branches: ['feat/vanilla-worldgen*']
+    paths:
+      - 'crates/mako-integrated-server/src/v774/worldgen/**'
+      - 'crates/mako-difftest/tests/worldgen_1211.rs'
+      - 'tools/worldgen-oracle/**'
+      - '.github/workflows/worldgen-oracle.yml'
   workflow_dispatch:
     inputs:
       seeds:
@@ -45,9 +53,9 @@ jobs:
           java-version: '21'
       - name: Golden worlds from the vanilla server
         env:
-          SEEDS: ${{ inputs.seeds }}
-          STAGE: ${{ inputs.stage }}
-          RADIUS: ${{ inputs.radius }}
+          SEEDS: ${{ inputs.seeds || '0 1 -1 mako 7489375462958107353' }}
+          STAGE: ${{ inputs.stage || 'S0' }}
+          RADIUS: ${{ inputs.radius || '8' }}
         run: |
           set -euo pipefail
           case "$RADIUS" in ''|*[!0-9]*) echo "radius must be a number"; exit 1 ;; esac
@@ -58,7 +66,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: worldgen-golden-${{ inputs.stage }}-${{ github.run_id }}
+          name: worldgen-golden-${{ inputs.stage || 'S0' }}-${{ github.run_id }}
           path: golden/
           retention-days: 7
       - uses: dtolnay/rust-toolchain@stable
@@ -67,13 +75,13 @@ jobs:
         env:
           MAKO_WORLDGEN_JAR: ${{ runner.temp }}/wg/client-1.21.11.jar
           MAKO_WORLDGEN_GOLDEN: ${{ github.workspace }}/golden
-          MAKO_WORLDGEN_BLEND: ${{ inputs.blend }}
+          MAKO_WORLDGEN_BLEND: ${{ inputs.blend || 'all' }}
           MAKO_WORLDGEN_REPORT: ${{ github.workspace }}/golden/report.txt
         run: cargo test --release -p mako-difftest --test worldgen_1211 -- --nocapture
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: worldgen-report-${{ inputs.stage }}-${{ github.run_id }}
+          name: worldgen-report-${{ inputs.stage || 'S0' }}-${{ github.run_id }}
           path: |
             golden/report.txt
             golden/*.hashes
