@@ -84,11 +84,13 @@ pub enum SprintState {
     Sneaking,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PotionLine {
     pub id: u8,
     pub amplifier: i8,
     pub ticks: i32,
+    /// An 18x18 icon in the UI atlas that replaces the 1.8.9 one (1.21.11).
+    pub sprite: Option<[f32; 4]>,
 }
 
 #[derive(Clone, Copy)]
@@ -190,11 +192,13 @@ const SAMPLE_POTIONS: [PotionLine; 2] = [
         id: 1,
         amplifier: 1,
         ticks: 1800,
+        sprite: None,
     },
     PotionLine {
         id: 12,
         amplifier: 0,
         ticks: 3600,
+        sprite: None,
     },
 ];
 
@@ -1132,7 +1136,9 @@ fn potions(config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> Option<()> 
             continue;
         };
         let x = if icons { 21.0 } else { 0.0 };
-        if icons && let Some(icon) = kind.icon {
+        if icons && let Some(src) = line.sprite {
+            p.sprite(0.0, y, 18.0, src);
+        } else if icons && let Some(icon) = kind.icon {
             let src = [
                 (GUI_INVENTORY.x + u32::from(icon % 8) * 18) as f32,
                 (GUI_INVENTORY.y + 198 + u32::from(icon / 8) * 18) as f32,

@@ -1604,6 +1604,7 @@ impl Game {
                     saturation: Some(self.local.vitals().saturation),
                 };
                 if debug_snapshot.is_none() {
+                    self.mod_hud.update_potions(self.local.status_effects());
                     self.mod_hud.draw(ui, &mod_input, now);
                 }
                 let lang = self.chat.lang();

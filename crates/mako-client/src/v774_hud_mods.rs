@@ -18,13 +18,15 @@ use mako_world::Inventory;
 
 use crate::chat::Translations;
 use crate::font::BitmapFont;
-use crate::hud_mods::{self, HudFrame, Keys, SprintState};
+use crate::hud_mods::{self, HudFrame, Keys, PotionLine, SprintState};
 use crate::items::ItemIcons;
 use crate::mods::Mods;
+use crate::v774_hud::{effect_icon, effect_src};
+use crate::v774_player::ActiveEffect;
 use crate::widgets::Rect;
 
 /// The widgets that work from 1.21.11 data.
-pub const SUPPORTED: [&str; 14] = [
+pub const SUPPORTED: [&str; 15] = [
     mako_mods::KEYSTROKES,
     mako_mods::CPS,
     mako_mods::FPS,
@@ -39,7 +41,64 @@ pub const SUPPORTED: [&str; 14] = [
     mako_mods::SERVER_ADDRESS,
     mako_mods::MEMORY,
     mako_mods::SPEEDOMETER,
+    mako_mods::POTION_STATUS,
 ];
+
+/// The effects the potion widget can name, in 1.8.9 id order (Minecraft
+/// Wiki, Status effect: Java Edition IDs). Newer effects are left out until
+/// the widget has 1.21.11 names.
+const LEGACY_EFFECTS: [&str; 23] = [
+    "speed",
+    "slowness",
+    "haste",
+    "mining_fatigue",
+    "strength",
+    "instant_health",
+    "instant_damage",
+    "jump_boost",
+    "nausea",
+    "regeneration",
+    "resistance",
+    "fire_resistance",
+    "water_breathing",
+    "invisibility",
+    "blindness",
+    "night_vision",
+    "hunger",
+    "weakness",
+    "poison",
+    "wither",
+    "health_boost",
+    "absorption",
+    "saturation",
+];
+const ENDLESS_TICKS: i32 = 32767;
+
+/// The potion widget's lines from the player's effects, with the 1.21.11
+/// effect icons.
+pub fn potion_lines<'a>(
+    effects: impl Iterator<Item = (&'a str, ActiveEffect)>,
+    out: &mut Vec<PotionLine>,
+) {
+    out.clear();
+    for (name, effect) in effects {
+        let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        let Some(index) = LEGACY_EFFECTS.iter().position(|known| *known == short) else {
+            continue;
+        };
+        let sprite = effect_icon(short).map(|(icon, _)| effect_src(icon));
+        out.push(PotionLine {
+            id: index as u8 + 1,
+            amplifier: effect.amplifier.clamp(0, i32::from(i8::MAX)) as i8,
+            ticks: if effect.duration < 0 {
+                ENDLESS_TICKS
+            } else {
+                effect.duration.min(ENDLESS_TICKS)
+            },
+            sprite,
+        });
+    }
+}
 
 const MODERN_REGISTER: &str = "minecraft:register";
 
@@ -73,6 +132,7 @@ pub struct ModHud {
     started: Instant,
     attack_held: bool,
     use_held: bool,
+    potions: Vec<PotionLine>,
 }
 
 fn empty_items() -> ItemIcons {
@@ -102,6 +162,7 @@ impl ModHud {
             started: now,
             attack_held: false,
             use_held: false,
+            potions: Vec::new(),
         }
     }
 
@@ -164,6 +225,15 @@ impl ModHud {
         self.release();
     }
 
+    /// Refreshes the potion widget's lines when it is on.
+    pub fn update_potions<'a>(&mut self, effects: impl Iterator<Item = (&'a str, ActiveEffect)>) {
+        if self.mods.active(mako_mods::POTION_STATUS) {
+            potion_lines(effects, &mut self.potions);
+        } else {
+            self.potions.clear();
+        }
+    }
+
     pub fn wants_ping(&self) -> bool {
         self.mods.active(mako_mods::PING)
     }
@@ -202,7 +272,7 @@ impl ModHud {
             yaw: input.yaw,
             sprint: input.sprint,
             sneak_toggled: input.sneak_toggled,
-            potions: &[],
+            potions: &self.potions,
             block: None,
             packs: &[],
             server_pack: None,
@@ -244,7 +314,6 @@ mod tests {
     fn item_and_server_widgets_stay_off() {
         for id in [
             mako_mods::ARMOR_STATUS,
-            mako_mods::POTION_STATUS,
             mako_mods::ITEM_COUNTER,
             mako_mods::BLOCK_INFO,
             mako_mods::INVENTORY_HUD,
@@ -299,6 +368,34 @@ mod tests {
         assert!(hud.mods.reason(mako_mods::CPS).is_some());
         hud.leave_server();
         assert!(hud.mods.reason(mako_mods::CPS).is_none());
+    }
+
+    #[test]
+    fn effects_become_widget_lines_with_their_1_21_11_icons() {
+        let effect = |amplifier, duration| ActiveEffect {
+            amplifier,
+            duration,
+            ambient: false,
+            show_icon: true,
+        };
+        let mut lines = Vec::new();
+        potion_lines(
+            [
+                ("minecraft:speed", effect(1, 600)),
+                ("minecraft:slow_falling", effect(0, 600)),
+                ("minecraft:fire_resistance", effect(0, -1)),
+            ]
+            .into_iter(),
+            &mut lines,
+        );
+        assert_eq!(lines.len(), 2);
+        assert_eq!(
+            (lines[0].id, lines[0].amplifier, lines[0].ticks),
+            (1, 1, 600)
+        );
+        assert_eq!(lines[1].id, 12);
+        assert_eq!(lines[1].ticks, ENDLESS_TICKS);
+        assert!(lines.iter().all(|line| line.sprite.is_some()));
     }
 
     #[test]
