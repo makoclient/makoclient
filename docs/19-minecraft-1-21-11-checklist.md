@@ -196,8 +196,8 @@ Update the score when a row changes.
 | --- | --- | --- | --- |
 | Fullscreen | ✅ | | |
 | Mouse: raw input, sensitivity, invert | ✅ | | |
-| FPS limit and VSync from the options | ⬜ | | |
-| Inactivity FPS | ⬜ | | |
+| FPS limit and VSync from the options | ✅ | | |
+| Inactivity FPS ("Reduce FPS when": minimized 10 FPS; AFK 30 FPS after a minute, 10 after ten) | ✅ | unit test | |
 | Screenshots | ✅ | | |
 | Crash handler and log file | 🟡 | | |
 | Offered in release launcher builds (today Dev builds only) | ⬜ | | |
