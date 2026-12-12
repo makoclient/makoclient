@@ -1,0 +1,40 @@
+{
+ "name": "push_player_same_spot",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    30
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "entities": [
+  {
+   "type": "player",
+   "x": 0.5,
+   "y": 4,
+   "z": 0.5
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": ""
+  }
+ ],
+ "record_targets": true
+}

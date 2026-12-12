@@ -1275,6 +1275,7 @@ impl Game {
         };
         let collider =
             WorldCollider::new(&self.world, &self.assets.registry).with_table(&self.assets.physics);
+        self.local.gather_pushers(&self.world, &self.player.name);
         self.local.advance(dt, input, &collider, &mut self.outgoing);
         let broken =
             v774_particles::broken_blocks(&self.outgoing, self.local.dig_progress().is_some());

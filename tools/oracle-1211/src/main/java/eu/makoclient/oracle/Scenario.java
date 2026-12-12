@@ -19,6 +19,9 @@ final class Scenario {
 	boolean riptide;
 	boolean swim;
 	boolean combat;
+	/** Writes the position and motion of every scenario entity each tick. */
+	@SerializedName("record_targets")
+	boolean recordTargets;
 	@SerializedName("held_state")
 	boolean heldState;
 	int selected;

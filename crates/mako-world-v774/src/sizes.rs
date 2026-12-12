@@ -189,9 +189,48 @@ pub fn entity_size(name: &str) -> Option<EntitySize> {
         .map(|index| SIZES[index].1)
 }
 
+/// Whether an entity of this type pushes the player when their boxes
+/// overlap: mobs, players, boats and minecarts. Items, orbs, projectiles,
+/// hanging entities and armour stands do not (armour stands checked in the
+/// `1.21.11-push` recordings).
+pub fn pushes_player(name: &str) -> bool {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    if matches!(
+        short,
+        "armor_stand"
+            | "end_crystal"
+            | "fireball"
+            | "glow_item_frame"
+            | "interaction"
+            | "item_frame"
+            | "leash_knot"
+            | "painting"
+            | "shulker_bullet"
+    ) {
+        return false;
+    }
+    entity_size(short).is_some_and(|size| size.pickable)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobs_players_and_vehicles_push_but_items_and_stands_do_not() {
+        for name in [
+            "minecraft:player",
+            "zombie",
+            "chicken",
+            "oak_boat",
+            "minecart",
+        ] {
+            assert!(pushes_player(name), "{name}");
+        }
+        for name in ["armor_stand", "item", "experience_orb", "arrow", "painting"] {
+            assert!(!pushes_player(name), "{name}");
+        }
+    }
 
     #[test]
     fn table_is_sorted_for_the_binary_search() {

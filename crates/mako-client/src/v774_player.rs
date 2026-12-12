@@ -6,7 +6,7 @@ use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{
     Aabb, BlockHit, BlockKind, CollisionWorld, EntityHit, EntityUse, Input, InteractionPacket,
     Interactor, ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND, PickTarget, Player,
-    UseAction, UseContext, UseKey, WorldCollider, attack_knocks_back, entity_hit_point,
+    Pusher, UseAction, UseContext, UseKey, WorldCollider, attack_knocks_back, entity_hit_point,
     movement_flags, pick_entity, raycast_block, view_vector,
 };
 use mako_protocol::v774::PlaySender;
@@ -25,8 +25,8 @@ use mako_protocol::v774::play::serverbound::{
 use mako_protocol::v774::session::PlayEvent;
 use mako_protocol::v774::slot::{DataComponent, Slot};
 use mako_world_v774::{
-    AttributeInstance, ItemRegistry, RegistryLookups, ReportNames, Tool,
-    player_inventory_slot_to_menu_index,
+    AttributeInstance, ItemRegistry, RegistryLookups, ReportNames, Team, Tool, World,
+    player_inventory_slot_to_menu_index, sizes,
 };
 use rustc_hash::FxHashMap;
 
@@ -274,9 +274,88 @@ pub struct LocalPlayer {
     frozen_ticks: i32,
     eyes_in_water: bool,
     status: BTreeMap<i32, ActiveEffect>,
+    /// Entities close enough to push the player, gathered once a frame.
+    pushers: Vec<Pusher>,
+}
+
+/// Entities further than this on x or z cannot reach the player's box.
+const PUSH_REACH: f64 = 4.0;
+const GAME_MODE_SPECTATOR: i8 = 3;
+const PLAYER_SPECTATOR: i32 = 3;
+const LIVING_HEALTH: u8 = 9;
+// Team collision rules in protocol order (Minecraft Wiki, Scoreboard: collisionRule).
+const COLLISION_NEVER: i32 = 1;
+const PUSH_OTHER_TEAMS: i32 = 2;
+const PUSH_OWN_TEAM: i32 = 3;
+
+/// Whether two players on `mine` and `theirs` push each other: either team's
+/// rule can forbid it.
+pub fn teams_collide(mine: Option<&Team>, theirs: Option<&Team>) -> bool {
+    let same = matches!((mine, theirs), (Some(a), Some(b)) if a.name == b.name);
+    [mine, theirs].into_iter().flatten().all(|team| {
+        !matches!(
+            (team.collision_rule, same),
+            (COLLISION_NEVER, _) | (PUSH_OTHER_TEAMS, true) | (PUSH_OWN_TEAM, false)
+        )
+    })
 }
 
 impl LocalPlayer {
+    /// Collects the entities that push the player this frame: living mobs,
+    /// players outside spectator mode whose teams collide, boats and
+    /// minecarts, near the player. Nothing pushes a spectator or a rider.
+    pub fn gather_pushers(&mut self, world: &World, local_name: &str) {
+        self.pushers.clear();
+        if self.game_mode == GAME_MODE_SPECTATOR || !self.positioned {
+            return;
+        }
+        let [px, _, pz] = self.player.position;
+        let board = &world.ui.scoreboard;
+        let mut mine = None;
+        for entity in world.entities.iter() {
+            if entity.passengers.contains(&self.entity_id) {
+                self.pushers.clear();
+                return;
+            }
+            let [x, y, z] = entity.position;
+            if entity.id == self.entity_id
+                || (x - px).abs() > PUSH_REACH
+                || (z - pz).abs() > PUSH_REACH
+            {
+                continue;
+            }
+            let Some(name) = world.registries.entity_type_name(entity.kind) else {
+                continue;
+            };
+            if !sizes::pushes_player(name) {
+                continue;
+            }
+            let Some(size) = sizes::entity_size(name) else {
+                continue;
+            };
+            if matches!(entity.metadata.get(&LIVING_HEALTH), Some(EntityDataValue::Float(h)) if *h <= 0.0)
+            {
+                continue;
+            }
+            if name == "minecraft:player"
+                && let Some(info) = world.players.get(entity.uuid)
+            {
+                if info.game_mode == PLAYER_SPECTATOR {
+                    continue;
+                }
+                let mine = *mine.get_or_insert_with(|| board.team_of(local_name));
+                if !teams_collide(mine, board.team_of(&info.name)) {
+                    continue;
+                }
+            }
+            self.pushers.push(Pusher {
+                x,
+                z,
+                bounds: Aabb::from_feet(x, y, z, size.width, size.height),
+            });
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             entity_id: -1,
@@ -313,6 +392,7 @@ impl LocalPlayer {
             frozen_ticks: 0,
             eyes_in_water: false,
             status: BTreeMap::new(),
+            pushers: Vec::new(),
         }
     }
 
@@ -1176,7 +1256,7 @@ impl LocalPlayer {
         self.expire_effects();
         self.previous = self.player.position;
         self.update_flight(input, out);
-        let tick = self.player.tick(input, world);
+        let tick = self.player.tick_pushed(input, world, &self.pushers);
         self.item_user.tick();
         self.cooldowns.tick();
         self.interactor.tick_attack();
@@ -1265,6 +1345,37 @@ pub(crate) fn pick_targets(
 mod tests {
     use mako_physics_v774::{Aabb, BlockPhysics, Direction};
     use mako_protocol::v774::play::BlockPos;
+
+    fn team(name: &str, rule: i32) -> Team {
+        Team {
+            name: name.to_string(),
+            display_name: mako_protocol::v774::nbt::Nbt::String(String::new()),
+            flags: 0,
+            name_tag_visibility: 0,
+            collision_rule: rule,
+            color: 0,
+            prefix: mako_protocol::v774::nbt::Nbt::String(String::new()),
+            suffix: mako_protocol::v774::nbt::Nbt::String(String::new()),
+            members: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn team_collision_rules_decide_who_pushes() {
+        let always = team("a", 0);
+        let never = team("n", COLLISION_NEVER);
+        let others = team("o", PUSH_OTHER_TEAMS);
+        let own = team("w", PUSH_OWN_TEAM);
+        assert!(teams_collide(None, None));
+        assert!(teams_collide(Some(&always), None));
+        assert!(!teams_collide(Some(&never), None));
+        assert!(!teams_collide(None, Some(&never)));
+        assert!(!teams_collide(Some(&others), Some(&others)));
+        assert!(teams_collide(Some(&others), Some(&always)));
+        assert!(teams_collide(Some(&own), Some(&own)));
+        assert!(!teams_collide(Some(&own), None));
+        assert!(!teams_collide(Some(&always), Some(&own)));
+    }
 
     use super::*;
 

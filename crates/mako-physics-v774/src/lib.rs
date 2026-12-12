@@ -26,6 +26,6 @@ pub use dig::{DigBlock, DigState, destroy_progress};
 pub use interact::{InteractionPacket, Interactor, MAIN_HAND, OFF_HAND};
 pub use item_use::{ItemCooldowns, ItemUser, UseAction, UseContext, UseEffects, UseKey};
 pub use math::view_vector;
-pub use player::{Input, MovePacket, Player, SentState, TickOutput, movement_flags};
+pub use player::{Input, MovePacket, Player, Pusher, SentState, TickOutput, movement_flags};
 pub use pose::{Dimensions, Pose};
 pub use raycast::{BlockHit, Direction, raycast_block};

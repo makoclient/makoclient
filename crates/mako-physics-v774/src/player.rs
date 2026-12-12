@@ -87,6 +87,18 @@ pub enum MovePacket {
     StatusOnly(MovePlayerStatusOnly),
 }
 
+/// An entity that pushes the player: its feet centre and its box.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pusher {
+    pub x: f64,
+    pub z: f64,
+    pub bounds: Aabb,
+}
+
+// A float 0.05 widened to double: the recordings match it to the last bit.
+const PUSH_STRENGTH: f64 = 0.05f32 as f64;
+const PUSH_MIN_OFFSET: f64 = 0.01;
+
 pub fn movement_flags(on_ground: bool, horizontal_collision: bool) -> u8 {
     let mut flags = 0u8;
     if on_ground {
@@ -204,6 +216,36 @@ impl Player {
         self.sprinting = false;
     }
 
+    /// Entity pushing, fitted to the 1.21.11 recordings in
+    /// `crates/mako-difftest/traces/1.21.11-push`: after the move, every
+    /// overlapping entity adds `0.05 * offset / sqrt(d)` to the velocity, where
+    /// `d` is the larger of the x and z offsets and the factor is capped at
+    /// `1 / sqrt(d)` once `d` is above one block. Offsets under 0.01 push
+    /// nothing; the height plays no part beyond the boxes overlapping.
+    pub fn push_apart(&mut self, pushers: &[Pusher]) {
+        if pushers.is_empty() {
+            return;
+        }
+        let bounds = self.aabb();
+        for pusher in pushers {
+            if !bounds.intersects(&pusher.bounds) {
+                continue;
+            }
+            let mut dx = self.position[0] - pusher.x;
+            let mut dz = self.position[2] - pusher.z;
+            let largest = dx.abs().max(dz.abs());
+            if largest < PUSH_MIN_OFFSET {
+                continue;
+            }
+            let root = largest.sqrt();
+            dx /= root;
+            dz /= root;
+            let scale = (1.0 / root).min(1.0);
+            self.velocity[0] += dx * scale * PUSH_STRENGTH;
+            self.velocity[2] += dz * scale * PUSH_STRENGTH;
+        }
+    }
+
     pub fn aabb(&self) -> Aabb {
         self.pose
             .aabb_at(self.position[0], self.position[1], self.position[2])
@@ -281,6 +323,17 @@ impl Player {
     }
 
     pub fn tick(&mut self, input: Input, world: &impl CollisionWorld) -> TickOutput {
+        self.tick_pushed(input, world, &[])
+    }
+
+    /// One tick with `pushers`, the entities that push the player apart when
+    /// their boxes overlap after the move (players, mobs, boats, minecarts).
+    pub fn tick_pushed(
+        &mut self,
+        input: Input,
+        world: &impl CollisionWorld,
+        pushers: &[Pusher],
+    ) -> TickOutput {
         let chunk_x = floor_double(self.position[0]) >> 4;
         let chunk_z = floor_double(self.position[2]) >> 4;
         let wire_bits = input.to_wire_bits();
@@ -375,6 +428,7 @@ impl Player {
         let pre_fall_y = self.position[1];
         let mut fall_damage = 0.0f32;
         let collided_block = self.step_travel(input, forward, strafe, world);
+        self.push_apart(pushers);
 
         // Vanilla `checkFallDamage`: on the ground the distance always resets.
         if self.on_ground {
