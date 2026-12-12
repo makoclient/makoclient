@@ -75,6 +75,7 @@ struct Params {
     view_proj: [[f32; 4]; 4],
     planes: [[f32; 4]; 6],
     eye: [f32; 4],
+    origin: [f32; 4],
     eye_chunk: [i32; 4],
     hiz: [u32; 4],
     pages: [u32; 4],
@@ -840,6 +841,8 @@ impl GpuCull {
         view_proj: &Mat4,
         planes: [[f32; 4]; 6],
         eye: Vec3,
+        origin: IVec3,
+        relative_eye: Vec3,
         render_distance: Option<u32>,
         slots: u32,
         pages: u32,
@@ -885,7 +888,8 @@ impl GpuCull {
         let mut params = Params {
             view_proj: view_proj.to_cols_array_2d(),
             planes,
-            eye: [eye.x, eye.y, eye.z, 0.0],
+            eye: [relative_eye.x, relative_eye.y, relative_eye.z, 0.0],
+            origin: [origin.x as f32, origin.y as f32, origin.z as f32, 0.0],
             eye_chunk: [
                 chunk(eye.x),
                 chunk(eye.z),
