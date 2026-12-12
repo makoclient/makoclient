@@ -2,6 +2,7 @@ struct Params {
     view_proj: mat4x4<f32>,
     planes: array<vec4<f32>, 6>,
     eye: vec4<f32>,
+    origin: vec4<f32>,
     eye_chunk: vec4<i32>,
     hiz: vec4<u32>,
     pages: vec4<u32>,
@@ -142,11 +143,11 @@ fn facing(eye: vec3<f32>, mn: vec3<f32>, mx: vec3<f32>) -> u32 {
 fn bound(slot: u32, side: u32) -> vec3<f32> {
     let word = records[slot].bounds[side];
     let local = vec3<u32>(word & 0xFFu, (word >> 8u) & 0xFFu, (word >> 16u) & 0xFFu);
-    return records[slot].min + vec3<f32>(local) - vec3<f32>(16.0);
+    return records[slot].min - params.origin.xyz + vec3<f32>(local) - vec3<f32>(16.0);
 }
 
 fn masks(slot: u32) -> vec2<u32> {
-    let mn = records[slot].min;
+    let mn = records[slot].min - params.origin.xyz;
     let eye = params.eye.xyz;
     let tight = facing(eye, bound(slot, 0u), bound(slot, 1u));
     return vec2<u32>(tight, facing(eye, mn, mn + vec3<f32>(16.0)));
