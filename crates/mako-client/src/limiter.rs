@@ -109,6 +109,39 @@ impl WindowActivity {
     }
 }
 
+const VANILLA_MINIMIZED_FPS: u32 = 10;
+const VANILLA_AFK_FPS: u32 = 30;
+const VANILLA_LONG_AFK_FPS: u32 = 10;
+const VANILLA_AFK_AFTER: Duration = Duration::from_secs(60);
+const VANILLA_LONG_AFK_AFTER: Duration = Duration::from_secs(600);
+
+/// The cap of 1.21.11's "Reduce FPS when" option (Minecraft Wiki, Options):
+/// a minimized window runs at 10 FPS; with AFK, 30 FPS after a minute without
+/// input and 10 FPS after ten.
+pub fn vanilla_inactivity_cap(afk_mode: bool, minimized: bool, idle: Duration) -> Option<u32> {
+    if minimized {
+        return Some(VANILLA_MINIMIZED_FPS);
+    }
+    if !afk_mode {
+        return None;
+    }
+    if idle >= VANILLA_LONG_AFK_AFTER {
+        Some(VANILLA_LONG_AFK_FPS)
+    } else if idle >= VANILLA_AFK_AFTER {
+        Some(VANILLA_AFK_FPS)
+    } else {
+        None
+    }
+}
+
+/// The lower of two optional caps; `None` is unlimited.
+pub fn lower_cap(a: Option<u32>, b: Option<u32>) -> Option<u32> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pacing {
     Foreground(Option<u32>),
@@ -185,6 +218,27 @@ impl FrameLimiter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vanilla_inactivity_caps_follow_the_wiki() {
+        let minute = Duration::from_secs(60);
+        assert_eq!(vanilla_inactivity_cap(false, false, minute * 30), None);
+        assert_eq!(
+            vanilla_inactivity_cap(false, true, Duration::ZERO),
+            Some(10)
+        );
+        assert_eq!(vanilla_inactivity_cap(true, true, Duration::ZERO), Some(10));
+        assert_eq!(
+            vanilla_inactivity_cap(true, false, minute - Duration::from_millis(1)),
+            None
+        );
+        assert_eq!(vanilla_inactivity_cap(true, false, minute), Some(30));
+        assert_eq!(vanilla_inactivity_cap(true, false, minute * 10), Some(10));
+        assert_eq!(lower_cap(Some(144), Some(30)), Some(30));
+        assert_eq!(lower_cap(None, Some(30)), Some(30));
+        assert_eq!(lower_cap(Some(60), None), Some(60));
+        assert_eq!(lower_cap(None, None), None);
+    }
 
     #[test]
     fn focused_menus_use_the_setting_with_a_floor_of_sixty_and_a_cap_of_120_when_unlimited() {

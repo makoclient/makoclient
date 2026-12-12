@@ -34,7 +34,7 @@ use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::game_options::{GameOptions, Particles, SmoothLighting};
 use crate::keybinds::{Action, Bind};
-use crate::limiter::FrameLimiter;
+use crate::limiter::{FrameLimiter, WindowActivity, lower_cap, vanilla_inactivity_cap};
 use crate::net::{Target, parse_uuid};
 use crate::v774_chat::{ChatFormat, ChatOverlay, chat_formats};
 use crate::v774_containers::{ContainerPacket, ContainerScreen, ContainerTextures, PlayerView};
@@ -180,6 +180,10 @@ struct Game {
     sent_information: Option<v774_settings::ClientInformation>,
     terrain: TerrainSettings,
     limiter: FrameLimiter,
+    /// Focus, occlusion and minimized state for "Reduce FPS when".
+    window_activity: WindowActivity,
+    /// The last key, click, scroll or mouse movement: AFK starts from here.
+    last_input: Instant,
     /// The locale the menus and chat translations were loaded for.
     loaded_locale: String,
 }
@@ -277,6 +281,8 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
         sent_information,
         terrain,
         limiter: FrameLimiter::default(),
+        window_activity: WindowActivity::default(),
+        last_input: Instant::now(),
         loaded_locale: locale,
     };
     game.chat
@@ -2079,6 +2085,16 @@ impl ApplicationHandler for Game {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        self.window_activity.event(&event);
+        if matches!(
+            event,
+            WindowEvent::KeyboardInput { .. }
+                | WindowEvent::MouseInput { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::CursorMoved { .. }
+        ) {
+            self.last_input = Instant::now();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
@@ -2310,6 +2326,9 @@ impl ApplicationHandler for Game {
     }
 
     fn device_event(&mut self, _: &ActiveEventLoop, _: DeviceId, event: DeviceEvent) {
+        if matches!(event, DeviceEvent::MouseMotion { .. }) && self.grabbed {
+            self.last_input = Instant::now();
+        }
         if let DeviceEvent::MouseMotion { delta } = event
             && self.grabbed
             && !self.pause.is_open()
@@ -2327,10 +2346,22 @@ impl ApplicationHandler for Game {
         let Some(gfx) = &self.gfx else {
             return;
         };
-        // The player's Max Framerate, paced like the 1.8.9 path.
+        // The player's Max Framerate, paced like the 1.8.9 path, lowered by
+        // the vanilla "Reduce FPS when" option.
+        let now = Instant::now();
+        if self.window_activity.minimized_check_due(now) {
+            self.window_activity
+                .set_minimized(gfx.window.is_minimized());
+        }
+        let afk_mode = self.options.modern.int(Setting::InactivityFpsLimit) == 1;
+        let cap = vanilla_inactivity_cap(
+            afk_mode,
+            self.window_activity.state().hidden,
+            now.saturating_duration_since(self.last_input),
+        );
         match self
             .limiter
-            .wait_until(Instant::now(), self.options.fps_limit())
+            .wait_until(now, lower_cap(self.options.fps_limit(), cap))
         {
             Some(wake) => event_loop.set_control_flow(ControlFlow::WaitUntil(wake)),
             None => {
