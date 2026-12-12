@@ -49,14 +49,14 @@ use crate::v774_hud::{
     AttackIndicator, Hud, HudInput, MENU_HOTBAR_END, MENU_HOTBAR_FIRST, SlotIcon, SpriteSheet,
     draw_inventory, inventory_slot_at, item_icon, menu_icons, slot_icon,
 };
+use crate::v774_hud_mods::{self, ModHud, ModInput};
 use crate::v774_icons::ItemIcons;
+use crate::v774_item_name;
 use crate::v774_join;
 use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
 use crate::v774_pause::{Pause, PauseAction};
 use crate::v774_player::{LocalPlayer, Outgoing, pick_targets};
-use crate::v774_hud_mods::{self, ModHud, ModInput};
-use crate::v774_item_name;
 use crate::v774_server_hud::{ServerHud, TabList, TabSource, TagScene};
 use crate::v774_settings::{self, ModernBind, Setting};
 use crate::v774_sounds::Sounds;
@@ -1531,11 +1531,8 @@ impl Game {
                 )
             });
             let held = self.world.inventory.held_item();
-            let (lookups, items, lang) = (
-                &self.world.registries,
-                &self.assets.items,
-                self.chat.lang(),
-            );
+            let (lookups, items, lang) =
+                (&self.world.registries, &self.assets.items, self.chat.lang());
             self.hud.set_held(held, || {
                 v774_item_name::display_name(held, lookups, items, lang)
             });
@@ -1999,8 +1996,12 @@ impl Game {
             self.server_hud.tab_held = pressed;
         }
         match action {
-            Action::Attack => self.mod_hud.attack(pressed && !self.freecam, Instant::now()),
-            Action::Use => self.mod_hud.use_item(pressed && !self.freecam, Instant::now()),
+            Action::Attack => self
+                .mod_hud
+                .attack(pressed && !self.freecam, Instant::now()),
+            Action::Use => self
+                .mod_hud
+                .use_item(pressed && !self.freecam, Instant::now()),
             _ => {}
         }
         if !pressed {
