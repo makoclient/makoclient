@@ -42,7 +42,7 @@ Update the score when a row changes.
 | Attributes from Update Attributes reach the physics (movement speed without the server's sprint modifier, gravity, jump strength, step height, attack speed, ranges, safe fall); `scale` does not resize the hitbox yet | 🟡 | trace (`speed_added_while_walking`) | |
 | Fall distance and damage hand-off | 🟡 | | |
 | Riding (boats, minecarts, horses) | ⬜ | | |
-| Entity pushing (walking into players and mobs) | ⬜ | | |
+| Entity pushing (players, mobs, boats, minecarts; team collision rules; spectators and riders are not pushed; baby and `scale` sizes not yet) | ✅ | trace (`1.21.11-push`) | |
 | **1.9+** Swimming, crawling and the shrunken hitbox | ⬜ | | |
 | **1.9+** Elytra gliding and firework boost | ⬜ | | |
 | **1.9+** Riptide trident | ⬜ | | |
