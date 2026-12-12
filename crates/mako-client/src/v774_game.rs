@@ -55,6 +55,7 @@ use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
 use crate::v774_pause::{Pause, PauseAction};
 use crate::v774_player::{LocalPlayer, Outgoing, pick_targets};
+use crate::v774_hud_mods::{self, ModHud, ModInput};
 use crate::v774_item_name;
 use crate::v774_server_hud::{ServerHud, TabList, TabSource, TagScene};
 use crate::v774_settings::{self, ModernBind, Setting};
@@ -78,6 +79,7 @@ const FAST_FLY_FACTOR: f32 = 4.0;
 const MESH_BUDGET: Duration = Duration::from_millis(4);
 const MAX_EVENTS_PER_FRAME: usize = 512;
 const MAX_PITCH_DEGREES: f32 = 89.0;
+const TICKS_PER_SECOND: f64 = 20.0;
 const DEFAULT_RENDER_DISTANCE: u32 = 8;
 const GAME_MODE_CREATIVE: i8 = 1;
 const PARTICLE_TICK: f32 = 0.05;
@@ -173,6 +175,8 @@ struct Game {
     particle_clock: f32,
     server_hud: ServerHud,
     ui_style: crate::ui_style::UiStyle,
+    /// Mako's HUD mods (keystrokes, CPS, FPS, coordinates).
+    mod_hud: ModHud,
     tag_style: mako_render::LabelStyle,
     /// The view distance the server sent; the renderer draws the smaller of
     /// it and the Render Distance option.
@@ -210,6 +214,7 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
     ));
     let ui_style = mods.ui;
     let tag_style = mods.nametag.map(|tag| tag.style).unwrap_or_default();
+    let mod_hud = ModHud::new(mods, Instant::now());
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut assets = assets;
@@ -273,6 +278,7 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
         particle_clock: 0.0,
         server_hud: ServerHud::default(),
         ui_style,
+        mod_hud,
         tag_style,
         server_distance: DEFAULT_RENDER_DISTANCE,
         sent_information,
@@ -608,6 +614,7 @@ impl Game {
             // Vanilla lets go of every key when a screen opens: an item in use
             // is released on the next tick.
             self.local.release_use();
+            self.mod_hud.release();
         }
         let Some(gfx) = &self.gfx else {
             return;
@@ -1549,6 +1556,41 @@ impl Game {
             }
             if !self.death.screen_open() && !self.hud_hidden {
                 self.hud.draw(ui, &input);
+                let ping = if self.singleplayer || !self.mod_hud.wants_ping() {
+                    None
+                } else {
+                    self.player
+                        .session
+                        .as_ref()
+                        .and_then(|session| parse_uuid(&session.uuid))
+                        .and_then(|uuid| self.world.players.get(uuid))
+                        .map(|info| info.latency)
+                };
+                let [x, y, z] = self.local.position();
+                let (flat, rise) = self.local.tick_motion();
+                let (attack, use_item) = self.mod_hud.held();
+                let mod_input = ModInput {
+                    fps: self.debug.frames.fps(),
+                    ping,
+                    server: (!self.singleplayer).then_some(self.target_name.as_str()),
+                    keys: self.controls.hud_keys(attack, use_item),
+                    position: (!self.freecam).then_some((x, y, z)),
+                    yaw: self.local.yaw(),
+                    sprint: v774_hud_mods::sprint_state(
+                        self.controls.sprint_toggled(),
+                        self.local.sprinting(),
+                        self.local.crouching(),
+                    ),
+                    sneak_toggled: self.controls.sneak_toggled(),
+                    speed: Some((
+                        (flat * TICKS_PER_SECOND) as f32,
+                        (rise * TICKS_PER_SECOND) as f32,
+                    )),
+                    saturation: Some(self.local.vitals().saturation),
+                };
+                if debug_snapshot.is_none() {
+                    self.mod_hud.draw(ui, &mod_input, now);
+                }
                 let lang = self.chat.lang();
                 let hud = &mut self.server_hud;
                 hud.bosses.sync(ui, &self.world.ui, lang, now);
@@ -1955,6 +1997,11 @@ impl Game {
     fn action(&mut self, action: Action, pressed: bool) {
         if action == Action::PlayerList {
             self.server_hud.tab_held = pressed;
+        }
+        match action {
+            Action::Attack => self.mod_hud.attack(pressed && !self.freecam, Instant::now()),
+            Action::Use => self.mod_hud.use_item(pressed && !self.freecam, Instant::now()),
+            _ => {}
         }
         if !pressed {
             if action == Action::Attack && !self.freecam {

@@ -173,6 +173,29 @@ impl Controls {
         }
     }
 
+    /// The keystrokes widget's keys; attack and use come from the caller.
+    pub fn hud_keys(&self, attack: bool, use_item: bool) -> crate::hud_mods::Keys {
+        crate::hud_mods::Keys {
+            forward: self.forward,
+            back: self.back,
+            left: self.left,
+            right: self.right,
+            jump: self.jump,
+            attack,
+            use_item,
+        }
+    }
+
+    /// Sprint is latched by the Toggle Sprint option.
+    pub fn sprint_toggled(&self) -> bool {
+        self.toggle_sprint && self.sprint_key
+    }
+
+    /// Sneak is latched by the Toggle Sneak option.
+    pub fn sneak_toggled(&self) -> bool {
+        self.toggle_sneak && self.sneak
+    }
+
     pub fn fast(&self) -> bool {
         self.sprint_key
     }

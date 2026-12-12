@@ -146,6 +146,7 @@ mod v774_game;
 mod v774_hand;
 mod v774_host;
 mod v774_hud;
+mod v774_hud_mods;
 mod v774_icons;
 mod v774_item_name;
 mod v774_item_use;
