@@ -383,7 +383,16 @@ pub struct Context {
     pub players: u32,
     pub chunks_loaded: u32,
     pub mesh_pending: u32,
+    pub post: u8,
 }
+
+const POST_NAMES: [(u8, &str); 5] = [
+    (mako_render::gpu::POST_MOTION_BLUR, "motion_blur"),
+    (mako_render::gpu::POST_PANORAMA, "panorama"),
+    (mako_render::gpu::POST_MENU_BLUR, "menu_blur"),
+    (mako_render::gpu::POST_HUD_BLUR, "hud_blur"),
+    (mako_render::gpu::POST_RENDER_SCALE, "render_scale"),
+];
 
 impl Context {
     fn write_json(&self, out: &mut String) {
@@ -404,6 +413,19 @@ impl Context {
             self.fps_limit,
             self.vsync,
         );
+        out.pop();
+        out.push_str(",\"post\":[");
+        let mut first = true;
+        for (bit, name) in POST_NAMES {
+            if self.post & bit != 0 {
+                if !first {
+                    out.push(',');
+                }
+                first = false;
+                let _ = write!(out, "\"{name}\"");
+            }
+        }
+        out.push_str("]}");
     }
 }
 

@@ -34,6 +34,12 @@ use crate::panorama::{self, PanoramaRenderer};
 use crate::particles::{ParticleBatch, ParticleRenderer};
 use crate::queue_gate::{Gate, GatedQueue, SPIN, Writes};
 use crate::render_scale::{self, ScaledScene};
+
+pub const POST_MOTION_BLUR: u8 = 1;
+pub const POST_PANORAMA: u8 = 2;
+pub const POST_MENU_BLUR: u8 = 4;
+pub const POST_HUD_BLUR: u8 = 8;
+pub const POST_RENDER_SCALE: u8 = 16;
 use crate::screen_overlay::{OverlayView, ScreenOverlay};
 use crate::shadows::{ShadowRenderer, Shadows};
 use crate::sky::SkyRenderer;
@@ -1772,6 +1778,27 @@ impl Renderer {
         self.gate.wait_idle();
         self.queue.flush_deferred();
         self.rebuild_scene_targets();
+    }
+
+    /// Which full-screen post passes would run this frame, as `POST_*` bits, for frame recordings.
+    pub fn post_parts(&self) -> u8 {
+        let mut parts = 0;
+        if self.motion_weight.is_some() {
+            parts |= POST_MOTION_BLUR;
+        }
+        if self.panorama_active {
+            parts |= POST_PANORAMA;
+        }
+        if self.blur_background {
+            parts |= POST_MENU_BLUR;
+        }
+        if self.blur_regions && self.ui.has_blur() {
+            parts |= POST_HUD_BLUR;
+        }
+        if self.render_scale < render_scale::FULL_PERCENT {
+            parts |= POST_RENDER_SCALE;
+        }
+        parts
     }
 
     pub fn render_scale(&self) -> u8 {
