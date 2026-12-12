@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 
 use mako_physics_v774::{
     Aabb, BlockKind, BlockPhysics, CollisionWorld, EntityUse, Input, InteractionPacket, Interactor,
-    ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND, PickTarget, Player, Pose, SentState,
-    TickOutput, UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, entity_hit_point,
-    movement_flags, pick_entity, raycast_block, shield_blocks, view_vector,
+    ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND, PickTarget, Player, Pose, Pusher,
+    SentState, TickOutput, UseAction, UseContext, UseEffects, UseKey, attack_knocks_back,
+    entity_hit_point, movement_flags, pick_entity, raycast_block, shield_blocks, view_vector,
 };
 use mako_protocol::Packet;
 use mako_protocol::v774::entities::serverbound::Interact;
@@ -20,14 +20,16 @@ const TRACE_HINT: &str = "record it with tools/oracle-1211 (see docs/17-minecraf
 /// Scenario sets replayed here: movement, combat (attack clicks, slot changes, knockback) and
 /// item use while moving (eat, drink, bow, crossbow, shield, spyglass, trident), and effects
 /// (speed, slowness, jump boost, levitation, slow falling, blindness), and shields (raise
-/// delay, off hand, blocked and unblocked hits, axe cooldown), and right clicks on entities.
-const SETS: [&str; 6] = [
+/// delay, off hand, blocked and unblocked hits, axe cooldown), right clicks on entities, and
+/// entity pushing.
+const SETS: [&str; 7] = [
     "1.21.11",
     "1.21.11-combat",
     "1.21.11-use",
     "1.21.11-effects",
     "1.21.11-shield",
     "1.21.11-interact",
+    "1.21.11-push",
 ];
 
 /// Ticks a shield needs to be held before it blocks (`blocks_attacks` block delay 0.25 s).
@@ -1036,7 +1038,8 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
             combat.before_tick(tick, &step, n == 0, &mut player, &world);
             let mut input = step.input;
             input.using_item = combat.user.is_using();
-            let out = player.tick(input, &world);
+            let pushing = pushers(&scenario, tick)?;
+            let out = player.tick_pushed(input, &world, &pushing);
             combat.after_tick(tick);
             if Some(tick) == attack_tick {
                 block_check = Some((combat.user.blocking(), player.position, player.yaw));
@@ -1064,6 +1067,47 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
         }
     }
     Ok(Vec::new())
+}
+
+fn pusher(name: &str, feet: [f64; 3]) -> Result<Option<Pusher>> {
+    if !mako_world_v774::sizes::pushes_player(name) {
+        return Ok(None);
+    }
+    let size =
+        mako_world_v774::sizes::entity_size(name).ok_or_else(|| format!("no size for {name}"))?;
+    let [x, y, z] = feet;
+    Ok(Some(Pusher {
+        x,
+        z,
+        bounds: Aabb::from_feet(x, y, z, size.width, size.height),
+    }))
+}
+
+fn entity_feet(e: &Value) -> Result<[f64; 3]> {
+    Ok([num(&e["x"])?, num(&e["y"])?, num(&e["z"])?])
+}
+
+/// The entities that push the player on `tick`: the scenario's client-side
+/// entities (they stand still) and server mobs spawned on an earlier tick.
+fn pushers(scenario: &Value, tick: usize) -> Result<Vec<Pusher>> {
+    let mut out = Vec::new();
+    for e in scenario["entities"].as_array().into_iter().flatten() {
+        let name = match e["type"].as_str().ok_or("entity type")? {
+            "player" => "minecraft:player",
+            _ => e["name"].as_str().ok_or("entity name")?,
+        };
+        out.extend(pusher(name, entity_feet(e)?)?);
+    }
+    for event in scenario["events"].as_array().into_iter().flatten() {
+        let Some(mob) = event.get("server_mob") else {
+            continue;
+        };
+        if usize::try_from(int(&event["tick"])?).is_ok_and(|at| at < tick) {
+            let name = mob["name"].as_str().ok_or("server mob name")?;
+            out.extend(pusher(name, entity_feet(mob)?)?);
+        }
+    }
+    Ok(out)
 }
 
 /// The tick of a scenario's `server_mob_attack` event, if it has one.
