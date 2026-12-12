@@ -3,6 +3,7 @@ use std::collections::HashMap;
 use mako_assets::{BlockAtlas, Blockstate, Dir, Variant, bake_variants, blockstate_path};
 use mako_world_v774::{BlockRegistry, BlockRenderClass, BlockState};
 
+use super::block_entities;
 use crate::mesher::{PASS_CUTOUT, PASS_OPAQUE, PASS_TRANSLUCENT};
 use crate::vertex::{MODEL_BIAS, MODEL_FRACTION_BITS, MODEL_NO_SHADE, POS_SCALE};
 
@@ -87,6 +88,7 @@ impl ModelSetV774 {
             states: HashMap::new(),
             baked: HashMap::new(),
             tile_map: HashMap::from([("stone".to_string(), 0u16)]),
+            entity_models: HashMap::new(),
         };
 
         for state_id in 0..registry.state_count() as u32 {
@@ -106,6 +108,10 @@ impl ModelSetV774 {
                     .find(|(k, _)| k.as_ref() == "level")
                     .map_or("0", |(_, v)| v.as_ref());
                 builder.liquid(&mut set, &entry.short_name, level)
+            } else if let Some(shape) =
+                block_entities::shape_of(&entry.short_name, &info.properties)
+            {
+                builder.entity_model(&mut set, &entry.short_name, &info.properties, shape)
             } else {
                 builder.block_model(
                     &mut set,
@@ -195,9 +201,65 @@ struct Builder {
     states: HashMap<String, Option<Blockstate>>,
     baked: HashMap<BakeKey, Option<u32>>,
     tile_map: HashMap<String, u16>,
+    entity_models: HashMap<String, u32>,
 }
 
 impl Builder {
+    /// A chest or bed, built in code because the game draws it as a block
+    /// entity.
+    fn entity_model(
+        &mut self,
+        set: &mut ModelSetV774,
+        short_name: &str,
+        properties: &[(Box<str>, Box<str>)],
+        shape: block_entities::Shape,
+    ) -> Option<u32> {
+        let key = format!("{short_name}{properties:?}");
+        if let Some(&found) = self.entity_models.get(&key) {
+            return Some(found);
+        }
+        let tile = self.tile(set, &shape.texture)?;
+        let start = set.quads.len() as u32;
+        let texture_units = block_entities::TEXTURE_SIZE / MAX_UV;
+        for quad in &shape.quads {
+            set.quads.push(V774Quad {
+                corners: quad.corners.map(|p| p.map(quantise_position)),
+                uvs: quad
+                    .uvs
+                    .map(|uv| uv.map(|v| quantise_uv(v / texture_units))),
+                tile,
+                tint_index: -1,
+                cull: NO_CULL,
+                shade: quad.direction,
+                normal: quad.direction,
+            });
+        }
+        let box_start = set.boxes.len() as u32;
+        set.boxes.extend(
+            shape
+                .boxes
+                .iter()
+                .map(|[lo, hi]| [lo.map(|v| v / BLOCK_UNITS), hi.map(|v| v / BLOCK_UNITS)]),
+        );
+        let index = set.models.len() as u32;
+        set.models.push(V774Model {
+            start,
+            len: set.quads.len() as u32 - start,
+            box_start,
+            box_len: set.boxes.len() as u32 - box_start,
+            ambient_occlusion: false,
+            pass: PASS_CUTOUT as u8,
+            occludes: false,
+            is_leaves: false,
+            is_liquid: false,
+            is_translucent: false,
+            tint_kind: TintKind::None,
+            particle: tile,
+        });
+        self.entity_models.insert(key, index);
+        Some(index)
+    }
+
     fn tile(&mut self, set: &mut ModelSetV774, name: &str) -> Option<u16> {
         if let Some(&id) = self.tile_map.get(name) {
             return Some(id);
@@ -714,6 +776,44 @@ mod tests {
         let grass = set.model(1).unwrap();
         assert_eq!(grass.pass, PASS_CUTOUT as u8);
         assert_eq!(set.quads(grass).len(), 2);
+    }
+
+    #[test]
+    fn chests_and_beds_are_built_in_code_without_any_model_file() {
+        let reg = BlockRegistry::from_blocks_report(
+            br#"{
+            "minecraft:air": {"states": [{"id": 0, "default": true}]},
+            "minecraft:chest": {"states": [
+                {"id": 1, "default": true, "properties": {"facing": "north"}},
+                {"id": 2, "properties": {"facing": "east"}}]},
+            "minecraft:red_bed": {"states": [
+                {"id": 3, "default": true, "properties": {"part": "foot"}},
+                {"id": 4, "properties": {"part": "head"}}]}
+        }"#,
+        )
+        .unwrap();
+        let set = ModelSetV774::build(&reg, &mut |_| None);
+        for state in 1..=4 {
+            let model = set.model(state).unwrap_or_else(|| panic!("state {state}"));
+            assert_eq!(model.pass, PASS_CUTOUT as u8);
+            assert!(!model.occludes);
+            assert!(!set.boxes(model).is_empty(), "{state} has an outline");
+        }
+        let chest = set.model(1).unwrap();
+        assert_eq!(set.quads(chest).len(), 18);
+        assert_eq!(set.quads(set.model(3).unwrap()).len(), 18);
+        assert_ne!(
+            set.quads(chest)[0].corners,
+            set.quads(set.model(2).unwrap())[0].corners,
+            "the facing turns the chest"
+        );
+        let names = set.textures();
+        assert!(names.iter().any(|n| n == "entity/chest/normal"));
+        assert!(names.iter().any(|n| n == "entity/bed/red"));
+        let tile = set.quads(chest)[0].tile;
+        assert_eq!(names[usize::from(tile)], "entity/chest/normal");
+        let top = set.quads(chest).iter().find(|q| q.normal == 0).unwrap();
+        assert!(top.uvs.iter().all(|uv| uv[0] <= 64 && uv[1] <= 64));
     }
 
     #[test]
