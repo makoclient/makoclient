@@ -50,6 +50,7 @@ use crate::v774_hud::{
     draw_inventory, inventory_slot_at, item_icon, menu_icons, slot_icon,
 };
 use crate::v774_icons::ItemIcons;
+use crate::v774_item_name;
 use crate::v774_join;
 use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
@@ -1521,6 +1522,12 @@ impl Game {
                     &self.assets.items,
                     &mut resolve,
                 )
+            });
+            let held = self.world.inventory.held_item();
+            let (lookups, items, lang) =
+                (&self.world.registries, &self.assets.items, self.chat.lang());
+            self.hud.set_held(held, || {
+                v774_item_name::display_name(held, lookups, items, lang)
             });
             self.hud.advance(dt, &input);
             self.death.advance(dt);

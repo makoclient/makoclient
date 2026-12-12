@@ -5,7 +5,10 @@ use mako_protocol::v774::slot::Slot;
 use mako_render::{Renderer, Ui, Weight, rgb, rgba};
 use mako_world_v774::{InventoryState, ItemRegistry, PLAYER_MENU_SLOTS, RegistryLookups};
 
+use crate::held_name::{self, HeldName};
+use crate::v774_chat::{FlatSpan, spans_width};
 use crate::v774_player::{LocalPlayer, MAX_AIR_SUPPLY};
+use crate::v774_server_hud::draw_spans;
 use crate::vitals::{Tick as VitalsTick, Vitals};
 
 const WHITE: u32 = 0xffffff;
@@ -1178,10 +1181,33 @@ const HARDCORE_HEARTS: HeartSprites = HeartSprites {
 #[derive(Default)]
 pub struct Hud {
     vitals: Vitals,
+    held: HeldName,
+    held_title: Vec<FlatSpan>,
+    held_seen: Slot,
 }
 
 impl Hud {
+    /// Called every frame with the main hand stack; `name` runs only when the
+    /// stack changed, so a frame with the same item allocates nothing.
+    pub fn set_held(&mut self, slot: &Slot, name: impl FnOnce() -> Vec<FlatSpan>) {
+        if *slot == self.held_seen {
+            return;
+        }
+        self.held_seen.clone_from(slot);
+        let spans = if slot.is_empty() { Vec::new() } else { name() };
+        if spans.is_empty() {
+            self.held_title.clear();
+            self.held.change(None);
+            return;
+        }
+        let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+        let key = u16::try_from(slot.item_id).unwrap_or(u16::MAX);
+        self.held.change(Some((key, text)));
+        self.held_title = spans;
+    }
+
     pub fn advance(&mut self, dt: f32, input: &HudInput) {
+        self.held.advance(dt);
         if !bars_visible(input.game_mode) {
             return;
         }
@@ -1227,7 +1253,18 @@ impl Hud {
             self.food(ui, width, height, input);
             self.air(ui, width, height, input);
         }
+        self.held_name(ui, width, height, input);
         self.effects(ui, width, input);
+    }
+
+    fn held_name(&self, ui: &mut Ui, width: f32, height: f32, input: &HudInput) {
+        let Some(alpha) = self.held.alpha() else {
+            return;
+        };
+        let text_width = spans_width(ui, &self.held_title);
+        let x = ((width - text_width) / 2.0).floor();
+        let y = held_name::name_top(height, bars_visible(input.game_mode));
+        draw_spans(ui, (x, y), &self.held_title, alpha, true);
     }
 
     fn experience(&self, ui: &mut Ui, width: f32, height: f32, input: &HudInput) {
