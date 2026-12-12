@@ -49,7 +49,9 @@ use crate::v774_hud::{
     AttackIndicator, Hud, HudInput, MENU_HOTBAR_END, MENU_HOTBAR_FIRST, SlotIcon, SpriteSheet,
     draw_inventory, inventory_slot_at, item_icon, menu_icons, slot_icon,
 };
+use crate::v774_hud_mods::{self, ModHud, ModInput};
 use crate::v774_icons::ItemIcons;
+use crate::v774_item_name;
 use crate::v774_join;
 use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
@@ -77,6 +79,7 @@ const FAST_FLY_FACTOR: f32 = 4.0;
 const MESH_BUDGET: Duration = Duration::from_millis(4);
 const MAX_EVENTS_PER_FRAME: usize = 512;
 const MAX_PITCH_DEGREES: f32 = 89.0;
+const TICKS_PER_SECOND: f64 = 20.0;
 const DEFAULT_RENDER_DISTANCE: u32 = 8;
 const GAME_MODE_CREATIVE: i8 = 1;
 const PARTICLE_TICK: f32 = 0.05;
@@ -172,6 +175,8 @@ struct Game {
     particle_clock: f32,
     server_hud: ServerHud,
     ui_style: crate::ui_style::UiStyle,
+    /// Mako's HUD mods (keystrokes, CPS, FPS, coordinates).
+    mod_hud: ModHud,
     tag_style: mako_render::LabelStyle,
     /// The view distance the server sent; the renderer draws the smaller of
     /// it and the Render Distance option.
@@ -209,6 +214,7 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
     ));
     let ui_style = mods.ui;
     let tag_style = mods.nametag.map(|tag| tag.style).unwrap_or_default();
+    let mod_hud = ModHud::new(mods, Instant::now());
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
     let mut assets = assets;
@@ -272,6 +278,7 @@ pub fn run(start: Start, freecam: bool) -> Result<()> {
         particle_clock: 0.0,
         server_hud: ServerHud::default(),
         ui_style,
+        mod_hud,
         tag_style,
         server_distance: DEFAULT_RENDER_DISTANCE,
         sent_information,
@@ -338,7 +345,7 @@ fn load_assets() -> Result<Assets> {
         .version(VERSION_ID)
         .with_context(|| format!("Minecraft {VERSION_ID} is not installed"))?;
     let atlas = jar
-        .block_atlas()
+        .block_atlas_with_entities()
         .context("cannot build the block texture atlas")?;
     let models = ModelSetV774::build(&registry, &mut |path| jar.read(path).ok());
     log::info!(
@@ -607,6 +614,7 @@ impl Game {
             // Vanilla lets go of every key when a screen opens: an item in use
             // is released on the next tick.
             self.local.release_use();
+            self.mod_hud.release();
         }
         let Some(gfx) = &self.gfx else {
             return;
@@ -898,6 +906,16 @@ impl Game {
                         |x, z| self.world.column(x, z).is_some(),
                     );
                 }
+            }
+            PlayEvent::PluginMessage(message) => {
+                for reply in self.mod_hud.plugin_message(&message.channel, &message.data) {
+                    self.send(&reply, "plugin message");
+                }
+                self.restyle();
+            }
+            PlayEvent::Reconfigured => {
+                self.mod_hud.leave_server();
+                self.restyle();
             }
             PlayEvent::Respawn(respawn) => {
                 self.dirty.clear();
@@ -1523,6 +1541,12 @@ impl Game {
                     &mut resolve,
                 )
             });
+            let held = self.world.inventory.held_item();
+            let (lookups, items, lang) =
+                (&self.world.registries, &self.assets.items, self.chat.lang());
+            self.hud.set_held(held, || {
+                v774_item_name::display_name(held, lookups, items, lang)
+            });
             self.hud.advance(dt, &input);
             self.death.advance(dt);
             let (width, height) = gfx.renderer.size();
@@ -1540,6 +1564,41 @@ impl Game {
             }
             if !self.death.screen_open() && !self.hud_hidden {
                 self.hud.draw(ui, &input);
+                let ping = if self.singleplayer || !self.mod_hud.wants_ping() {
+                    None
+                } else {
+                    self.player
+                        .session
+                        .as_ref()
+                        .and_then(|session| parse_uuid(&session.uuid))
+                        .and_then(|uuid| self.world.players.get(uuid))
+                        .map(|info| info.latency)
+                };
+                let [x, y, z] = self.local.position();
+                let (flat, rise) = self.local.tick_motion();
+                let (attack, use_item) = self.mod_hud.held();
+                let mod_input = ModInput {
+                    fps: self.debug.frames.fps(),
+                    ping,
+                    server: (!self.singleplayer).then_some(self.target_name.as_str()),
+                    keys: self.controls.hud_keys(attack, use_item),
+                    position: (!self.freecam).then_some((x, y, z)),
+                    yaw: self.local.yaw(),
+                    sprint: v774_hud_mods::sprint_state(
+                        self.controls.sprint_toggled(),
+                        self.local.sprinting(),
+                        self.local.crouching(),
+                    ),
+                    sneak_toggled: self.controls.sneak_toggled(),
+                    speed: Some((
+                        (flat * TICKS_PER_SECOND) as f32,
+                        (rise * TICKS_PER_SECOND) as f32,
+                    )),
+                    saturation: Some(self.local.vitals().saturation),
+                };
+                if debug_snapshot.is_none() {
+                    self.mod_hud.draw(ui, &mod_input, now);
+                }
                 let lang = self.chat.lang();
                 let hud = &mut self.server_hud;
                 hud.bosses.sync(ui, &self.world.ui, lang, now);
@@ -1785,6 +1844,13 @@ impl Game {
         self.chat.local_message(&line, now);
     }
 
+    /// The server HUD styles follow the mods the server allows.
+    fn restyle(&mut self) {
+        let mods = &self.mod_hud.mods;
+        self.ui_style = mods.ui;
+        self.tag_style = mods.nametag.map(|tag| tag.style).unwrap_or_default();
+    }
+
     fn send<P: Packet>(&self, packet: &P, what: &str) {
         if let Some(net) = &self.net
             && let Err(error) = net.sender.send(packet)
@@ -1946,6 +2012,15 @@ impl Game {
     fn action(&mut self, action: Action, pressed: bool) {
         if action == Action::PlayerList {
             self.server_hud.tab_held = pressed;
+        }
+        match action {
+            Action::Attack => self
+                .mod_hud
+                .attack(pressed && !self.freecam, Instant::now()),
+            Action::Use => self
+                .mod_hud
+                .use_item(pressed && !self.freecam, Instant::now()),
+            _ => {}
         }
         if !pressed {
             if action == Action::Attack && !self.freecam {

@@ -2656,6 +2656,32 @@ pub mod serverbound {
         }
     }
 
+    /// Custom Payload: a message on a plugin channel.
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct PluginMessage {
+        pub channel: String,
+        pub data: Vec<u8>,
+    }
+
+    impl Packet for PluginMessage {
+        const ID: i32 = 0x15;
+
+        fn encode_body(&self, out: &mut Vec<u8>) -> Result<()> {
+            write_string(out, &self.channel, MAX_STRING_CHARS)?;
+            out.extend_from_slice(&self.data);
+            Ok(())
+        }
+
+        fn decode_body<R: Read>(r: &mut R) -> Result<Self> {
+            whole_body(r, |s| {
+                Ok(Self {
+                    channel: read_string(s, MAX_STRING_CHARS)?,
+                    data: read_remaining(s, MAX_PLUGIN_MESSAGE_BYTES)?,
+                })
+            })
+        }
+    }
+
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct EditBook {
         pub hand: i32,
@@ -3682,6 +3708,14 @@ pub(crate) mod tests {
             cb::decode(&huge_plugin),
             Err(Error::ArrayTooLong { .. })
         ));
+
+        let outgoing = sb::PluginMessage {
+            channel: "mako:control".into(),
+            data: b"{\"v\":1}".to_vec(),
+        };
+        let bytes = outgoing.encode().unwrap();
+        assert_eq!(bytes[0], 0x15);
+        assert_eq!(sb::PluginMessage::decode(&bytes).unwrap(), outgoing);
 
         let response = sb::CookieResponse(CookieResponse {
             key: "mako:test".into(),

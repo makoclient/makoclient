@@ -317,7 +317,7 @@ pub struct WorldRenderer {
     stats: WorldStats,
     generation: u64,
     prepared: Option<(Mat4, Vec3, u64)>,
-    view: Option<Frustum>,
+    view: Option<(Frustum, Vec3)>,
     ranked_forward: Vec3,
     view_turns: u64,
     cull: Option<GpuCull>,
@@ -1384,7 +1384,8 @@ impl WorldRenderer {
             eye: relative.eye.extend(0.0).to_array(),
         };
         uniforms.set(Slot::World, bytemuck::bytes_of(&uniform));
-        let frustum = Frustum::from_view_proj(view_proj);
+        let frustum = Frustum::from_view_proj(&relative.view_proj);
+        let shift = relative.origin.as_vec3();
         self.culling_now = gpu_culling_for(self.gpu_culling, self.integrated, self.render_distance)
             && self.cull.as_ref().is_some_and(GpuCull::has_depth);
         if let (false, Some(cull)) = (self.culling_now, &mut self.cull) {
@@ -1394,9 +1395,11 @@ impl WorldRenderer {
             cull.prepare(
                 &self.queue,
                 uniforms,
-                view_proj,
+                &relative.view_proj,
                 frustum.planes(),
                 eye,
+                relative.origin,
+                relative.eye,
                 self.render_distance,
                 self.slots.len() as u32,
                 self.pages.len() as u32,
@@ -1411,7 +1414,7 @@ impl WorldRenderer {
             return;
         }
         self.prepared = Some(key);
-        self.view = Some(frustum);
+        self.view = Some((frustum, shift));
         if frustum.forward().dot(self.ranked_forward) < TURN_COS {
             self.ranked_forward = frustum.forward();
             self.view_turns += 1;
@@ -1436,7 +1439,7 @@ impl WorldRenderer {
                 };
                 let (lo, hi) = s.tight_box();
                 if !within_render_distance(s.pos, eye, self.render_distance)
-                    || !frustum.intersects_aabb(lo, hi)
+                    || !frustum.intersects_aabb(lo - shift, hi - shift)
                     || reached.is_some_and(|r| !r.contains(s.pos))
                 {
                     continue;
@@ -1466,7 +1469,7 @@ impl WorldRenderer {
                 (region.max_y + 1) as f32 * SECTION_EXTENT,
                 min.z + extent,
             );
-            if !frustum.intersects_aabb(min, max) {
+            if !frustum.intersects_aabb(min - shift, max - shift) {
                 continue;
             }
             for &slot in &region.slots {
@@ -1479,7 +1482,7 @@ impl WorldRenderer {
                     continue;
                 }
                 let (lo, hi) = s.tight_box();
-                if !frustum.intersects_aabb(lo, hi) {
+                if !frustum.intersects_aabb(lo - shift, hi - shift) {
                     continue;
                 }
                 if reached.is_some_and(|r| !r.contains(s.pos)) {
@@ -1772,7 +1775,7 @@ impl WorldRenderer {
     }
 
     pub fn sees(&self, pos: SectionPos) -> bool {
-        let Some(frustum) = &self.view else {
+        let Some((frustum, shift)) = &self.view else {
             return true;
         };
         let min = Vec3::new(
@@ -1780,7 +1783,7 @@ impl WorldRenderer {
             (pos.y * 16) as f32,
             (pos.z * 16) as f32,
         );
-        frustum.intersects_aabb(min, min + Vec3::splat(SECTION_EXTENT))
+        frustum.intersects_aabb(min - *shift, min + Vec3::splat(SECTION_EXTENT) - *shift)
             && !(self.occlusion_enabled && self.occlusion.known_hidden(pos))
     }
 

@@ -451,6 +451,17 @@ impl LocalPlayer {
         self.player.sprinting
     }
 
+    pub fn crouching(&self) -> bool {
+        self.player.crouching
+    }
+
+    /// Blocks moved over the last tick: horizontal, vertical.
+    pub fn tick_motion(&self) -> (f64, f64) {
+        let [x, y, z] = self.player.position;
+        let [px, py, pz] = self.previous;
+        ((x - px).hypot(z - pz), y - py)
+    }
+
     pub fn flying(&self) -> bool {
         self.player.abilities.flying
     }

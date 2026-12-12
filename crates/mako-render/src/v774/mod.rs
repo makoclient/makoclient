@@ -1,3 +1,4 @@
+pub mod block_entities;
 pub mod entities;
 pub mod hand;
 pub mod mesher;

@@ -14,15 +14,15 @@ First filled in on 2026-12-10 from main at #229.
 | --- | --- | --- |
 | 1. Movement and physics | 96 % | 44 % |
 | 2. Combat | 86 % | 56 % |
-| 3. World and blocks | 65 % | 58 % |
+| 3. World and blocks | 65 % | 62 % |
 | 4. Entities | 97 % | 50 % |
 | 5. Inventory and items | 82 % | 50 % |
-| 6. HUD | 85 % | 60 % |
+| 6. HUD | 85 % | 70 % |
 | 7. Screens and menus | 63 % | 55 % |
 | 8. Sound | 93 % | 43 % |
-| 9. Network and protocol | 88 % | 50 % |
+| 9. Network and protocol | 88 % | 61 % |
 | 10. Client basics | 86 % | 50 % |
-| **All** | **83 %** | **52 %** |
+| **All** | **83 %** | **55 %** |
 
 Update the score when a row changes.
 
@@ -82,7 +82,7 @@ Update the score when a row changes.
 | Block breaking (progress, crack overlay, dig packets) | 🟡 | | |
 | Block placing | 🟡 | | |
 | Block outline (follows the block shape) | ✅ | | |
-| Block entities: signs, banners, skulls, chests, beds | ⬜ | | |
+| Block entities: chests and beds as static quads (double chests, lids, signs, banners, skulls not yet) | 🟡 | | |
 | Particles: break (also your own breaks), mining, and from the Particle packet crit, enchanted hit, sweep, damage indicator, smoke, explosion, cloud, flame, heart, block (walk, potion, item crack not yet) | 🟡 | | |
 | Animated textures | 🟡 | | |
 
@@ -132,12 +132,12 @@ Update the score when a row changes.
 | Chat (font, colours, fade, input, signed chat, chat types, Delete Chat) | 🟡 | | |
 | Chat hover and click events | ⬜ | | |
 | Debug screen F3 | 🟡 | | |
-| Held item name above the hotbar | ⬜ | | |
+| Held item name above the hotbar (rarity colours, custom and potion names; no italics) | ✅ | unit tests | |
 | Titles and action bar | 🟡 | | |
 | Boss bars (Boss Event packet; colours, notches, 100 ms ease; darken/fog flags ignored) | 🟡 | | |
 | Scoreboard sidebar and teams (number formats, team-colour slots, 15 rows) | 🟡 | | |
 | Tab list (list order, heads with hat, ping sprites, scores and hearts, header and footer; no spectator italics) | 🟡 | | |
-| Mako HUD mods (keystrokes, CPS, FPS, coordinates) | ⬜ | | |
+| Mako HUD mods: keystrokes, CPS, FPS, ping, direction, coordinates, compass, sprint and sneak status, playtime, clock, server, memory, speed (armour, potions, item counter, block info, inventory, paper doll not yet; no mod menu in 1.21.11) | 🟡 | | |
 | F1, F2, F3 combos, F11 | ✅ | | |
 
 ## 7. Screens and menus
@@ -186,7 +186,7 @@ Update the score when a row changes.
 | Signed chat: certificates, signed messages and commands, chat session | ✅ | | |
 | Plugin channels and brand | 🟡 | | |
 | Server resource packs (push and pop, consent prompt) | ⬜ | | |
-| Mako server control channel | ⬜ | | |
+| Mako server control channel (`mako:control`, `minecraft:register`; reset on a proxy server switch) | ✅ | unit test | |
 | Respawn and dimension change | 🟡 | | |
 | Real client packet capture to check packet order | ⬜ | | |
 
