@@ -907,6 +907,16 @@ impl Game {
                     );
                 }
             }
+            PlayEvent::PluginMessage(message) => {
+                for reply in self.mod_hud.plugin_message(&message.channel, &message.data) {
+                    self.send(&reply, "plugin message");
+                }
+                self.restyle();
+            }
+            PlayEvent::Reconfigured => {
+                self.mod_hud.leave_server();
+                self.restyle();
+            }
             PlayEvent::Respawn(respawn) => {
                 self.dirty.clear();
                 self.particles.clear();
@@ -1831,6 +1841,13 @@ impl Game {
             Err(error) => format!("Failed to save screenshot: {error:#}"),
         };
         self.chat.local_message(&line, now);
+    }
+
+    /// The server HUD styles follow the mods the server allows.
+    fn restyle(&mut self) {
+        let mods = &self.mod_hud.mods;
+        self.ui_style = mods.ui;
+        self.tag_style = mods.nametag.map(|tag| tag.style).unwrap_or_default();
     }
 
     fn send<P: Packet>(&self, packet: &P, what: &str) {

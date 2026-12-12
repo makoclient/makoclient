@@ -11,6 +11,8 @@
 use std::time::{Duration, Instant};
 
 use mako_assets::{GuiAtlas, Image, ItemModels};
+use mako_protocol::play::ClientPacket;
+use mako_protocol::v774::play::serverbound::PluginMessage;
 use mako_render::Ui;
 use mako_world::Inventory;
 
@@ -38,6 +40,8 @@ pub const SUPPORTED: [&str; 14] = [
     mako_mods::MEMORY,
     mako_mods::SPEEDOMETER,
 ];
+
+const MODERN_REGISTER: &str = "minecraft:register";
 
 pub fn supported(id: &str) -> bool {
     SUPPORTED.contains(&id)
@@ -123,6 +127,41 @@ impl ModHud {
 
     pub fn held(&self) -> (bool, bool) {
         (self.attack_held, self.use_held)
+    }
+
+    /// A plugin message from the server. Mako's control channel
+    /// (`mako:control`) can turn mods off on this server; the answers to send
+    /// back come out. 1.13+ names Bukkit's `REGISTER` `minecraft:register`.
+    pub fn plugin_message(&mut self, channel: &str, data: &[u8]) -> Vec<PluginMessage> {
+        let channel = if channel == MODERN_REGISTER {
+            mako_mods::control::REGISTER
+        } else {
+            channel
+        };
+        if channel != mako_mods::control::REGISTER && channel != mako_mods::control::CHANNEL {
+            return Vec::new();
+        }
+        self.mods
+            .receive(channel, data)
+            .into_iter()
+            .filter_map(|packet| match packet {
+                ClientPacket::PluginMessage(message) => Some(PluginMessage {
+                    channel: if message.channel == mako_mods::control::REGISTER {
+                        MODERN_REGISTER.to_string()
+                    } else {
+                        message.channel
+                    },
+                    data: message.data,
+                }),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A new server behind a proxy, or the connection closed: its rules end.
+    pub fn leave_server(&mut self) {
+        self.mods.leave_server();
+        self.release();
     }
 
     pub fn wants_ping(&self) -> bool {
@@ -242,6 +281,24 @@ mod tests {
         assert_eq!(hud.held(), (true, true));
         hud.release();
         assert_eq!(hud.held(), (false, false));
+    }
+
+    #[test]
+    fn the_control_channel_works_with_modern_channel_names() {
+        let mut hud = ModHud::new(Mods::paused(), Instant::now());
+        assert!(hud.plugin_message("minecraft:brand", b"paper").is_empty());
+        let replies = hud.plugin_message("minecraft:register", b"WECUI\0mako:control");
+        assert_eq!(replies.len(), 2);
+        assert_eq!(replies[0].channel, "minecraft:register");
+        assert_eq!(replies[1].channel, "mako:control");
+        hud.plugin_message(
+            "mako:control",
+            br#"{"v":1,"type":"disable","mods":["cps"]}"#,
+        );
+        assert!(!hud.mods.active(mako_mods::CPS));
+        assert!(hud.mods.reason(mako_mods::CPS).is_some());
+        hud.leave_server();
+        assert!(hud.mods.reason(mako_mods::CPS).is_none());
     }
 
     #[test]
