@@ -284,6 +284,13 @@ public final class Oracle {
 				if (mounted != null) {
 					state.put("vehicle", vehicleState(mounted));
 				}
+				if (scenario.recordTargets) {
+					List<Map<String, Object>> states = new ArrayList<>();
+					for (Entity target : targets) {
+						states.add(vehicleState(target));
+					}
+					state.put("targets", states);
+				}
 				if (!scenario.events.isEmpty()) {
 					ItemStack held = mc.player.getInventory().getSelectedItem();
 					state.put("selected", mc.player.getInventory().getSelectedSlot());
