@@ -9211,6 +9211,7 @@ impl App {
                 players: 0,
                 chunks_loaded: count(self.net.as_ref().map_or(0, |n| n.stats().chunks_loaded)),
                 mesh_pending: count(self.mesh_queue.len()),
+                post: gfx.renderer.post_parts(),
             };
             let meshes = u32::try_from(self.chunk_updates).unwrap_or(u32::MAX);
             let packets = self.net.as_mut().map(|net| net.packets_mut());
