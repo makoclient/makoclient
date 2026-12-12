@@ -55,6 +55,7 @@ use crate::v774_overlay;
 use crate::v774_particles::{self, BlockParticles, Texture};
 use crate::v774_pause::{Pause, PauseAction};
 use crate::v774_player::{LocalPlayer, Outgoing, pick_targets};
+use crate::v774_item_name;
 use crate::v774_server_hud::{ServerHud, TabList, TabSource, TagScene};
 use crate::v774_settings::{self, ModernBind, Setting};
 use crate::v774_sounds::Sounds;
@@ -1521,6 +1522,15 @@ impl Game {
                     &self.assets.items,
                     &mut resolve,
                 )
+            });
+            let held = self.world.inventory.held_item();
+            let (lookups, items, lang) = (
+                &self.world.registries,
+                &self.assets.items,
+                self.chat.lang(),
+            );
+            self.hud.set_held(held, || {
+                v774_item_name::display_name(held, lookups, items, lang)
             });
             self.hud.advance(dt, &input);
             self.death.advance(dt);

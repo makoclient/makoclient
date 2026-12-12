@@ -190,7 +190,7 @@ fn tinted(color: u32, alpha: f32, shade: f32) -> Color {
 
 /// Draws spans left to right from `(x, y)`, with vanilla's drop shadow one
 /// pixel down and right when `shadow` is set.
-fn draw_spans(ui: &mut Ui, (x, y): (f32, f32), spans: &[FlatSpan], alpha: f32, shadow: bool) {
+pub(crate) fn draw_spans(ui: &mut Ui, (x, y): (f32, f32), spans: &[FlatSpan], alpha: f32, shadow: bool) {
     if shadow {
         let mut pen = x + 1.0;
         for span in spans {
