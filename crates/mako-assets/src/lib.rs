@@ -59,6 +59,9 @@ const FOOTPRINT_TEXTURE: &str = "assets/minecraft/textures/particle/footprint.pn
 pub const MAX_IMAGE_SIZE: u32 = 4096;
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_VERSION_META_BYTES: u64 = 4 * 1024 * 1024;
+/// Entity texture folders whose files join the 1.21.11 block atlas.
+const ENTITY_TILE_DIRS: [&str; 2] = ["entity/chest/", "entity/bed/"];
+
 const BLOCK_TEXTURE_DIRS: [&str; 2] = [
     "assets/minecraft/textures/blocks/",
     "assets/minecraft/textures/block/",
@@ -419,6 +422,32 @@ impl VersionJar {
     pub fn block_atlas(&mut self) -> Result<BlockAtlas> {
         let decoded = self.decode_block_textures()?;
         self.block_atlas_from(&decoded)
+    }
+
+    /// The block atlas with the chest and bed entity textures added as tiles
+    /// named `entity/chest/normal`, `entity/bed/red` and so on: 1.21.11
+    /// draws those blocks from entity models, which the client rebuilds as
+    /// block quads.
+    pub fn block_atlas_with_entities(&mut self) -> Result<BlockAtlas> {
+        let decoded = self.decode_block_textures()?;
+        let mut tiles: Vec<(String, Image)> = decoded.tiles;
+        let names = self.entry_names().to_vec();
+        for name in &names {
+            let Some(tile) = ENTITY_TILE_DIRS.iter().find_map(|dir| {
+                let stem = name
+                    .strip_prefix("assets/minecraft/textures/")?
+                    .strip_prefix(dir)?
+                    .strip_suffix(".png")?;
+                (!stem.is_empty() && !stem.contains('/')).then(|| format!("{dir}{stem}"))
+            }) else {
+                continue;
+            };
+            match decode_png(&self.read(name)?) {
+                Ok(image) => tiles.push((tile, image)),
+                Err(e) => log::warn!("skipping texture {name}: {e}"),
+            }
+        }
+        pack_atlas(tiles)
     }
 
     pub fn block_animations_from(
