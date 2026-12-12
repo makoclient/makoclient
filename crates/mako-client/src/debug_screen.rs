@@ -142,7 +142,7 @@ fn world_info(sample: &DebugSample) -> WorldInfo {
         if matches!(entity.kind, EntityKind::Object { kind, .. } if kind == OBJECT_ITEM) {
             counts.items += 1;
         }
-        let (min, max) = hitbox_bounds(entity);
+        let (min, max) = hitbox_bounds(entity, glam::IVec3::ZERO);
         if sample.frustum.intersects_aabb(min, max) {
             counts.entities_rendered += 1;
         }
@@ -160,10 +160,12 @@ pub fn hitbox_size(entity: &Entity) -> (f32, f32) {
     size.map_or(SMALL_BOX, |size| (size.width, size.height))
 }
 
-pub fn hitbox_bounds(entity: &Entity) -> (Vec3, Vec3) {
+/// The entity's hitbox relative to `origin` (zero for world positions),
+/// subtracted in f64 so the box keeps its precision far from 0,0.
+pub fn hitbox_bounds(entity: &Entity, origin: glam::IVec3) -> (Vec3, Vec3) {
     let (x, y, z) = entity.pos.to_blocks();
     let (width, height) = hitbox_size(entity);
-    let center = Vec3::new(x as f32, y as f32, z as f32);
+    let center = (glam::DVec3::new(x, y, z) - origin.as_dvec3()).as_vec3();
     let half = Vec3::new(width / 2.0, 0.0, width / 2.0);
     (center - half, center + half + Vec3::Y * height)
 }
@@ -478,6 +480,26 @@ pub fn right(info: &HudInfo) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn far_hitboxes_relative_to_the_origin_match_those_at_zero() {
+        let player = |x: f64, z: f64| {
+            let pos = mako_world::FixedPos {
+                x: (x * 32.0).round() as i32,
+                y: 93 * 32,
+                z: (z * 32.0).round() as i32,
+            };
+            Entity::new(EntityKind::Player { uuid: 1 }, pos, 0, 0)
+        };
+        let near = hitbox_bounds(&player(0.406_25, 0.781_25), glam::IVec3::new(-2, 94, 3));
+        let far = hitbox_bounds(
+            &player(898_700.406_25, 898_745.781_25),
+            glam::IVec3::new(898_698, 94, 898_748),
+        );
+        for (a, b) in [(near.0, far.0), (near.1, far.1)] {
+            assert!((a - b).abs().max_element() < 1e-3, "{a} vs {b}");
+        }
+    }
 
     fn info(yaw: f32, pitch: f32, position: (f64, f64, f64)) -> HudInfo {
         HudInfo {

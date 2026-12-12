@@ -267,9 +267,12 @@ impl BlockParticles {
     /// from the last tick to this one.
     pub fn fill(&self, batch: &mut ParticleBatch, partial: f64) {
         let t = partial.clamp(0.0, 1.0);
+        // Relative to the batch's origin in f64, like every other particle.
+        let origin = batch.origin.as_dvec3().to_array();
         for particle in &self.items {
             let position = [0, 1, 2].map(|axis| {
-                (particle.prev[axis] + (particle.pos[axis] - particle.prev[axis]) * t) as f32
+                let at = particle.prev[axis] + (particle.pos[axis] - particle.prev[axis]) * t;
+                (at - origin[axis]) as f32
             });
             let [red, green, blue] = particle
                 .colour

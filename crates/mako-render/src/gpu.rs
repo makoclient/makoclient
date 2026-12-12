@@ -1646,9 +1646,16 @@ impl Renderer {
         self.tiles.set_region(&self.queue, rect, image)
     }
 
-    pub fn set_tiles_static(&mut self, opaque: &[TileVertex], beams: &[TileVertex]) {
+    /// `origin` is the integer block the tile vertices (static and the
+    /// dynamic ones that follow) are relative to; zero for absolute positions.
+    pub fn set_tiles_static(
+        &mut self,
+        opaque: &[TileVertex],
+        beams: &[TileVertex],
+        origin: glam::IVec3,
+    ) {
         self.tiles
-            .upload_static(&self.device, &self.queue, opaque, beams);
+            .upload_static(&self.device, &self.queue, (opaque, beams), origin);
     }
 
     pub fn set_tiles_dynamic(&mut self, vertices: &[TileVertex]) {
@@ -1908,7 +1915,7 @@ impl Renderer {
         let cull_view_proj = camera.view_proj_reaching(aspect, bob, far);
         let view_proj = camera.relative_view_proj_reaching(aspect, bob, far);
         let origin = camera.render_origin();
-        self.frame_uniforms.set_origin(origin.as_vec3());
+        self.frame_uniforms.set_origin(origin);
         self.world.set_relative_view(Some(RelativeView {
             view_proj,
             origin,
@@ -1931,9 +1938,12 @@ impl Renderer {
         );
         let sun = weathered_sun_brightness(environment.angle, environment.weather);
         self.world.set_sun_brightness(sun);
+        // The fog eye is relative to the render origin, like every world
+        // position the shaders compare it with.
+        let fog_eye = camera.eye_offset();
         let fog = match far_chunks {
-            Some(chunks) => environment.fog_uniform_to(camera.position, chunks as f32 * 16.0),
-            None => environment.fog_uniform(camera.position),
+            Some(chunks) => environment.fog_uniform_to(fog_eye, chunks as f32 * 16.0),
+            None => environment.fog_uniform(fog_eye),
         }
         .with_hit(self.hit_colour.0, self.hit_colour.1);
         if self
@@ -1984,7 +1994,7 @@ impl Renderer {
         );
         self.weather_renderer.prepare(
             &view_proj,
-            (camera.position, origin.as_vec3()),
+            (camera.eye_offset(), origin.as_vec3()),
             environment.weather,
             sun,
             self.sky_state.dimension == Dimension::Overworld,

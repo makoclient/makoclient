@@ -77,7 +77,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.uv = v.uv;
     out.color = vec4<f32>(v.color.rgb * lightmap(v.light.x, v.light.y), v.color.a);
     out.light = v.light;
-    out.rel = v.pos - fog.eye_start.xyz;
+    out.rel = v.pos - frame.origin.xyz - fog.eye_start.xyz;
     return out;
 }
 
@@ -88,7 +88,7 @@ fn vs_beam(v: VertexIn) -> VertexOut {
     out.uv = v.uv;
     out.color = v.color;
     out.light = v.light;
-    out.rel = v.pos - fog.eye_start.xyz;
+    out.rel = v.pos - frame.origin.xyz - fog.eye_start.xyz;
     return out;
 }
 

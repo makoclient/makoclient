@@ -1,6 +1,6 @@
 use crate::queue_gate::GatedQueue;
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use std::num::NonZeroU64;
 
 const SLOT_SIZE: usize = 512;
@@ -30,7 +30,7 @@ const SLOTS: usize = 16;
 pub struct FrameUniforms {
     buffer: wgpu::Buffer,
     bytes: Vec<u8>,
-    origin: Vec3,
+    origin: IVec3,
 }
 
 #[repr(C)]
@@ -62,16 +62,30 @@ impl FrameUniforms {
                 mapped_at_creation: false,
             }),
             bytes: vec![0; size],
-            origin: Vec3::ZERO,
+            origin: IVec3::ZERO,
         }
     }
 
-    pub fn set_origin(&mut self, origin: Vec3) {
+    /// Sets this frame's render origin: the integer block the camera is in.
+    /// World passes see positions relative to it.
+    pub fn set_origin(&mut self, origin: IVec3) {
         self.origin = origin;
     }
 
     pub fn origin(&self) -> Vec3 {
+        self.origin.as_vec3()
+    }
+
+    pub fn render_origin(&self) -> IVec3 {
         self.origin
+    }
+
+    /// What a pass whose vertices are relative to `anchor` still subtracts in
+    /// its shader. Integer maths, so a mesh built relative to this frame's
+    /// render origin gets exactly zero and keeps full precision far from 0,0;
+    /// a mesh of absolute positions (anchor zero) gets the render origin.
+    pub fn offset(&self, anchor: IVec3) -> Vec3 {
+        (self.origin - anchor).as_vec3()
     }
 
     pub fn set_view(&mut self, slot: Slot, view_proj: &Mat4, origin: Vec3) {

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use glam::{Mat4, Vec3};
+use glam::{DVec3, IVec3, Mat4, Vec3};
 use mako_assets::{BlockAtlas, Image, MinecraftDir, ResourcePack, VersionJar};
 use mako_audio::{MusicContext, Volumes};
 use mako_integrated_server::{
@@ -340,7 +340,7 @@ pub struct App {
     waiting_for_spawn: Option<Instant>,
     server: Option<String>,
     lang: Arc<Translations>,
-    entity_view: FxHashMap<i32, Vec3>,
+    entity_view: FxHashMap<i32, DVec3>,
     use_draw: FxHashMap<i32, f32>,
     entity_buckets: EntityBuckets,
     custom_labels: CustomLabelCache,
@@ -1079,6 +1079,21 @@ struct EntityView<'a> {
     forward: Vec3,
     right: Vec3,
     up: Vec3,
+    /// The render origin the entity mesh is built relative to. Culling and
+    /// lighting keep world positions; only what goes into the mesh is moved.
+    origin: IVec3,
+}
+
+impl EntityView<'_> {
+    fn rel(&self, at: DVec3) -> Vec3 {
+        rel(at, self.origin)
+    }
+}
+
+/// `at` relative to the render origin, subtracted in f64 so drawn geometry
+/// keeps the same precision at 900,000 blocks as at 0,0.
+fn rel(at: DVec3, origin: IVec3) -> Vec3 {
+    (at - origin.as_dvec3()).as_vec3()
 }
 
 #[derive(Default)]
@@ -6165,13 +6180,14 @@ impl App {
                 continue;
             }
             let (x, y, z) = entity.pos.to_blocks();
-            let target = Vec3::new(x as f32, y as f32, z as f32);
+            let target = DVec3::new(x, y, z);
             let view = self.entity_view.entry(*id).or_insert(target);
-            if view.distance(target) > ENTITY_SNAP_DISTANCE {
+            if view.distance(target) > f64::from(ENTITY_SNAP_DISTANCE) {
                 *view = target;
             } else {
-                *view += (target - *view) * k;
+                *view += (target - *view) * f64::from(k);
             }
+            let view = rel(*view, boxes.origin());
             let (width, height, color) = match entity.kind {
                 EntityKind::Player { .. } | EntityKind::Mob { .. } => {
                     (0.6, 1.8, rgba(0xe5484d, 1.0))
@@ -6182,8 +6198,8 @@ impl App {
             };
             let half = width / 2.0;
             boxes.push(
-                *view - Vec3::new(half, 0.0, half),
-                *view + Vec3::new(half, height, half),
+                view - Vec3::new(half, 0.0, half),
+                view + Vec3::new(half, height, half),
                 color,
             );
         }
@@ -6330,7 +6346,8 @@ impl App {
                 continue;
             }
             let light = lighting.at(&self.world, sample.position + Vec3::Y * (height * 0.66));
-            let mut instance = MobInstance::new(kind, look, sample.position);
+            let at = view.rel(sample.exact);
+            let mut instance = MobInstance::new(kind, look, at);
             instance.body_yaw = sample.body_yaw;
             instance.head_yaw = sample.head_yaw;
             instance.head_pitch = sample.pitch;
@@ -6357,7 +6374,7 @@ impl App {
                 mesh,
                 id,
                 entity,
-                sample.position + Vec3::Y * height,
+                at + Vec3::Y * height,
                 view,
                 health,
                 custom_labels,
@@ -6367,10 +6384,10 @@ impl App {
                 && let Some(&ticks) = self.use_draw.get(&id)
                 && let Some((target, target_height)) = self.beam_target(entity, t)
             {
-                let eye = sample.position + Vec3::Y * (height * 0.5);
+                let eye = at + Vec3::Y * (height * 0.5);
                 mesh.guardian_beam(
                     eye,
-                    target + Vec3::Y * target_height,
+                    view.rel(target) + Vec3::Y * target_height,
                     ticks / GUARDIAN_BEAM_TICKS,
                     sample.age,
                 );
@@ -6409,7 +6426,7 @@ impl App {
         if name.is_none() && health.is_none() {
             return;
         }
-        let viewer = self.label_viewer(view.camera);
+        let viewer = view.rel(self.label_viewer(view.camera));
         if top.distance_squared(viewer) >= NAME_TAG_RANGE * NAME_TAG_RANGE {
             return;
         }
@@ -6438,12 +6455,12 @@ impl App {
         }
     }
 
-    fn label_viewer(&self, camera: &Camera) -> Vec3 {
+    fn label_viewer(&self, camera: &Camera) -> DVec3 {
         if self.sim.is_active() {
             let p = &self.sim.player;
-            Vec3::new(p.x as f32, p.y as f32, p.z as f32)
+            DVec3::new(p.x, p.y, p.z)
         } else {
-            camera.position
+            camera.eye()
         }
     }
 
@@ -6467,7 +6484,8 @@ impl App {
         let Some(name) = self.world.entities.custom_name(id) else {
             return;
         };
-        if pos.distance_squared(self.label_viewer(view.camera)) >= NAME_TAG_RANGE * NAME_TAG_RANGE {
+        let viewer = view.rel(self.label_viewer(view.camera));
+        if pos.distance_squared(viewer) >= NAME_TAG_RANGE * NAME_TAG_RANGE {
             return;
         }
         let line = pos + Vec3::Y * (height + mako_render::player_model::NAME_TAG_LIFT);
@@ -6482,10 +6500,10 @@ impl App {
         );
     }
 
-    fn beam_target(&self, guardian: &Entity, t: f32) -> Option<(Vec3, f32)> {
+    fn beam_target(&self, guardian: &Entity, t: f32) -> Option<(DVec3, f32)> {
         let id = guardian.meta_int(GUARDIAN_TARGET_INDEX);
         let target = self.world.entities.get(id)?;
-        let at = self.animator.get(id)?.sample(t).position;
+        let at = self.animator.get(id)?.sample(t).exact;
         let height = match target.kind {
             EntityKind::Mob { kind } => mob_size(kind).map_or(1.0, |size| size.height),
             _ => PLAYER_HEIGHT,
@@ -6515,7 +6533,7 @@ impl App {
         let tnt_countdown = self.mods.active(mako_mods::TNT_COUNTDOWN) && !self.hud.hidden;
         let item_physics = self.mods.active(mako_mods::ITEM_PHYSICS);
         let items_2d = self.mods.active(mako_mods::ITEMS_2D);
-        let viewer = self.label_viewer(camera);
+        let viewer = view.rel(self.label_viewer(camera));
         let mut tnt_text = String::new();
         for &id in ids {
             let Some(entity) = self.world.entities.get(id) else {
@@ -6529,7 +6547,11 @@ impl App {
             }
             let sample = motion.sample(t);
             let (bx, by, bz) = entity.pos.to_blocks();
-            let block = Vec3::new(bx.floor() as f32, by.floor() as f32, bz.floor() as f32);
+            let block_exact = DVec3::new(bx, by, bz).floor();
+            // World positions (`block`, `pos`) for culling and light; the
+            // mesh gets them relative to the render origin (`block_at`, `at`).
+            let block = block_exact.as_vec3();
+            let block_at = view.rel(block_exact);
             let riding = entity
                 .vehicle
                 .is_some_and(|vehicle| self.world.entities.get(vehicle).is_some());
@@ -6538,10 +6560,9 @@ impl App {
             } else {
                 self.projectiles.sample(id)
             };
-            let pos = simulated.map_or(sample.position, |s| {
-                let [x, y, z] = s.position;
-                Vec3::new(x as f32, y as f32, z as f32)
-            });
+            let exact = simulated.map_or(sample.exact, |s| DVec3::from_array(s.position));
+            let pos = exact.as_vec3();
+            let at = view.rel(exact);
             if cap.is_some_and(|cap| pos.distance_squared(camera.position) >= cap) {
                 continue;
             }
@@ -6572,10 +6593,15 @@ impl App {
             let hurt = sample.hurt;
             match entity.kind {
                 EntityKind::XpOrb { count } => {
-                    mesh.xp_orb(pos, count, age, right, up, lamp_at(pos + Vec3::Y * 0.2));
+                    mesh.xp_orb(at, count, age, right, up, lamp_at(pos + Vec3::Y * 0.2));
                 }
                 EntityKind::Painting { motive, direction } => {
-                    mesh.painting(block, motive, direction, lamp_at(block + Vec3::splat(0.5)));
+                    mesh.painting(
+                        block_at,
+                        motive,
+                        direction,
+                        lamp_at(block + Vec3::splat(0.5)),
+                    );
                 }
                 EntityKind::Object { kind, data } => match kind {
                     OBJECT_ITEM => {
@@ -6585,13 +6611,14 @@ impl App {
                         let lamp = lamp_at(pos + Vec3::Y * 0.3);
                         if item_physics {
                             let floor = resting_floor(pos, |x, y, z| self.world.block(x, y, z));
+                            let floor = at + Vec3::Y * (floor.y - pos.y);
                             mesh.item_entity_resting(floor, hover, entity.count, held, lamp);
                         } else if items_2d && !held.model.block {
                             let basis = (right, up, -forward);
-                            mesh.item_entity_facing(pos, bob, held, basis, lamp);
+                            mesh.item_entity_facing(at, bob, held, basis, lamp);
                         } else {
                             let spin = mako_physics::item_spin_degrees(age, hover).to_radians();
-                            mesh.item_entity(pos, spin, bob, entity.count, held, lamp);
+                            mesh.item_entity(at, spin, bob, entity.count, held, lamp);
                         }
                     }
                     OBJECT_FALLING_BLOCK => {
@@ -6600,7 +6627,7 @@ impl App {
                         let Some(held) = self.item_icons.held(&worn) else {
                             continue;
                         };
-                        mesh.block_cube(pos, &held, 0.98, lamp_at(pos + Vec3::Y * 0.5), 0.0);
+                        mesh.block_cube(at, &held, 0.98, lamp_at(pos + Vec3::Y * 0.5), 0.0);
                     }
                     OBJECT_TNT => {
                         let Some(held) = self.item_icons.held(&Worn::plain(BLOCK_TNT)) else {
@@ -6609,8 +6636,8 @@ impl App {
                         let fuse = TNT_FUSE - age;
                         let lamp = lamp_at(pos + Vec3::Y * 0.5);
                         let size = 0.98 * tnt_swell(fuse);
-                        mesh.block_cube(pos, &held, size, lamp, tnt_flash(fuse));
-                        let top = pos + Vec3::Y * (0.98 + mako_render::player_model::NAME_TAG_LIFT);
+                        mesh.block_cube(at, &held, size, lamp, tnt_flash(fuse));
+                        let top = at + Vec3::Y * (0.98 + mako_render::player_model::NAME_TAG_LIFT);
                         if tnt_countdown
                             && top.distance_squared(viewer) < NAME_TAG_RANGE * NAME_TAG_RANGE
                         {
@@ -6633,13 +6660,13 @@ impl App {
                     }
                     OBJECT_BOAT => {
                         let wobble = hit_wobble(entity, sample.hit, t);
-                        mesh.boat(pos, yaw, wobble, lamp_at(pos + Vec3::Y * 0.3), hurt);
+                        mesh.boat(at, yaw, wobble, lamp_at(pos + Vec3::Y * 0.3), hurt);
                     }
                     OBJECT_ARROW => {
                         let (yaw, pitch) = simulated
                             .map_or((yaw, entity.pitch_degrees()), |s| (s.yaw, shaken_pitch(&s)));
                         let direction = arrow_direction(yaw, pitch);
-                        mesh.arrow(pos + Vec3::Y * 0.1, direction, lamp_at(pos));
+                        mesh.arrow(at + Vec3::Y * 0.1, direction, lamp_at(pos));
                     }
                     OBJECT_SNOWBALL
                     | OBJECT_EGG
@@ -6667,27 +6694,27 @@ impl App {
                             continue;
                         };
                         let basis = (right, up, -forward);
-                        let center = pos + Vec3::Y * 0.1;
-                        mesh.sprite(center, &sprite, size, basis, lamp_at(center));
+                        let center = Vec3::Y * 0.1;
+                        mesh.sprite(at + center, &sprite, size, basis, lamp_at(pos + center));
                     }
                     OBJECT_WITHER_SKULL => {
                         let blue = entity.meta_int(META_WITHER_SKULL_BLUE) != 0;
-                        let center = pos + Vec3::Y * 0.15;
+                        let center = Vec3::Y * 0.15;
                         mesh.wither_skull(
-                            center,
+                            at + center,
                             yaw,
                             entity.pitch_degrees(),
                             blue,
-                            lamp_at(center),
+                            lamp_at(pos + center),
                         );
                     }
                     OBJECT_LEASH_KNOT => {
-                        mesh.leash_knot(block + Vec3::new(0.5, 0.25, 0.5), lamp_at(block));
+                        mesh.leash_knot(block_at + Vec3::new(0.5, 0.25, 0.5), lamp_at(block));
                     }
                     OBJECT_BOBBER => {
-                        mesh.bobber(pos + Vec3::Y * 0.1, right, up, lamp_at(pos));
+                        mesh.bobber(at + Vec3::Y * 0.1, right, up, lamp_at(pos));
                         if let Some(hand) = self.owner_hand(data) {
-                            mesh.fishing_line(hand, pos + Vec3::Y * 0.1, -forward);
+                            mesh.fishing_line(view.rel(hand), at + Vec3::Y * 0.1, -forward);
                         }
                     }
                     OBJECT_MINECART => {
@@ -6706,7 +6733,7 @@ impl App {
                             pitch: entity.pitch_degrees(),
                             wobble: hit_wobble(entity, sample.hit, t),
                         };
-                        mesh.minecart(pos, tilt, content.as_ref(), lamp, hurt);
+                        mesh.minecart(at, tilt, content.as_ref(), lamp, hurt);
                     }
                     OBJECT_ITEM_FRAME => {
                         let rotation = (entity.meta_int(9) & 7) as u8;
@@ -6728,12 +6755,12 @@ impl App {
                             held.as_ref()
                                 .map_or(FrameContent::Empty, FrameContent::Item)
                         };
-                        mesh.item_frame(block, (data & 3) as u8, content, rotation, lamp);
+                        mesh.item_frame(block_at, (data & 3) as u8, content, rotation, lamp);
                     }
                     OBJECT_ARMOR_STAND => {
                         let flags = entity.meta_int(10);
                         let stand = StandInstance {
-                            position: pos,
+                            position: at,
                             yaw,
                             pose: entity.pose,
                             small: flags & 1 != 0,
@@ -6755,7 +6782,7 @@ impl App {
                 },
                 _ => {}
             }
-            self.push_object_label(mesh, id, entity, pos, view, custom_labels, label_scratch);
+            self.push_object_label(mesh, id, entity, at, view, custom_labels, label_scratch);
         }
         if self.flights.is_empty() || !self.sim.is_active() {
             return;
@@ -6766,26 +6793,22 @@ impl App {
             if own_id == Some(id) {
                 return Some([player.x, player.y, player.z]);
             }
-            let sample = self.animator.get(id)?.sample(t);
-            Some([
-                f64::from(sample.position.x),
-                f64::from(sample.position.y),
-                f64::from(sample.position.z),
-            ])
+            Some(self.animator.get(id)?.sample(t).exact.to_array())
         };
         for frame in self
             .flights
             .frames([player.x, player.y, player.z], at_collector)
         {
-            let pos = Vec3::new(frame.at[0] as f32, frame.at[1] as f32, frame.at[2] as f32);
+            let exact = DVec3::from_array(frame.at);
+            let (pos, at) = (exact.as_vec3(), view.rel(exact));
             if let Some(value) = frame.orb {
                 let lamp = lighting.at(&self.world, pos + Vec3::Y * 0.2);
-                mesh.xp_orb(pos, value, frame.age, right, up, lamp);
+                mesh.xp_orb(at, value, frame.age, right, up, lamp);
             } else if let Some((worn, count)) = frame.item
                 && let Some(held) = self.item_icons.held(&worn)
             {
                 let lamp = lighting.at(&self.world, pos + Vec3::Y * 0.3);
-                mesh.item_entity(pos, frame.age / 20.0, 0.0, count, &held, lamp);
+                mesh.item_entity(at, frame.age / 20.0, 0.0, count, &held, lamp);
             }
         }
     }
@@ -6806,13 +6829,12 @@ impl App {
             && angler.is_some_and(|angler| bobber_owners.contains(&angler))
     }
 
-    fn owner_hand(&self, owner: i32) -> Option<Vec3> {
+    /// Where the owner's rod line starts, in world space (f64).
+    fn owner_hand(&self, owner: i32) -> Option<DVec3> {
         if self.world.entities.get(owner).is_some() {
             let sample = self.animator.get(owner)?.sample(self.animator.partial());
-            return Some(rod_hand(
-                sample.position + Vec3::Y * ROD_HAND_HEIGHT,
-                sample.body_yaw,
-            ));
+            let reach = rod_hand(Vec3::Y * ROD_HAND_HEIGHT, sample.body_yaw);
+            return Some(sample.exact + reach.as_dvec3());
         }
         let own = self.own_id()?;
         if own != owner || !self.sim.is_active() {
@@ -6825,32 +6847,33 @@ impl App {
         } else {
             self.sim.player.yaw
         };
-        Some(rod_hand(self.sim.eye_position() - Vec3::Y * 0.3, yaw))
+        Some(self.sim.precise_eye() + rod_hand(-Vec3::Y * 0.3, yaw).as_dvec3())
     }
 
-    fn leash_anchor(&self, id: i32, partial: f32) -> Option<Vec3> {
+    /// Where a leash ends on `id`, in world space (f64).
+    fn leash_anchor(&self, id: i32, partial: f32) -> Option<DVec3> {
         let Some(entity) = self.world.entities.get(id) else {
             let own = self.net.as_ref().and_then(NetSession::own_entity_id)?;
             return (own == id && self.sim.is_active())
-                .then(|| self.sim.eye_position() - Vec3::Y * 0.5);
+                .then(|| self.sim.precise_eye() - DVec3::Y * 0.5);
         };
         let (x, y, z) = entity.pos.to_blocks();
-        let at = Vec3::new(x as f32, y as f32, z as f32);
+        let at = DVec3::new(x, y, z);
         Some(match entity.kind {
             EntityKind::Object {
                 kind: OBJECT_LEASH_KNOT,
                 ..
-            } => at.floor() + Vec3::new(0.5, 0.5, 0.5),
+            } => at.floor() + DVec3::splat(0.5),
             EntityKind::Mob { kind } => {
                 let motion = self.animator.get(id)?;
                 let height = mob_size(kind).map_or(1.0, |s| s.height);
-                motion.sample(partial).position + Vec3::Y * height * 0.5
+                motion.sample(partial).exact + DVec3::Y * f64::from(height * 0.5)
             }
             _ => {
                 self.animator
                     .get(id)
-                    .map_or(at, |m| m.sample(partial).position)
-                    + Vec3::Y
+                    .map_or(at, |m| m.sample(partial).exact)
+                    + DVec3::Y
             }
         })
     }
@@ -6900,8 +6923,14 @@ impl App {
             else {
                 continue;
             };
-            let mid = (from + to) * 0.5;
-            mesh.leash(from, to, toward, lighting.at(&self.world, mid));
+            let mid = ((from + to) * 0.5).as_vec3();
+            let origin = mesh.origin();
+            mesh.leash(
+                rel(from, origin),
+                rel(to, origin),
+                toward,
+                lighting.at(&self.world, mid),
+            );
         }
     }
 
@@ -6933,7 +6962,7 @@ impl App {
             };
             let sample = motion.sample(t);
             mesh.fire(
-                sample.position,
+                view.rel(sample.exact),
                 width,
                 height,
                 view.right,
@@ -6942,8 +6971,8 @@ impl App {
             );
         }
         if self.is_burning() && self.view_perspective().is_third() && self.sim.is_active() {
-            let feet = self.sim.eye_position() - Vec3::Y * self.sim.player.eye_height();
-            mesh.fire(feet, 0.6, 1.8, view.right, -view.forward, tick);
+            let feet = self.own_feet();
+            mesh.fire(view.rel(feet), 0.6, 1.8, view.right, -view.forward, tick);
         }
     }
 
@@ -7048,7 +7077,7 @@ impl App {
                     lighting.at(&self.world, sample.position + Vec3::Y * PLAYER_LIGHT_HEIGHT),
                 );
                 let instance = PlayerInstance {
-                    position: sample.position,
+                    position: view.rel(sample.exact),
                     body_yaw: sample.body_yaw,
                     pose: PlayerPose {
                         head_yaw: sample.head_yaw,
@@ -7107,7 +7136,7 @@ impl App {
             if distance >= range * range {
                 continue;
             }
-            let anchor = name_tag_anchor(sample.position, sneaking);
+            let anchor = name_tag_anchor(view.rel(sample.exact), sneaking);
             let below = tag
                 .below
                 .as_ref()
@@ -7161,6 +7190,7 @@ impl App {
             );
         }
         self.push_own_name_tag(mesh, (right, up));
+        let origin = view.origin;
         if (self.view_perspective().is_third()
             || self.camera_entity.is_some()
             || self.sleeping.is_some())
@@ -7176,7 +7206,7 @@ impl App {
                 }
             });
             mesh.set_lamp(lighting.at(&self.world, self.sim.eye_position()));
-            let instance = self.own_instance(&sample, &equipment);
+            let instance = self.own_instance(&sample, &equipment, origin);
             let crown = gear::head_item(&self.item_icons, &equipment);
             self.wear_own_hat(mesh);
             match self.sleeping {
@@ -7190,6 +7220,12 @@ impl App {
             }
             mesh.set_lamp([1.0; 3]);
         }
+    }
+
+    /// The own player's interpolated feet in world space (f64).
+    fn own_feet(&self) -> DVec3 {
+        let (x, y, z) = self.sim.player.interpolated_position(self.sim.alpha());
+        DVec3::new(x, y, z)
     }
 
     fn wear_own_hat(&self, mesh: &mut EntityMesh) {
@@ -7227,9 +7263,8 @@ impl App {
         if !name_tag_visible(&self.world.scoreboard, local, local, false) {
             return;
         }
-        let player = &self.sim.player;
-        let sneaking = player.sneaking;
-        let feet = self.sim.eye_position() - Vec3::Y * player.eye_height();
+        let sneaking = self.sim.player.sneaking;
+        let feet = rel(self.own_feet(), mesh.origin());
         draw_styled_tag(
             mesh,
             &self.font,
@@ -7303,30 +7338,30 @@ impl App {
             if hidden {
                 continue;
             }
-            let position = self
+            let exact = self
                 .animator
                 .get(id)
-                .map(|motion| motion.sample(t).position)
+                .map(|motion| motion.sample(t).exact)
                 .unwrap_or_else(|| {
                     let (x, y, z) = entity.pos.to_blocks();
-                    Vec3::new(x as f32, y as f32, z as f32)
+                    DVec3::new(x, y, z)
                 });
+            let position = exact.as_vec3();
             if entity
                 .render_range()
                 .is_some_and(|range| position.distance_squared(viewer) >= range * range)
             {
                 continue;
             }
-            if let Some(ground_y) = shadow_ground(&self.world, position) {
-                shadows.push(position, ground_y, mako_render::shadows::SHADOW_RADIUS);
-            }
+            push_shadow(shadows, &self.world, exact);
         }
         if self.view_perspective().is_third() && self.sim.is_active() {
             let player = &self.sim.player;
-            let position = Vec3::new(player.x as f32, player.y as f32, player.z as f32);
-            if let Some(ground_y) = shadow_ground(&self.world, position) {
-                shadows.push(position, ground_y, mako_render::shadows::SHADOW_RADIUS);
-            }
+            push_shadow(
+                shadows,
+                &self.world,
+                DVec3::new(player.x, player.y, player.z),
+            );
         }
     }
 
@@ -7373,15 +7408,17 @@ impl App {
         self.skins.look(uuid, profile.as_ref())
     }
 
+    /// The own player model, placed relative to `origin`.
     fn own_instance(
         &self,
         sample: &Sample,
         equipment: &[Option<Worn>; EQUIPMENT_SLOTS],
+        origin: IVec3,
     ) -> PlayerInstance {
         let player = &self.sim.player;
         let look = self.own_look();
         PlayerInstance {
-            position: self.sim.eye_position() - Vec3::Y * player.eye_height(),
+            position: rel(self.own_feet(), origin),
             body_yaw: sample.body_yaw,
             pose: PlayerPose {
                 head_yaw: sample.head_yaw,
@@ -7505,8 +7542,10 @@ impl App {
         let eye = [f64::from(camera.position.x), f64::from(camera.position.z)];
         let scroll = border_view::scroll(now, self.session_started_at);
         let walls = border_view::walls(&self.world.border, eye, reach, now, scroll);
+        let shift = mesh.origin().as_vec3();
         for wall in walls.into_iter().flatten() {
-            mesh.border_wall(wall.corners.map(Vec3::from), wall.tile, wall.color);
+            let corners = wall.corners.map(|c| Vec3::from(c) - shift);
+            mesh.border_wall(corners, wall.tile, wall.color);
         }
     }
 
@@ -7594,7 +7633,7 @@ impl App {
             let crown = gear::head_item(&self.item_icons, &equipment);
             self.wear_own_hat(mesh);
             mesh.inventory_player_items(
-                &self.own_instance(&sample, &equipment),
+                &self.own_instance(&sample, &equipment, IVec3::ZERO),
                 preview.anchor,
                 preview.mouse,
                 preview.scale,
@@ -7704,10 +7743,14 @@ impl App {
     }
 
     fn push_debug_boxes(&self, boxes: &mut Boxes) {
+        let origin = boxes.origin();
+        // Whole blocks, so this f32 subtraction is exact.
+        let shift = origin.as_vec3();
         if let Some(borders) = &self.mods.chunk_borders {
             let player = &self.sim.player;
             borders.lines([player.x, player.y, player.z], |a, b, color| {
-                boxes.line(a, b, rgba(color >> 8, (color & 0xff) as f32 / 255.0));
+                let color = rgba(color >> 8, (color & 0xff) as f32 / 255.0);
+                boxes.line(a - shift, b - shift, color);
             });
         }
         if self.chunk_borders {
@@ -7718,7 +7761,7 @@ impl App {
             );
             for (pos, _) in self.world.columns() {
                 if (pos.x - cx).abs().max((pos.z - cz).abs()) <= CHUNK_BORDER_RADIUS {
-                    let min = Vec3::new((pos.x * 16) as f32, 0.0, (pos.z * 16) as f32);
+                    let min = (IVec3::new(pos.x * 16, 0, pos.z * 16) - origin).as_vec3();
                     boxes.wire(min, min + Vec3::new(16.0, 256.0, 16.0), rgba(0x55ff55, 1.0));
                 }
             }
@@ -7726,7 +7769,7 @@ impl App {
         if self.hitboxes {
             let colors = self.mods.hitbox.unwrap_or_default();
             for (_, entity) in self.world.entities.iter() {
-                let (min, max) = debug_screen::hitbox_bounds(entity);
+                let (min, max) = debug_screen::hitbox_bounds(entity, origin);
                 let color = colors.color(&entity.kind);
                 boxes.wire(min, max, rgba(color >> 8, (color & 0xff) as f32 / 255.0));
             }
@@ -8476,8 +8519,12 @@ impl App {
         self.glint_clock = (self.glint_clock + dt * self.mods.visual.glint.speed) % 3600.0;
         self.item_icons
             .set_needles(self.needles.compass_turn(), self.needles.clock_turn());
+        let origin = render_camera.render_origin();
+        figures.set_origin(origin);
+        boxes.set_origin(origin);
+        shadows.set_origin(origin);
         figures.set_glint_time(self.glint_clock);
-        figures.set_eye(self.camera.position);
+        figures.set_eye(rel(self.camera.eye(), origin));
         figures.set_glint_tint(self.mods.visual.glint.tint);
         let old = self.mods.visual.old;
         figures.set_old_look(old.third_person_item, old.armour_tint);
@@ -8495,6 +8542,7 @@ impl App {
             forward,
             right,
             up,
+            origin,
         };
         self.collect_entity_buckets(&mut boxes, dt, view.frustum, render_camera.position);
         self.push_debug_boxes(&mut boxes);
@@ -8586,6 +8634,7 @@ impl App {
                 .map(|strength| mako_mods::blend_weight(strength, dt)),
         );
         self.particles.set_option(self.game_options.particles as u8);
+        gfx.renderer.particle_batch_mut().origin = origin;
         self.particles
             .system
             .fill(gfx.renderer.particle_batch_mut(), self.sim.alpha());
@@ -8594,7 +8643,7 @@ impl App {
             &self.world,
             &mut gfx.renderer,
             self.animator.partial(),
-            self.camera.position.to_array(),
+            (self.camera.position.to_array(), origin),
         );
         *gfx.renderer.boxes_mut() = boxes;
         *gfx.renderer.entities_mut() = figures;
@@ -9967,6 +10016,17 @@ fn crosshair_over_entity(
     )
 }
 
+/// Adds the shadow of something standing at `exact`, relative to the
+/// shadows' origin.
+fn push_shadow(shadows: &mut Shadows, world: &World, exact: DVec3) {
+    let origin = shadows.origin();
+    if let Some(ground_y) = shadow_ground(world, exact.as_vec3()) {
+        let ground_y = ground_y - origin.y as f32;
+        let radius = mako_render::shadows::SHADOW_RADIUS;
+        shadows.push(rel(exact, origin), ground_y, radius);
+    }
+}
+
 fn shadow_ground(world: &World, position: Vec3) -> Option<f32> {
     let x = position.x.floor() as i32;
     let z = position.z.floor() as i32;
@@ -11298,6 +11358,7 @@ mod tests {
                 forward,
                 right,
                 up,
+                origin: camera.render_origin(),
             };
             let mut boxes = Boxes::default();
             app.collect_entity_buckets(&mut boxes, 0.0, &frustum, camera.position);
@@ -11360,7 +11421,7 @@ mod tests {
         app.animator.advance(0.075, &app.world.entities);
         let sample = app.animator.get(5).unwrap().sample(app.animator.partial());
         let expected = rod_hand(sample.position + Vec3::Y * ROD_HAND_HEIGHT, sample.body_yaw);
-        let hand = app.owner_hand(5).unwrap();
+        let hand = app.owner_hand(5).unwrap().as_vec3();
         assert!((hand - expected).length() < 1e-6);
         let raw = app.world.entities.get(5).unwrap().pos.to_blocks();
         assert!((f64::from(hand.x) - raw.0).abs() > 0.01);

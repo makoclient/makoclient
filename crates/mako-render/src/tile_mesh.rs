@@ -1,7 +1,7 @@
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use mako_assets::{SheetRect, TILE_SHEET_HEIGHT, TILE_SHEET_WIDTH, TileSheet, tile_banner_rect};
 use mako_world::item_data::PLAYER_SKULL;
 use mako_world::light::light_tables;
@@ -49,6 +49,10 @@ pub struct BannerCloth {
 
 #[derive(Debug, Default)]
 pub struct StaticMesh {
+    /// The integer block the vertices and the matrices in `banners` and
+    /// `heads` are relative to. The positions in `books`, `spawners` and
+    /// `heads` (`at`) stay absolute block positions.
+    pub origin: IVec3,
     pub opaque: Vec<TileVertex>,
     pub beams: Vec<TileVertex>,
     pub books: Vec<[i32; 3]>,
@@ -471,6 +475,11 @@ fn rotation_y(degrees: f32) -> Mat4 {
 
 pub const TILE_RANGE: f32 = 128.0;
 
+/// `at` relative to `origin`: the block position the geometry is built at.
+fn placed(at: [i32; 3], origin: IVec3) -> [i32; 3] {
+    (IVec3::from_array(at) - origin).to_array()
+}
+
 pub fn in_range(at: [i32; 3], eye: [f32; 3]) -> bool {
     let dx = at[0] as f32 + 0.5 - eye[0];
     let dz = at[2] as f32 + 0.5 - eye[2];
@@ -560,31 +569,41 @@ impl TileBuilder {
         Some(painter_on(out, sheet, light, tint))
     }
 
+    /// Builds the tile entities around `eye` with their vertices relative
+    /// to `origin` (zero for absolute world positions).
     pub fn build_static(
         &self,
         world: &World,
         mesh: &mut StaticMesh,
-        eye: [f32; 3],
+        (eye, origin): ([f32; 3], IVec3),
         mut banner_slot: impl FnMut(u8, &[(String, u8)]) -> Option<usize>,
     ) {
         mesh.clear();
+        mesh.origin = origin;
         for (&at, tile) in world.tiles.iter() {
             if !in_range(at, eye) {
                 continue;
             }
+            let place = placed(at, origin);
             let light = light_at(world, at);
             match tile.kind {
                 TileKind::Chest | TileKind::TrappedChest | TileKind::EnderChest => {
                     if chest_animating(world, at, tile.block) {
                         continue;
                     }
-                    self.chest(world, at, tile.block, 0.0, light, &mut mesh.opaque);
+                    self.chest(world, (at, place), tile.block, 0.0, light, &mut mesh.opaque);
                 }
                 TileKind::Sign => {
                     if let TileData::Sign { lines } = &tile.data {
-                        self.sign(at, tile.block, lines, light, &mut mesh.opaque);
+                        self.sign(place, tile.block, lines, light, &mut mesh.opaque);
                     } else {
-                        self.sign(at, tile.block, &Default::default(), light, &mut mesh.opaque);
+                        self.sign(
+                            place,
+                            tile.block,
+                            &Default::default(),
+                            light,
+                            &mut mesh.opaque,
+                        );
                     }
                 }
                 TileKind::Skull => {
@@ -596,7 +615,7 @@ impl TileBuilder {
                         } => (*kind, *rotation, owner.is_some()),
                         _ => (0, 0, false),
                     };
-                    let matrix = skull_matrix(at, tile.block, rotation);
+                    let matrix = skull_matrix(place, tile.block, rotation);
                     if kind == PLAYER_SKULL && has_owner {
                         mesh.heads.push((at, matrix));
                     } else {
@@ -608,7 +627,7 @@ impl TileBuilder {
                         TileData::Banner { base, patterns } => (*base, patterns.as_slice()),
                         _ => (0, &[][..]),
                     };
-                    let model = banner_model(at, tile.block);
+                    let model = banner_model(place, tile.block);
                     let standing = tile.block.id() == STANDING_BANNER;
                     self.banner_stand(&model, standing, light, &mut mesh.opaque);
                     mesh.banners.push(BannerCloth {
@@ -622,14 +641,14 @@ impl TileBuilder {
                 TileKind::Beacon => {
                     mesh.beacons += 1;
                     if beacon_levels(world, at) > 0 {
-                        self.beam(world, at, &mut mesh.beams);
+                        self.beam(world, at, origin, &mut mesh.beams);
                     }
                 }
                 TileKind::EnchantingTable => {
-                    self.table(at, light, &mut mesh.opaque);
+                    self.table(place, light, &mut mesh.opaque);
                     mesh.books.push(at);
                 }
-                TileKind::EndPortal => self.portal(at, &mut mesh.opaque),
+                TileKind::EndPortal => self.portal(at, place, &mut mesh.opaque),
                 TileKind::FlowerPot => {}
                 TileKind::Spawner => {
                     let id = match &tile.data {
@@ -669,7 +688,8 @@ impl TileBuilder {
                 continue;
             }
             let light = light_at(world, at);
-            self.chest(world, at, tile.block, angle, light, out);
+            let place = placed(at, mesh.origin);
+            self.chest(world, (at, place), tile.block, angle, light, out);
         }
         for cloth in mesh.banners.iter().filter(|cloth| in_range(cloth.at, eye)) {
             self.banner_cloth(cloth, time, out);
@@ -700,10 +720,12 @@ impl TileBuilder {
         );
     }
 
+    /// `at` is the chest's block, `place` the same block relative to the
+    /// mesh origin.
     fn chest(
         &self,
         world: &World,
-        at: [i32; 3],
+        (at, place): ([i32; 3], [i32; 3]),
         block: BlockState,
         angle: f32,
         light: [f32; 2],
@@ -725,7 +747,7 @@ impl TileBuilder {
         let Some(mut painter) = self.painter(out, name, light, [1.0; 4]) else {
             return;
         };
-        let matrix = chest_matrix(at, side, double);
+        let matrix = chest_matrix(place, side, double);
         let width = if double.is_some() { 30.0 } else { 14.0 };
         let rotation = lid_rotation(angle);
         painter.cuboid(
@@ -1003,12 +1025,12 @@ impl TileBuilder {
         }
     }
 
-    fn portal(&self, at: [i32; 3], out: &mut Vec<TileVertex>) {
+    fn portal(&self, at: [i32; 3], place: [i32; 3], out: &mut Vec<TileVertex>) {
         let Some(mut painter) = self.painter(out, "end_sky", [1.0, 1.0], [0.35, 0.55, 0.5, 1.0])
         else {
             return;
         };
-        let (x, y, z) = (at[0] as f32, at[1] as f32 + 0.75, at[2] as f32);
+        let (x, y, z) = (place[0] as f32, place[1] as f32 + 0.75, place[2] as f32);
         let (w, h) = painter.texture;
         let window = |n: i32| (n.rem_euclid(4) as f32) / 4.0;
         let (u0, v0) = (window(at[0]) * w, window(at[2]) * h);
@@ -1031,7 +1053,7 @@ impl TileBuilder {
         );
     }
 
-    fn beam(&self, world: &World, at: [i32; 3], out: &mut Vec<TileVertex>) {
+    fn beam(&self, world: &World, at: [i32; 3], origin: IVec3, out: &mut Vec<TileVertex>) {
         let Some(rect) = self.sheet.rect("beam") else {
             return;
         };
@@ -1039,9 +1061,13 @@ impl TileBuilder {
         let u1 = (rect.x + rect.width) as f32 / SHEET_W;
         let v_origin = rect.y as f32 / SHEET_H;
         let v_size = rect.height as f32 / SHEET_H;
-        let center = Vec3::new(at[0] as f32 + 0.5, 0.0, at[2] as f32 + 0.5);
+        let place = placed(at, origin);
+        let center = Vec3::new(place[0] as f32 + 0.5, 0.0, place[2] as f32 + 0.5);
         for segment in beam_segments(world, at) {
-            let (y0, y1) = (segment.from as f32, segment.to as f32);
+            let (y0, y1) = (
+                (segment.from - origin.y) as f32,
+                (segment.to - origin.y) as f32,
+            );
             let height = y1 - y0;
             let layers: [(f32, f32, f32); 2] = [(0.2, 0.0, 0.9), (0.25, FRAC_PI_2 / 2.0, 0.125)];
             for (radius, turn, alpha) in layers {
@@ -1310,7 +1336,7 @@ mod tests {
         world.set_block(6, 5, 6, BlockState::new(116, 0));
         let builder = TileBuilder::new(sheet_with(&[]));
         let mut mesh = StaticMesh::default();
-        builder.build_static(&world, &mut mesh, [4.0, 5.0, 4.0], no_slots);
+        builder.build_static(&world, &mut mesh, ([4.0, 5.0, 4.0], IVec3::ZERO), no_slots);
         assert_eq!(mesh.spawners, vec![([4, 5, 4], 52)]);
         assert_eq!(mesh.books, vec![[6, 5, 6]]);
         let mut out = Vec::new();
@@ -1343,9 +1369,9 @@ mod tests {
         let builder = TileBuilder::new(sheet_with(&["banner_base"]));
         let far = [4.0 + TILE_RANGE + 10.0, 5.0, 4.0];
         let mut mesh = StaticMesh::default();
-        builder.build_static(&world, &mut mesh, far, no_slots);
+        builder.build_static(&world, &mut mesh, (far, IVec3::ZERO), no_slots);
         assert!(mesh.banners.is_empty() && mesh.books.is_empty());
-        builder.build_static(&world, &mut mesh, [4.0, 5.0, 4.0], no_slots);
+        builder.build_static(&world, &mut mesh, ([4.0, 5.0, 4.0], IVec3::ZERO), no_slots);
         assert_eq!(mesh.banners.len(), 1);
         assert_eq!(mesh.books.len(), 1);
         let mut out = Vec::new();
@@ -1370,10 +1396,15 @@ mod tests {
         let builder = TileBuilder::new(sheet_with(&["banner_base"]));
         let mut mesh = StaticMesh::default();
         let mut asked = Vec::new();
-        builder.build_static(&world, &mut mesh, [2.0, 5.0, 2.0], |base, patterns| {
-            asked.push((base, patterns.len()));
-            (base == 1).then_some(7)
-        });
+        builder.build_static(
+            &world,
+            &mut mesh,
+            ([2.0, 5.0, 2.0], IVec3::ZERO),
+            |base, patterns| {
+                asked.push((base, patterns.len()));
+                (base == 1).then_some(7)
+            },
+        );
         asked.sort_unstable();
         assert_eq!(asked, vec![(0, 0), (1, 1)]);
         assert_eq!(mesh.opaque.len(), 36 * 3);
@@ -1457,7 +1488,7 @@ mod tests {
         sheet.rects.get_mut("font").unwrap().width = 128;
         let builder = TileBuilder::new(sheet);
         let mut mesh = StaticMesh::default();
-        builder.build_static(&world, &mut mesh, [1.0, 5.0, 1.0], no_slots);
+        builder.build_static(&world, &mut mesh, ([1.0, 5.0, 1.0], IVec3::ZERO), no_slots);
         assert_eq!(mesh.opaque.len(), 6 * 4);
         let colors: Vec<[f32; 4]> = mesh.opaque.chunks(6).map(|q| q[0].color).collect();
         assert_eq!(colors[0], [0.0, 0.0, 0.0, 1.0]);
@@ -1488,7 +1519,7 @@ mod tests {
         );
         let builder = TileBuilder::new(sheet_with(&["skull/human"]));
         let mut mesh = StaticMesh::default();
-        builder.build_static(&world, &mut mesh, [1.0, 5.0, 1.0], no_slots);
+        builder.build_static(&world, &mut mesh, ([1.0, 5.0, 1.0], IVec3::ZERO), no_slots);
         assert_eq!(mesh.heads.len(), 1);
         assert_eq!(mesh.heads[0].0, [1, 5, 1]);
         assert_eq!(mesh.opaque.len(), 72);

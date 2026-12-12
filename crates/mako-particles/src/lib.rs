@@ -279,12 +279,13 @@ impl ParticleSystem {
         profiling::scope!("particles fill");
         batch.clear();
         let t = partial.clamp(0.0, 1.0);
+        // Relative to the batch's origin in f64, so particles keep their
+        // precision far from 0,0.
+        let origin = batch.origin.as_dvec3().to_array();
         for p in &self.items {
-            let position = [
-                (p.prev[0] + (p.pos[0] - p.prev[0]) * t) as f32,
-                (p.prev[1] + (p.pos[1] - p.prev[1]) * t) as f32,
-                (p.prev[2] + (p.pos[2] - p.prev[2]) * t) as f32,
-            ];
+            let position: [f32; 3] = std::array::from_fn(|i| {
+                (p.prev[i] + (p.pos[i] - p.prev[i]) * t - origin[i]) as f32
+            });
             let mut light = if p.full_bright {
                 ParticleInstance::FULL_BRIGHT
             } else {

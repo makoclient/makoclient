@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat3, Mat4, Vec3};
+use glam::{IVec3, Mat3, Mat4, Vec3};
 use mako_assets::{
     ARMOUR_HEIGHT, ARMOUR_TEXTURES, ARMOUR_WIDTH, GLINT_SIZE, GUI_ATLAS_HEIGHT, GUI_ATLAS_SIZE,
     GUI_FONT, GUI_GALACTIC, GUI_ICONS, GUI_SKULL_TOP, GUI_WINDOWS_TOP, HeldModel, Image,
@@ -399,6 +399,9 @@ pub struct EntityMesh {
     eye: Option<Vec3>,
     /// Whether the player drawn now is close enough for its skin mesh.
     mesh_here: bool,
+    /// The integer block world positions in this mesh are relative to; zero
+    /// means absolute positions.
+    origin: IVec3,
 }
 
 impl Default for EntityMesh {
@@ -417,6 +420,7 @@ impl Default for EntityMesh {
             skin_meshes: std::collections::HashMap::new(),
             eye: None,
             mesh_here: true,
+            origin: IVec3::ZERO,
         }
     }
 }
@@ -456,6 +460,18 @@ impl EntityMesh {
 
     pub fn clear_skin_meshes(&mut self) {
         self.skin_meshes.clear();
+    }
+
+    /// Sets the integer block the positions pushed into this mesh are
+    /// relative to. Callers far from 0,0 subtract it in f64 before handing
+    /// positions over, so vertices keep their precision; zero (the default)
+    /// means absolute world positions.
+    pub fn set_origin(&mut self, origin: IVec3) {
+        self.origin = origin;
+    }
+
+    pub fn origin(&self) -> IVec3 {
+        self.origin
     }
 
     /// The camera position this frame, so far players show the flat outer layer.
@@ -2349,7 +2365,7 @@ impl EntityRenderer {
         view_proj: &Mat4,
         mesh: &EntityMesh,
     ) {
-        let origin = uniforms.origin();
+        let origin = uniforms.offset(mesh.origin());
         let quads = self
             .world
             .prepare(uniforms, arena, (view_proj, origin), mesh);
@@ -3274,6 +3290,55 @@ mod tests {
                 .iter()
                 .all(|v| v.color == colour && v.extra[0] == 2.0)
         );
+    }
+
+    /// A practice arena far from 0,0 (eu.minemen.club arenas sit here).
+    const FAR_FEET: glam::DVec3 = glam::DVec3::new(898_700.3, 93.0, 898_745.7);
+    const NEAR_FEET: glam::DVec3 = glam::DVec3::new(0.3, 93.0, 0.7);
+
+    /// Builds a name tag over a player at `feet` the way the client does:
+    /// relative to the render origin of a camera a few blocks away, with the
+    /// subtraction done in f64. Returns the text vertices as offsets from the
+    /// player's feet.
+    fn tag_offsets(feet: glam::DVec3) -> Vec<Vec3> {
+        let eye = feet + glam::DVec3::new(2.4, 1.62, -3.1);
+        let origin = eye.floor().as_ivec3();
+        let mut mesh = EntityMesh::default();
+        mesh.set_origin(origin);
+        let anchor = (feet + glam::DVec3::Y * 2.3 - origin.as_dvec3()).as_vec3();
+        let glyphs = [(b'M', 0.0), (b'a', 6.0), (b'k', 12.0), (b'o', 17.0)];
+        mesh.label(anchor, Vec3::X, Vec3::Y, 23.0, glyphs.into_iter(), false);
+        let feet = (feet - origin.as_dvec3()).as_vec3();
+        mesh.batches[Layer::Label as usize]
+            .vertices
+            .iter()
+            .map(|v| Vec3::from(v.pos) - feet)
+            .collect()
+    }
+
+    #[test]
+    fn far_name_tags_keep_the_glyph_spacing_they_have_at_zero() {
+        let near = tag_offsets(NEAR_FEET);
+        let far = tag_offsets(FAR_FEET);
+        assert_eq!(near.len(), 4 * 4);
+        assert_eq!(near.len(), far.len());
+        for (a, b) in near.iter().zip(&far) {
+            assert!((*a - *b).abs().max_element() < 1e-3, "{a} vs {b}");
+        }
+        // The same tag in absolute f32 world positions, as before: a glyph
+        // pixel (~0.026 blocks) is below the 1/16 block f32 step out there.
+        let mut absolute = EntityMesh::default();
+        let glyphs = [(b'M', 0.0), (b'a', 6.0), (b'k', 12.0), (b'o', 17.0)];
+        let anchor = (FAR_FEET + glam::DVec3::Y * 2.3).as_vec3();
+        absolute.label(anchor, Vec3::X, Vec3::Y, 23.0, glyphs.into_iter(), false);
+        let feet = FAR_FEET.as_vec3();
+        let worst = absolute.batches[Layer::Label as usize]
+            .vertices
+            .iter()
+            .zip(&near)
+            .map(|(v, n)| ((Vec3::from(v.pos) - feet) - *n).abs().max_element())
+            .fold(0.0, f32::max);
+        assert!(worst > 1e-3, "absolute positions lost {worst}");
     }
 
     #[test]

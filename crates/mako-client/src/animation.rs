@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use glam::Vec3;
+use glam::{DVec3, Vec3};
 use mako_world::{Entities, Entity, EntityKind, FixedPos};
 
 use crate::net::EntityEvent;
@@ -49,6 +49,9 @@ fn lerp_angle(from: f32, to: f32, t: f32) -> f32 {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Sample {
     pub position: Vec3,
+    /// `position` in f64: subtract the render origin from this, not from
+    /// `position`, for anything drawn (f32 has 1/16 block steps at 900,000).
+    pub exact: DVec3,
     pub body_yaw: f32,
     pub head_yaw: f32,
     pub pitch: f32,
@@ -327,12 +330,14 @@ impl Motion {
         }
         let limb_amount =
             (self.prev_limb_amount + (self.limb_amount - self.prev_limb_amount) * t).min(1.0);
+        let exact = DVec3::new(
+            lerp(self.prev_pos[0], self.pos[0]),
+            lerp(self.prev_pos[1], self.pos[1]),
+            lerp(self.prev_pos[2], self.pos[2]),
+        );
         Sample {
-            position: Vec3::new(
-                lerp(self.prev_pos[0], self.pos[0]) as f32,
-                lerp(self.prev_pos[1], self.pos[1]) as f32,
-                lerp(self.prev_pos[2], self.pos[2]) as f32,
-            ),
+            position: exact.as_vec3(),
+            exact,
             body_yaw,
             head_yaw: wrap_degrees(head_yaw - body_yaw),
             pitch: self.prev_pitch + (self.pitch - self.prev_pitch) * t,

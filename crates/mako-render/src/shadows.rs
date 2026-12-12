@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use mako_assets::Image;
 
 use crate::frame_arena::{ArenaSlice, FrameArena};
@@ -29,9 +29,20 @@ pub struct ShadowCaster {
 #[derive(Debug, Default)]
 pub struct Shadows {
     casters: Vec<ShadowCaster>,
+    origin: IVec3,
 }
 
 impl Shadows {
+    /// Sets the integer block the casters pushed here are relative to; zero
+    /// means absolute world positions.
+    pub fn set_origin(&mut self, origin: IVec3) {
+        self.origin = origin;
+    }
+
+    pub fn origin(&self) -> IVec3 {
+        self.origin
+    }
+
     pub fn clear(&mut self) {
         self.casters.clear();
     }
@@ -299,7 +310,7 @@ impl ShadowRenderer {
         if self.vertices.is_some() {
             self.vertex_count = self.scratch.len() as u32;
         }
-        let origin = uniforms.origin();
+        let origin = uniforms.offset(shadows.origin());
         uniforms.set_view(Slot::Shadows, view_proj, origin);
     }
 

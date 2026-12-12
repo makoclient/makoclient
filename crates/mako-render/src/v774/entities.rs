@@ -3,7 +3,7 @@
 //! and the hurt tint, so the shader stays a plain textured-quad pass.
 
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::daylight::FogUniform;
@@ -59,9 +59,20 @@ const HURT_TINT_GB: f32 = 0.7;
 pub struct EntityMeshV774 {
     vertices: Vec<EntityVertex>,
     indices: Vec<u32>,
+    origin: IVec3,
 }
 
 impl EntityMeshV774 {
+    /// Sets the integer block the positions pushed into this mesh are
+    /// relative to (zero means absolute world positions).
+    pub fn set_origin(&mut self, origin: IVec3) {
+        self.origin = origin;
+    }
+
+    pub fn origin(&self) -> IVec3 {
+        self.origin
+    }
+
     pub fn clear(&mut self) {
         self.vertices.clear();
         self.indices.clear();
@@ -393,7 +404,11 @@ impl EntitiesV774 {
         if mesh.is_empty() {
             return;
         }
-        uniforms.set_view(Slot::EntitiesV774, view_proj, uniforms.origin());
+        uniforms.set_view(
+            Slot::EntitiesV774,
+            view_proj,
+            uniforms.offset(mesh.origin()),
+        );
         self.world.prepare(arena, mesh);
     }
 

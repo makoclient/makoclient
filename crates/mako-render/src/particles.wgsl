@@ -70,7 +70,7 @@ fn vs_main(
     );
     let lit = select(lightmap(light.x * 15.0, light.y * 15.0), vec3<f32>(1.0), light.z > 0.5);
     out.color = vec4<f32>(color.rgb * lit, color.a);
-    out.rel = local - (frame.fog_eye_start.xyz - frame.origin.xyz);
+    out.rel = local - frame.fog_eye_start.xyz;
     return out;
 }
 

@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat4, Vec3};
+use glam::{IVec3, Mat4, Vec3};
 use wgpu::util::DeviceExt;
 
 use crate::daylight::FogUniform;
@@ -23,9 +23,20 @@ struct BoxVertex {
 #[derive(Debug, Default)]
 pub struct Boxes {
     vertices: Vec<BoxVertex>,
+    origin: IVec3,
 }
 
 impl Boxes {
+    /// Sets the integer block the boxes pushed here are relative to; zero
+    /// means absolute world positions.
+    pub fn set_origin(&mut self, origin: IVec3) {
+        self.origin = origin;
+    }
+
+    pub fn origin(&self) -> IVec3 {
+        self.origin
+    }
+
     pub fn clear(&mut self) {
         self.vertices.clear();
     }
@@ -278,7 +289,7 @@ impl BoxRenderer {
         if boxes.is_empty() {
             return;
         }
-        let origin = uniforms.origin();
+        let origin = uniforms.offset(boxes.origin());
         uniforms.set_view(Slot::Boxes, view_proj, origin);
         let vertices = arena.upload(bytemuck::cast_slice(&boxes.vertices));
         if vertices.is_some() {
@@ -309,6 +320,35 @@ impl BoxRenderer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An entity hitbox built relative to the render origin (in f64) has the
+    /// same shape at 898,700 / 93 / 898,745 as at 0,0.
+    #[test]
+    fn far_boxes_keep_their_shape() {
+        let offsets = |feet: glam::DVec3| {
+            let origin = (feet + glam::DVec3::new(1.7, 1.62, 2.2)).floor().as_ivec3();
+            let mut boxes = Boxes::default();
+            boxes.set_origin(origin);
+            let at = (feet - origin.as_dvec3()).as_vec3();
+            boxes.push(
+                at - Vec3::new(0.3, 0.0, 0.3),
+                at + Vec3::new(0.3, 1.8, 0.3),
+                [1.0; 4],
+            );
+            boxes
+                .vertices
+                .iter()
+                .map(|v| Vec3::from(v.pos) - at)
+                .collect::<Vec<_>>()
+        };
+        let near = offsets(glam::DVec3::new(0.41, 93.0, 0.77));
+        let far = offsets(glam::DVec3::new(898_700.41, 93.0, 898_745.77));
+        assert_eq!(near.len(), 13 * 24);
+        assert_eq!(near.len(), far.len());
+        for (a, b) in near.iter().zip(&far) {
+            assert!((*a - *b).abs().max_element() < 1e-3, "{a} vs {b}");
+        }
+    }
 
     #[test]
     fn a_box_has_faces_and_outline() {

@@ -47,7 +47,7 @@ fn vs_main(v: VertexIn) -> VertexOut {
     out.uv = v.uv;
     out.color = v.color;
     out.extra = v.extra;
-    out.rel = v.pos - fog.eye_start.xyz;
+    out.rel = v.pos - frame.origin.xyz - fog.eye_start.xyz;
     return out;
 }
 
