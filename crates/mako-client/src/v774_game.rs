@@ -1360,6 +1360,7 @@ impl Game {
             });
             let batch = gfx.renderer.particle_batch_mut();
             batch.clear();
+            batch.origin = self.camera.render_origin();
             let partial = f64::from(self.particle_clock / PARTICLE_TICK);
             self.effects.fill(batch, partial);
             self.particles.fill(batch, partial);

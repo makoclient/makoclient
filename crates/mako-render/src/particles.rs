@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::{Mat3, Mat4, Vec3};
+use glam::{IVec3, Mat3, Mat4, Vec3};
 use mako_assets::{BlockAtlas, Image};
 use mako_world::BlockState;
 use mako_world::blocks::render_tables;
@@ -56,6 +56,9 @@ pub struct ParticleBatch {
     pub blocks: Vec<ParticleInstance>,
     pub items: Vec<ParticleInstance>,
     pub footprints: Vec<ParticleInstance>,
+    /// The integer block particle positions are relative to; zero means
+    /// absolute world positions. `clear` keeps it.
+    pub origin: IVec3,
 }
 
 impl ParticleBatch {
@@ -371,7 +374,7 @@ impl ParticleRenderer {
             light,
             fog: *fog,
             extra,
-            origin: uniforms.origin().extend(0.0).to_array(),
+            origin: uniforms.offset(batch.origin).extend(0.0).to_array(),
         };
         uniforms.set(Slot::Particles, bytemuck::bytes_of(&uniform));
         for (index, layer) in layers.into_iter().enumerate() {

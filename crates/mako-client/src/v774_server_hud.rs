@@ -1271,6 +1271,8 @@ impl NameTags {
         let world = scene.world;
         let camera = scene.camera;
         let eye = camera.eye();
+        // Tag anchors below are relative to the render origin (f64 maths).
+        mesh.set_origin(camera.render_origin());
         let origin = camera.render_origin().as_dvec3();
         let forward = camera.forward();
         let right = forward.cross(Vec3::Y).normalize_or_zero();

@@ -47,15 +47,21 @@ fn vs_streak(v: StreakIn) -> StreakOut {
     let c = corner(v.index);
     let snow = (v.flags & 1u) == 1u;
     let radius = weather.params.y;
-    let center = vec2<f32>(v.column.x + 0.5, v.column.z + 0.5);
+    // Columns are integer blocks and the origin an integer block, so this
+    // difference is exact; the eye is relative to the origin too. Everything
+    // below works near zero and stays precise far from 0,0.
+    let column = v.column - weather.origin.xyz;
+    let center = vec2<f32>(column.x + 0.5, column.z + 0.5);
     let offset = center - weather.eye.xz;
     let dist2 = dot(offset, offset);
     let dir = offset / max(sqrt(dist2), 0.001);
     let right = vec2<f32>(-dir.y, dir.x) * 0.5;
     let xz = center + right * (c.x * 2.0 - 1.0);
-    let low = max(weather.eye.y - radius, v.column.y);
-    let high = max(weather.eye.y + radius, v.column.y);
-    let y = mix(low, high, c.y);
+    let low = max(weather.eye.y - radius, column.y);
+    let high = max(weather.eye.y + radius, column.y);
+    let y_rel = mix(low, high, c.y);
+    // The texture scrolls with the world height, not the relative one.
+    let y = y_rel + weather.origin.y;
     let r = column_random(v.column.x, v.column.z);
     let t = weather.eye.w;
     var uv: vec2<f32>;
@@ -68,7 +74,7 @@ fn vs_streak(v: StreakIn) -> StreakOut {
         falloff = (1.0 - dist2 / (radius * radius)) * 0.5 + 0.5;
     }
     var out: StreakOut;
-    out.clip = weather.view_proj * vec4<f32>(vec3<f32>(xz.x, y, xz.y) - weather.origin.xyz, 1.0);
+    out.clip = weather.view_proj * vec4<f32>(xz.x, y_rel, xz.y, 1.0);
     out.uv = uv;
     out.flags = v.flags;
     out.alpha = clamp(falloff, 0.0, 1.0) * weather.params.x;

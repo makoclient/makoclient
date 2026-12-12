@@ -457,6 +457,8 @@ impl EntitiesV774Client {
         let world = scene.world;
         let camera = scene.camera;
         mesh.clear();
+        // Positions below are relative to the render origin (f64 maths).
+        mesh.set_origin(camera.render_origin());
         self.motions.track(&world.entities);
         self.motions.advance(scene.dt, &world.entities);
         if world.entities.is_empty() {

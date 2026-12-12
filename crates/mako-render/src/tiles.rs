@@ -1,5 +1,5 @@
 use bytemuck::{Pod, Zeroable};
-use glam::Mat4;
+use glam::{IVec3, Mat4};
 use mako_assets::{Image, SheetRect, TILE_SHEET_HEIGHT, TILE_SHEET_WIDTH};
 
 use crate::daylight::FogUniform;
@@ -79,6 +79,8 @@ pub struct TileRenderer {
     statics: Stream,
     dynamics: Stream,
     beams: Stream,
+    /// The integer block all tile vertices are relative to (`StaticMesh::origin`).
+    origin: IVec3,
 }
 
 impl TileRenderer {
@@ -233,6 +235,7 @@ impl TileRenderer {
             statics: Stream::new(),
             dynamics: Stream::new(),
             beams: Stream::new(),
+            origin: IVec3::ZERO,
         }
     }
 
@@ -304,13 +307,16 @@ impl TileRenderer {
         queue.write_buffer(&self.fog, 0, bytemuck::bytes_of(fog));
     }
 
+    /// Uploads the static tile mesh. Its vertices, and those of every
+    /// dynamic upload after it, are relative to `origin`.
     pub fn upload_static(
         &mut self,
         device: &wgpu::Device,
         queue: &GatedQueue,
-        opaque: &[TileVertex],
-        beams: &[TileVertex],
+        (opaque, beams): (&[TileVertex], &[TileVertex]),
+        origin: IVec3,
     ) {
+        self.origin = origin;
         self.statics.upload(device, queue, "tile entities", opaque);
         self.beams.upload(device, queue, "beacon beams", beams);
     }
@@ -339,7 +345,7 @@ impl TileRenderer {
             view_proj: view_proj.to_cols_array_2d(),
             light,
             extra,
-            origin: uniforms.origin().extend(0.0).to_array(),
+            origin: uniforms.offset(self.origin).extend(0.0).to_array(),
         };
         uniforms.set(Slot::Tiles, bytemuck::bytes_of(&uniform));
     }
