@@ -66,7 +66,7 @@ impl Rarity {
     }
 }
 
-fn added<'a>(slot: &'a Slot, id: i32) -> Option<&'a DataComponent> {
+fn added(slot: &Slot, id: i32) -> Option<&DataComponent> {
     slot.added.iter().find(|component| component.id() == id)
 }
 
@@ -88,9 +88,11 @@ fn registry_name<'a>(
     lookups: &'a RegistryLookups,
     items: &'a ItemRegistry,
 ) -> Option<&'a str> {
-    lookups
-        .item_name(slot.item_id)
-        .or_else(|| u16::try_from(slot.item_id).ok().and_then(|id| items.name(id)))
+    lookups.item_name(slot.item_id).or_else(|| {
+        u16::try_from(slot.item_id)
+            .ok()
+            .and_then(|id| items.name(id))
+    })
 }
 
 pub fn rarity(slot: &Slot, lookups: &RegistryLookups, items: &ItemRegistry) -> Rarity {
@@ -248,7 +250,10 @@ mod tests {
             ("block.minecraft.stone", "Stone"),
             ("item.minecraft.diamond_sword", "Diamond Sword"),
             ("item.minecraft.golden_apple", "Golden Apple"),
-            ("item.minecraft.potion.effect.swiftness", "Potion of Swiftness"),
+            (
+                "item.minecraft.potion.effect.swiftness",
+                "Potion of Swiftness",
+            ),
             ("item.minecraft.potion.effect.empty", "Uncraftable Potion"),
         ]
         .into_iter()
@@ -315,10 +320,12 @@ mod tests {
     fn a_custom_name_wins_and_keeps_its_own_colour() {
         let items = registry();
         let mut sword = stack(&items, "minecraft:diamond_sword");
-        sword.added.push(DataComponent::CustomName(Nbt::Compound(vec![
-            ("text".to_string(), Nbt::String("Bonk".to_string())),
-            ("color".to_string(), Nbt::String("red".to_string())),
-        ])));
+        sword
+            .added
+            .push(DataComponent::CustomName(Nbt::Compound(vec![
+                ("text".to_string(), Nbt::String("Bonk".to_string())),
+                ("color".to_string(), Nbt::String("red".to_string())),
+            ])));
         let spans = display_name(&sword, &RegistryLookups::empty(), &items, &lang());
         assert_eq!(text(&spans), "Bonk");
         assert_eq!(spans[0].color, 0xff5555);
@@ -354,6 +361,8 @@ mod tests {
     #[test]
     fn empty_slots_have_no_name() {
         let items = registry();
-        assert!(display_name(&Slot::empty(), &RegistryLookups::empty(), &items, &lang()).is_empty());
+        assert!(
+            display_name(&Slot::empty(), &RegistryLookups::empty(), &items, &lang()).is_empty()
+        );
     }
 }
