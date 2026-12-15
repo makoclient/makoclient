@@ -1,0 +1,85 @@
+import { Theme } from "theme.slint";
+import { DialogButton } from "updates.slint";
+
+/// The first-start question about usage statistics (`src/pages/consent.rs`). It has no close button: the player
+/// answers it once, and Settings -> Privacy changes the answer later.
+export global ConsentState {
+    in-out property <bool> open;
+
+    callback answer(bool);
+}
+
+export component ConsentDialog inherits Rectangle {
+    background: Theme.a(Theme.bg, 224);
+
+    // Swallows clicks: the question stays until it is answered.
+    TouchArea { }
+
+    panel := Rectangle {
+        width: min(30 * Theme.rem, root.width - 48px);
+        height: content.preferred-height;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        background: Theme.surface;
+        border-radius: Theme.radius-lg;
+        drop-shadow-color: #0000008c;
+        drop-shadow-blur: 60px;
+        drop-shadow-offset-y: 24px;
+        accessible-role: groupbox;
+        accessible-label: "Help improve Mako";
+
+        content := VerticalLayout {
+            padding: 1.5 * Theme.rem;
+            padding-top: 1.25 * Theme.rem;
+            spacing: 1 * Theme.rem;
+
+            Text {
+                height: 2.5 * Theme.rem;
+                text: "Help improve Mako";
+                color: Theme.text;
+                font-family: Theme.brand-font;
+                font-size: 1.5 * Theme.rem;
+                font-weight: Theme.semibold;
+                vertical-alignment: center;
+            }
+
+            Text {
+                text: "Share anonymous usage statistics and benchmark results? Usage statistics include your game version, operating system, graphics card, FPS, play time and a random install ID. Benchmark results include your CPU, RAM, graphics card, screen resolution and the benchmark numbers, and are sent automatically when you run one or Quick setup.";
+                color: Theme.soft;
+                font-size: 0.875 * Theme.rem;
+                wrap: word-wrap;
+            }
+
+            Text {
+                text: "We never receive your name, account, IP address, servers or chat. You can change this any time in Settings, Privacy.";
+                color: Theme.soft;
+                font-size: 0.875 * Theme.rem;
+                wrap: word-wrap;
+            }
+
+            HorizontalLayout {
+                spacing: 2 * Theme.rem;
+                padding-top: 0.5 * Theme.rem;
+
+                // Same width for both, as in the web dialog: the panel padding is 3rem and the gap 2rem.
+                DialogButton {
+                    width: (panel.width - 5 * Theme.rem) / 2;
+                    label: "No thanks";
+                    clicked => { ConsentState.answer(false); }
+                }
+                DialogButton {
+                    width: (panel.width - 5 * Theme.rem) / 2;
+                    label: "Allow";
+                    accent: true;
+                    clicked => { ConsentState.answer(true); }
+                }
+            }
+        }
+
+        Rectangle {
+            border-radius: Theme.radius-lg;
+            border-width: 1px;
+            border-color: Theme.edge;
+        }
+    }
+}

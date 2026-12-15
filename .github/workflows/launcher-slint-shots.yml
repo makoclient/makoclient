@@ -53,7 +53,7 @@ jobs:
             update-checking update-up-to-date update-available update-available-portable update-downloading \
             update-downloading-unknown update-verifying update-ready update-ready-auto update-ready-running \
             update-installing update-failed update-offline update-toast-ready update-toast-installing \
-            update-toast-updated crash-dialog crash-dialog-shared crash-dialog-copied; do
+            update-toast-updated crash-dialog crash-dialog-shared crash-dialog-copied consent; do
             target/debug/mako-launcher-slint --screenshot "shots/play-$state.png" --page play --state "$state"
           done
           for state in import-dialog import-importing import-done import-error import-empty import-hint quick-intro quick-battery quick-running quick-done quick-failed-api quick-error; do

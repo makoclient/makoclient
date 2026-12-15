@@ -157,6 +157,7 @@ pub fn attach(app: &AppWindow, launcher: Handle) {
     });
     std::thread::spawn(move || {
         controller.load();
+        super::consent::wait();
         controller.first_run();
         loop {
             std::thread::sleep(PLAYER_POLL);
