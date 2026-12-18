@@ -5,8 +5,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
 use mako_assets::ResourcePack;
-use reqwest::Url;
-use reqwest::blocking::{Client, Response};
+use mako_http::Url;
+use mako_http::{Client, Response};
 use serde::Deserialize;
 use sha2::{Digest, Sha512};
 
@@ -391,7 +391,7 @@ fn client(timeout: Duration) -> Result<Client, Failure> {
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(timeout)
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        .redirect(mako_http::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 3 || !allowed_url(attempt.url()) {
                 attempt.error("redirect rejected")
             } else {

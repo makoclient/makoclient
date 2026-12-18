@@ -18,6 +18,7 @@ mako-client-base = { path = "crates/mako-client-base" }
 mako-client-cosmetics = { path = "crates/mako-client-cosmetics" }
 mako-client-v774 = { path = "crates/mako-client-v774" }
 mako-client-survival = { path = "crates/mako-client-survival" }
+mako-http = { path = "crates/mako-http" }
 mako-import = { path = "crates/mako-import" }
 mako-launcher-core = { path = "crates/mako-launcher-core" }
 mako-integrated-server = { path = "crates/mako-integrated-server" }

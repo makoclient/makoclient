@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::{Result, bail};
 use mako_assets::MinecraftDir;
-use reqwest::blocking::Client;
+use mako_http::Client;
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 use thiserror::Error;
@@ -327,7 +327,7 @@ impl VersionDownloader {
         let http = Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+            .redirect(mako_http::redirect::Policy::custom(move |attempt| {
                 if attempt.previous().len() >= MAX_REDIRECTS {
                     attempt.stop()
                 } else if validate_url(attempt.url().as_str(), allow_local).is_ok() {

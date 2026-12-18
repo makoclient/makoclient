@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::time::{Duration, Instant};
 
-use reqwest::header::CONTENT_TYPE;
+use mako_http::header::CONTENT_TYPE;
 use serde::Serialize;
 
 use crate::menu::config_dir;
@@ -778,11 +778,11 @@ pub fn post_json(url: &str, body: Vec<u8>) -> bool {
         .is_ok_and(|response| response.status().is_success())
 }
 
-fn http_client() -> Option<reqwest::blocking::Client> {
-    reqwest::blocking::Client::builder()
+fn http_client() -> Option<mako_http::Client> {
+    mako_http::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(mako_http::redirect::Policy::none())
         .build()
         .ok()
 }

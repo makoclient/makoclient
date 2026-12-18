@@ -204,12 +204,12 @@ fn load_cached(dir: &Path) -> Option<Loaded> {
 }
 
 fn fetch(dir: Option<&Path>) -> Result<Loaded> {
-    let client = reqwest::blocking::Client::builder()
+    let client = mako_http::Client::builder()
         .https_only(true)
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(mako_http::redirect::Policy::none())
         .build()?;
     let raw = download(&client, CATALOG_URL, MAX_CATALOG_BYTES)?;
     let catalog = parse(&raw)?;
@@ -337,7 +337,7 @@ fn link(kind: &str, url: Option<&str>) -> Option<Arc<str>> {
         .iter()
         .find(|(name, _)| *name == kind)
         .map(|(_, hosts)| *hosts)?;
-    let parsed = reqwest::Url::parse(url).ok()?;
+    let parsed = mako_http::Url::parse(url).ok()?;
     let ok = url.len() <= MAX_LINK
         && parsed.scheme() == "https"
         && parsed.username().is_empty()
@@ -579,7 +579,7 @@ fn check_frames(bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn download(client: &reqwest::blocking::Client, url: &str, limit: u64) -> Result<Vec<u8>> {
+fn download(client: &mako_http::Client, url: &str, limit: u64) -> Result<Vec<u8>> {
     let response = client.get(url).send()?.error_for_status()?;
     ensure!(
         response.content_length().is_none_or(|len| len <= limit),
@@ -591,12 +591,7 @@ fn download(client: &reqwest::blocking::Client, url: &str, limit: u64) -> Result
     Ok(bytes)
 }
 
-fn file(
-    client: &reqwest::blocking::Client,
-    dir: Option<&Path>,
-    sha: &str,
-    limit: u64,
-) -> Result<Vec<u8>> {
+fn file(client: &mako_http::Client, dir: Option<&Path>, sha: &str, limit: u64) -> Result<Vec<u8>> {
     if let Some(bytes) = dir.and_then(|dir| cached_file(dir, sha, limit)) {
         return Ok(bytes);
     }

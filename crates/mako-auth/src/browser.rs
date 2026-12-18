@@ -3,7 +3,7 @@ use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use reqwest::Url;
+use mako_http::Url;
 use sha2::{Digest, Sha256};
 
 use crate::{Auth, AuthError, SCOPE, Secret, valid_token};

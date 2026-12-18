@@ -43,7 +43,7 @@ impl Auth {
         }
         let url = format!("{}{uuid}", self.endpoints().session_profile);
         let reply = self.send(self.http().get(url))?;
-        if reply.status == reqwest::StatusCode::NO_CONTENT {
+        if reply.status == mako_http::StatusCode::NO_CONTENT {
             return Ok(None);
         }
         if !reply.status.is_success() {
@@ -70,7 +70,7 @@ impl Auth {
         );
         let reply = self.send(self.http().get(url))?;
         match reply.status {
-            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::NO_CONTENT => Ok(None),
+            mako_http::StatusCode::NOT_FOUND | mako_http::StatusCode::NO_CONTENT => Ok(None),
             status if status.is_success() => {
                 let profile: ProfileId = reply.json(PROFILES)?;
                 self.profile_textures(&profile.id)

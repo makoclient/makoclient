@@ -237,7 +237,7 @@ impl Auth {
         let reply = self.send(
             self.http()
                 .post(format!("{base}/player/certificates"))
-                .header(reqwest::header::AUTHORIZATION, &bearer),
+                .header(mako_http::header::AUTHORIZATION, &bearer),
         )?;
         match reply.status.as_u16() {
             200 => {}

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 use base64::Engine;
-use reqwest::blocking::Client;
+use mako_http::Client;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 

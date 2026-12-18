@@ -9,8 +9,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
+use mako_http::Client;
 use minisign_verify::{PublicKey, Signature};
-use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -82,7 +82,7 @@ impl HttpFetch {
         let http = Client::builder()
             .timeout(REQUEST_TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(mako_http::redirect::Policy::none())
             .user_agent(concat!("MakoLauncher/", env!("MAKO_RELEASE_VERSION")))
             .build()
             .map_err(|_| DeltaError::Network("the update server".into()))?;

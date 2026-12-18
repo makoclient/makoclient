@@ -10,7 +10,7 @@ publish.workspace = true
 base64.workspace = true
 getrandom = "0.4"
 mako-protocol.workspace = true
-reqwest = { version = "0.13", default-features = false, features = ["blocking", "form", "json", "native-tls"] }
+mako-http.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"

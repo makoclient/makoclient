@@ -6,10 +6,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mako_http::Client;
+use mako_http::header::{ACCEPT, CONTENT_LENGTH};
+use mako_http::redirect::Policy;
 use minisign_verify::{PublicKey, Signature};
-use reqwest::blocking::Client;
-use reqwest::header::{ACCEPT, CONTENT_LENGTH};
-use reqwest::redirect::Policy;
 use semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
@@ -365,7 +365,7 @@ impl Feed {
             if !response.status().is_success() {
                 continue;
             }
-            if response.status() == reqwest::StatusCode::NO_CONTENT {
+            if response.status() == mako_http::StatusCode::NO_CONTENT {
                 return Ok(None);
             }
             let mut body = Vec::new();

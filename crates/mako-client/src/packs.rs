@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use mako_assets::ResourcePack;
-use reqwest::Url;
+use mako_http::Url;
 use sha1::{Digest, Sha1};
 
 use crate::pack_cache::PackCache;
@@ -60,10 +60,10 @@ pub fn download(
         return ResourcePack::from_zip("Server Resource Pack".into(), bytes)
             .context("cannot open cached resource pack");
     }
-    let client = reqwest::blocking::Client::builder()
+    let client = mako_http::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(900))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+        .redirect(mako_http::redirect::Policy::custom(|attempt| {
             if attempt.previous().len() >= 5 || !http_url(attempt.url()) {
                 attempt.error("resource pack redirect rejected")
             } else {
@@ -75,7 +75,7 @@ pub fn download(
     let mut response = client
         .get(url)
         .send()
-        .and_then(reqwest::blocking::Response::error_for_status)
+        .and_then(mako_http::Response::error_for_status)
         .map_err(|_| anyhow::anyhow!("resource pack HTTP request failed"))?;
     ensure!(
         response

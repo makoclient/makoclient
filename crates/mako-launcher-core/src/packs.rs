@@ -53,14 +53,14 @@ pub trait Net {
     fn get(&self, url: &str, timeout: Duration) -> Result<Box<dyn Read>>;
 }
 
-pub struct Http(reqwest::blocking::Client);
+pub struct Http(mako_http::Client);
 
 impl Http {
     pub fn new() -> Result<Self> {
-        let client = reqwest::blocking::Client::builder()
+        let client = mako_http::Client::builder()
             .user_agent(USER_AGENT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            .redirect(mako_http::redirect::Policy::custom(|attempt| {
                 let trusted = attempt.url().scheme() == "https"
                     && matches!(attempt.url().host_str(), Some(API_HOST | CDN_HOST));
                 if attempt.previous().len() >= 5 || !trusted {

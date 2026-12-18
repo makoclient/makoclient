@@ -785,17 +785,17 @@ pub fn report_body(report: &Report, machine: &Machine) -> Value {
 }
 
 pub fn send_report(body: &Value) -> bool {
-    let Ok(client) = reqwest::blocking::Client::builder()
+    let Ok(client) = mako_http::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(20))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(mako_http::redirect::Policy::none())
         .build()
     else {
         return false;
     };
     client
         .post(REPORT_URL)
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .header(mako_http::header::CONTENT_TYPE, "application/json")
         .body(body.to_string())
         .send()
         .is_ok_and(|response| response.status().is_success())

@@ -3,7 +3,7 @@
 use std::io::Read;
 use std::time::Duration;
 
-use reqwest::blocking::Client;
+use mako_http::Client;
 
 use crate::catalog::MAX_SNAPSHOT_BYTES;
 use crate::mods::Net;
@@ -39,7 +39,7 @@ impl Http {
     }
 }
 
-fn read_limited(response: reqwest::blocking::Response, limit: u64) -> Result<Vec<u8>, String> {
+fn read_limited(response: mako_http::Response, limit: u64) -> Result<Vec<u8>, String> {
     let mut body = Vec::new();
     response
         .take(limit + 1)

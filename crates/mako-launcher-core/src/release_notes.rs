@@ -498,7 +498,7 @@ pub fn fetch(dir: &Path, version: &str) -> Result<Notes> {
     {
         bail!("This build has no release version.");
     }
-    let http = reqwest::blocking::Client::builder()
+    let http = mako_http::Client::builder()
         .timeout(Duration::from_secs(15))
         .user_agent(USER_AGENT)
         .build()

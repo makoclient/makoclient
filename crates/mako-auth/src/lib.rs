@@ -16,8 +16,8 @@ mod xbox;
 use std::io::Read;
 use std::time::Duration;
 
-use reqwest::StatusCode;
-use reqwest::blocking::{Client, RequestBuilder};
+use mako_http::StatusCode;
+use mako_http::{Client, RequestBuilder};
 use serde::de::DeserializeOwned;
 
 pub use backend::{
@@ -101,7 +101,7 @@ impl Auth {
         let http = Client::builder()
             .timeout(TIMEOUT)
             .connect_timeout(CONNECT_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
+            .redirect(mako_http::redirect::Policy::none())
             .user_agent(concat!("MakoClient/", env!("MAKO_RELEASE_VERSION")))
             .build()
             .map_err(|_| AuthError::Setup)?;
@@ -118,7 +118,7 @@ impl Auth {
 
     pub(crate) fn send(&self, request: RequestBuilder) -> Result<Reply, AuthError> {
         let response = request
-            .header(reqwest::header::ACCEPT, "application/json")
+            .header(mako_http::header::ACCEPT, "application/json")
             .send()
             .map_err(|_| AuthError::Offline)?;
         let status = response.status();

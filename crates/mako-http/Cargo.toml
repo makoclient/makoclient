@@ -1,0 +1,22 @@
+[package]
+name = "mako-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "A small blocking HTTP client on ureq (no async runtime), shaped like reqwest::blocking"
+
+[dependencies]
+serde = { workspace = true }
+serde_json.workspace = true
+url = "2"
+# System TLS (OpenSSL / Schannel / Secure Transport) and the platform's root store, as reqwest's `native-tls` did.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+
+[lints]
+workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# reqwest read the Windows system proxy as well as the environment.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }

@@ -105,7 +105,7 @@ impl Auth {
         let reply = self.send(
             self.http()
                 .get(format!("{base}/entitlements/mcstore"))
-                .header(reqwest::header::AUTHORIZATION, &bearer),
+                .header(mako_http::header::AUTHORIZATION, &bearer),
         )?;
         if !reply.status.is_success() {
             return Err(status_error(reply.status.as_u16()));
@@ -121,7 +121,7 @@ impl Auth {
         let reply = self.send(
             self.http()
                 .get(format!("{base}/minecraft/profile"))
-                .header(reqwest::header::AUTHORIZATION, &bearer),
+                .header(mako_http::header::AUTHORIZATION, &bearer),
         )?;
         match reply.status.as_u16() {
             200 => {}

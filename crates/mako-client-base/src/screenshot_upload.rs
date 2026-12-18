@@ -2,9 +2,9 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
+use mako_http::StatusCode;
+use mako_http::header::CONTENT_TYPE;
 use mako_render::Screenshot;
-use reqwest::StatusCode;
-use reqwest::header::CONTENT_TYPE;
 use serde::Deserialize;
 
 use crate::links;
@@ -81,10 +81,10 @@ pub fn upload(endpoint: &str, png: Vec<u8>) -> Result<String, String> {
     if png.len() > MAX_PNG {
         return Err("The picture is too large".into());
     }
-    let client = reqwest::blocking::Client::builder()
+    let client = mako_http::Client::builder()
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::none())
+        .redirect(mako_http::redirect::Policy::none())
         .build()
         .map_err(|error| {
             log::warn!("cannot start the screenshot upload: {error}");
