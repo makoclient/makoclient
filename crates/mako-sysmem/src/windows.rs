@@ -2,9 +2,12 @@
 
 use std::mem::size_of;
 
+use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
 use windows_sys::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows_sys::Win32::System::SystemInformation::{
+    GetProductInfo, GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW,
+};
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessorNumber, GetCurrentThread, SetThreadPriority,
     THREAD_PRIORITY_BELOW_NORMAL,
@@ -51,6 +54,32 @@ pub fn total_memory() -> Option<u64> {
     // call only writes into it.
     let ok = unsafe { GlobalMemoryStatusEx(&mut status) };
     (ok != 0).then_some(status.ullTotalPhys)
+}
+
+pub fn version() -> Option<crate::WindowsVersion> {
+    let mut info = OSVERSIONINFOW {
+        dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32,
+        dwMajorVersion: 0,
+        dwMinorVersion: 0,
+        dwBuildNumber: 0,
+        dwPlatformId: 0,
+        szCSDVersion: [0; 128],
+    };
+    // SAFETY: `info` is a live struct whose size field holds its exact size, and the call only writes into it.
+    let status = unsafe { RtlGetVersion(&mut info) };
+    if status != 0 {
+        return None;
+    }
+    let mut product = 0;
+    // SAFETY: `product` is a live u32 that the call writes to; the other arguments are plain numbers.
+    let known =
+        unsafe { GetProductInfo(info.dwMajorVersion, info.dwMinorVersion, 0, 0, &mut product) };
+    Some(crate::WindowsVersion {
+        major: info.dwMajorVersion,
+        minor: info.dwMinorVersion,
+        build: info.dwBuildNumber,
+        product: if known != 0 { product } else { 0 },
+    })
 }
 
 pub fn lower_current_thread() -> std::io::Result<()> {

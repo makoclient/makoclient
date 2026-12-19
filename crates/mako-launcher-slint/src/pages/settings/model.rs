@@ -156,7 +156,7 @@ impl Model {
             api_index,
             crash_reports: preferences.crash_reports,
             daily_count: preferences.daily_count,
-            analytics: preferences.analytics == Some(true),
+            analytics: preferences.analytics_allowed(),
             all_off: !Change::SendNothing.changes(preferences),
             auto_update: preferences.auto_update,
             channel: preferences.update_channel,
@@ -229,7 +229,7 @@ impl Change {
             Self::GraphicsApi(api) => preferences.graphics_api = *api,
             Self::CrashReports(on) => preferences.crash_reports = *on,
             Self::DailyCount(on) => preferences.daily_count = *on,
-            Self::Analytics(on) => preferences.analytics = Some(*on),
+            Self::Analytics(on) => preferences.answer_analytics(*on),
             Self::AutoUpdate(on) => preferences.auto_update = *on,
             Self::Channel(channel) => preferences.update_channel = *channel,
             Self::LauncherTheme(theme) => preferences.launcher_theme.clone_from(theme),
@@ -241,7 +241,7 @@ impl Change {
             Self::SendNothing => {
                 preferences.crash_reports = false;
                 preferences.daily_count = false;
-                preferences.analytics = Some(false);
+                preferences.answer_analytics(false);
             }
         }
     }

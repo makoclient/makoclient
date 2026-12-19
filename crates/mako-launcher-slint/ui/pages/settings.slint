@@ -1498,7 +1498,7 @@ export component SettingsPage inherits Rectangle {
                             }
                             ToggleRow {
                                 name: "Usage statistics";
-                                tip: "Version, system, graphics card, FPS, play time and benchmarks with a random install ID. Never your name, account, servers or chat. Off until you allow it.";
+                                tip: "Game version, exact system version, graphics card, the settings that affect speed, FPS, how many frames were slow and why, play time and benchmarks with a random install ID. Never your name, account, servers or chat. Off until you allow it.";
                                 checked: SettingsState.analytics;
                                 toggled(on) => { SettingsState.analytics-toggled(on); }
                             }
@@ -1542,7 +1542,7 @@ export component SettingsPage inherits Rectangle {
                                 }
                                 DataItem {
                                     term: "Usage statistics, benchmark results and Quick setup results";
-                                    detail: "Version, OS, CPU, graphics card, FPS and play time, to telemetry.makoclient.com and bench.makoclient.com. A random install ID goes with usage statistics only. Only if you allow it above.";
+                                    detail: "Game version, exact OS version, CPU, graphics card, speed settings, FPS, slow frame counts and play time, to telemetry.makoclient.com and bench.makoclient.com. A random install ID goes with usage statistics only. Only if you allow it above.";
                                 }
                                 DataItem {
                                     term: "Beta access check";

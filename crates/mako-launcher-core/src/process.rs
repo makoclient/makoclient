@@ -132,7 +132,7 @@ pub fn arguments(
     if preferences.checker && crate::account::DEV_BUILD {
         args.push("--checker".into());
     }
-    if preferences.analytics == Some(true) {
+    if preferences.analytics_allowed() {
         args.push("--analytics".into());
     }
     if !preferences.crash_reports {
@@ -731,6 +731,7 @@ mod tests {
             arguments(
                 &Preferences {
                     analytics,
+                    analytics_version: crate::preferences::ANALYTICS_VERSION,
                     crash_reports,
                     daily_count: false,
                     ..Preferences::default()
@@ -749,6 +750,12 @@ mod tests {
         assert_eq!(args(None, false)?, expected);
         expected.insert(base.len(), "--analytics");
         assert_eq!(args(Some(true), false)?, expected);
+        let stale = Preferences {
+            analytics: Some(true),
+            daily_count: false,
+            ..Preferences::default()
+        };
+        assert_eq!(arguments(&stale, None, Start::Multiplayer)?, base);
         let counted = arguments(&Preferences::default(), None, Start::Multiplayer)?;
         assert_eq!(counted.last().map(String::as_str), Some("--daily-count"));
         Ok(())

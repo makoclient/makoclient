@@ -1676,7 +1676,7 @@ pub fn fixture(app: &AppWindow, name: &str) -> Result<()> {
         "privacy-off" => {
             preferences.crash_reports = false;
             preferences.daily_count = false;
-            preferences.analytics = Some(false);
+            preferences.answer_analytics(false);
             2
         }
         "updates" => 3,

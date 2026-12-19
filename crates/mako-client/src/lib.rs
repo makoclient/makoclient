@@ -68,6 +68,7 @@ mod modrinth;
 mod net;
 mod options;
 mod options_menu;
+mod os_info;
 mod pack_browser;
 mod pack_menu;
 mod packs;
@@ -223,6 +224,14 @@ pub fn run() -> Result<()> {
         Some(id) => ProtocolVersion::from_game_version(id)
             .with_context(|| format!("unknown --game-version {id}; use 1.8.9 or 1.21.11"))?,
     };
+    telemetry::set_game(game_version.game_version());
+    v774_game::set_activity_hook(|code| {
+        telemetry::heartbeat(match code {
+            1 => telemetry::Activity::Singleplayer,
+            2 => telemetry::Activity::Multiplayer,
+            _ => telemetry::Activity::Menu,
+        });
+    });
     // 1.21.11 opens the same title screen as 1.8.9 unless it joins, hosts or
     // runs headless; the title screen needs the 1.8.9 font and widgets.
     let modern = game_version == ProtocolVersion::V1_21_11

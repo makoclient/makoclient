@@ -36,7 +36,7 @@ pub fn attach(app: &AppWindow, launcher: &Handle) {
     // A launcher whose preferences cannot be read does not ask: the first run goes on without the question.
     let unanswered = launcher::lock(launcher)
         .and_then(|mut launcher| launcher.snapshot())
-        .is_ok_and(|snapshot| snapshot.preferences.analytics.is_none());
+        .is_ok_and(|snapshot| snapshot.preferences.analytics_unanswered());
     let state = app.global::<ConsentState>();
     state.on_answer({
         let window = app.as_weak();

@@ -217,7 +217,7 @@ fn finish_quick_setup(
     let Ok(mut launcher) = lock(handle) else {
         return false;
     };
-    let share = launcher.preferences.analytics == Some(true);
+    let share = launcher.preferences.analytics_allowed();
     let applied = report.choice.is_some_and(|choice| {
         let mut next = launcher.preferences.clone();
         let undo_path = launcher.undo_path();

@@ -58,6 +58,8 @@ pub struct Preferences {
     pub game_version: String,
     pub enabled_mods: Vec<ModKey>,
     pub analytics: Option<bool>,
+    /// The consent text version the analytics answer was given for; an older answer is asked again.
+    pub analytics_version: u32,
     pub crash_reports: bool,
     /// The anonymous daily player count: on unless the player turns it off.
     pub daily_count: bool,
@@ -83,6 +85,9 @@ pub struct Preferences {
 
 pub const MAX_SOUND_VOLUME: u8 = 100;
 
+/// Version 2 added the exact system, the speed settings and slow frame counts to the usage statistics.
+pub const ANALYTICS_VERSION: u32 = 2;
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
@@ -93,6 +98,7 @@ impl Default for Preferences {
             game_version: versions::DEFAULT.into(),
             enabled_mods: Vec::new(),
             analytics: None,
+            analytics_version: 0,
             crash_reports: true,
             daily_count: true,
             graphics_api: None,
@@ -113,6 +119,19 @@ impl Default for Preferences {
 }
 
 impl Preferences {
+    pub fn analytics_allowed(&self) -> bool {
+        self.analytics == Some(true) && self.analytics_version >= ANALYTICS_VERSION
+    }
+
+    pub fn analytics_unanswered(&self) -> bool {
+        self.analytics.is_none() || (self.analytics == Some(true) && !self.analytics_allowed())
+    }
+
+    pub fn answer_analytics(&mut self, share: bool) {
+        self.analytics = Some(share);
+        self.analytics_version = ANALYTICS_VERSION;
+    }
+
     pub fn validate(&self) -> Result<()> {
         if !(3..=16).contains(&self.player_name.len())
             || !self
@@ -479,6 +498,22 @@ mod tests {
         let old: Preferences = serde_json::from_str(r#"{"player_name":"Jan1k"}"#)?;
         assert_eq!(old.graphics_api, None);
         assert!(serde_json::from_str::<Preferences>(r#"{"graphics_api":"metal"}"#).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_usage_statistics_consent_is_asked_again_once() -> Result<()> {
+        let old: Preferences = serde_json::from_str(r#"{"analytics":true}"#)?;
+        assert_eq!(old.analytics_version, 0);
+        assert!(!old.analytics_allowed());
+        assert!(old.analytics_unanswered());
+        let mut answered = old.clone();
+        answered.answer_analytics(true);
+        assert!(answered.analytics_allowed());
+        assert!(!answered.analytics_unanswered());
+        let declined: Preferences = serde_json::from_str(r#"{"analytics":false}"#)?;
+        assert!(!declined.analytics_unanswered());
+        assert!(Preferences::default().analytics_unanswered());
         Ok(())
     }
 

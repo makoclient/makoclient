@@ -323,6 +323,12 @@ pub struct Game {
     stats_live: bool,
 }
 
+static ACTIVITY_HOOK: std::sync::OnceLock<fn(u8)> = std::sync::OnceLock::new();
+
+pub fn set_activity_hook(hook: fn(u8)) {
+    let _ = ACTIVITY_HOOK.set(hook);
+}
+
 pub fn run(start: Start, freecam: bool) -> Result<()> {
     let mut game = Game::new(start, freecam, load_assets()?)?;
     let event_loop = EventLoop::new()?;
@@ -2546,6 +2552,15 @@ impl Game {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
+        if let Some(hook) = ACTIVITY_HOOK.get() {
+            hook(if self.worlds.is_some() {
+                0
+            } else if self.singleplayer {
+                1
+            } else {
+                2
+            });
+        }
         self.stats_begin(now);
         let mut lap = Lap::start(self.stats_live);
         self.drain_network(event_loop);

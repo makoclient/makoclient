@@ -236,7 +236,7 @@ function fillSettings(includeName = true) {
   $("#auto-update").checked = preferences.auto_update;
   $("#crash-reports").checked = preferences.crash_reports ?? true;
   $("#daily-count").checked = preferences.daily_count ?? true;
-  $("#analytics").checked = preferences.analytics === true;
+  $("#analytics").checked = analyticsAllowed(preferences);
   syncSendNothing();
   $("#graphics-api").value = preferences.graphics_api ?? "";
   fillLaunchSettings();
@@ -2202,11 +2202,32 @@ $("#build-done").addEventListener("click", () => $("#build-dialog").close());
 const consent = $("#consent-dialog");
 function answerConsent(analytics) {
   consent.close();
-  saveSetting("analytics", analytics, "usage statistics and benchmark results");
+  saveAnalytics(analytics);
   continueFirstRun();
 }
 $("#consent-allow").addEventListener("click", () => answerConsent(true));
 $("#consent-decline").addEventListener("click", () => answerConsent(false));
+
+function analyticsAllowed(preferences) {
+  return (
+    preferences.analytics === true &&
+    (preferences.analytics_version ?? 0) >= (state?.analytics_version ?? 0)
+  );
+}
+
+function analyticsUnanswered(preferences) {
+  return (
+    preferences.analytics == null ||
+    (preferences.analytics === true && !analyticsAllowed(preferences))
+  );
+}
+
+function saveAnalytics(share) {
+  saveSettings(
+    { analytics: share, analytics_version: state.analytics_version ?? 0 },
+    "usage statistics and benchmark results",
+  );
+}
 
 function saveSetting(key, value, label) {
   saveSettings({ [key]: value }, label);
@@ -2273,8 +2294,10 @@ const settings = {
   "auto-update": ["auto_update", "automatic updates"],
   "crash-reports": ["crash_reports", "crash reports"],
   "daily-count": ["daily_count", "the player count"],
-  analytics: ["analytics", "usage statistics and benchmark results"],
 };
+document
+  .getElementById("analytics")
+  .addEventListener("change", (event) => saveAnalytics(event.target.checked));
 for (const [id, [key, label]] of Object.entries(settings)) {
   const control = document.getElementById(id);
   control.addEventListener("change", () => {
@@ -3241,7 +3264,7 @@ try {
   fillSettings();
   renderQuickSetup();
   startImport();
-  if (state.preferences.analytics == null) consent.showModal();
+  if (analyticsUnanswered(state.preferences)) consent.showModal();
   else continueFirstRun();
   if (state.updated_to)
     notify(`Updated to Mako Launcher ${state.updated_to}.`, 8000);

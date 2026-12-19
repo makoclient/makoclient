@@ -66,6 +66,7 @@ const CATALOGUE: Catalogue = Catalogue {
 #[derive(Serialize)]
 struct Snapshot {
     preferences: Preferences,
+    analytics_version: u32,
     catalogue: &'static Catalogue,
     client_available: bool,
     session: Session,
@@ -113,6 +114,7 @@ impl Launcher {
             .unwrap_or_default();
         Ok(Snapshot {
             preferences: self.preferences.clone(),
+            analytics_version: preferences::ANALYTICS_VERSION,
             catalogue: &CATALOGUE,
             client_available: self.client_path.is_file(),
             session: self.process.status()?,
@@ -271,7 +273,7 @@ fn finish_quick_setup(
     let Ok(mut launcher) = state.lock() else {
         return false;
     };
-    let share = launcher.preferences.analytics == Some(true);
+    let share = launcher.preferences.analytics_allowed();
     let applied = report.choice.is_some_and(|choice| {
         let mut preferences = launcher.preferences.clone();
         let undo_path = launcher.undo_path();
