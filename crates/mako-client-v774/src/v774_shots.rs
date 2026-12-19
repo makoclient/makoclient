@@ -323,6 +323,8 @@ pub struct Shots {
     team_text: HashMap<String, (Nbt, Nbt)>,
     /// Entities our `summon` commands made: id, UUID, type and `Tags`, for `@e[...]` selectors.
     summoned: Vec<(i32, u128, String, Vec<String>)>,
+    /// Where each summoned entity stood when it was made, for `ride`.
+    summoned_at: HashMap<i32, [f64; 3]>,
     /// The scenario's `mount`: the mob the player rides (type, feet, saddled) and, once it is
     /// spawned, its entity id.
     mount: Option<(String, [f64; 3], bool)>,
@@ -866,6 +868,7 @@ impl Shots {
             team_visibility: HashMap::new(),
             team_text: HashMap::new(),
             summoned: Vec::new(),
+            summoned_at: HashMap::new(),
             weather: WeatherRamp::default(),
             time_pin: None,
             mount: json["mount"]["name"].as_str().map(|name| {
@@ -2263,11 +2266,28 @@ impl Shots {
                                 kind,
                                 position,
                                 velocity: mako_protocol::v774::entities::LpVec3([0.0; 3]),
-                                pitch: angle(pitch),
-                                yaw: angle(yaw),
-                                head_yaw: angle(yaw),
+                                pitch: 0,
+                                yaw: 0,
+                                head_yaw: 0,
                                 data: 0,
                             })));
+                            // The real server adds a player facing 0 and turns it with the teleport, so the
+                            // body trails the head the way it does for a player that was already there.
+                            if yaw != 0.0 || pitch != 0.0 {
+                                out.push(PlayEvent::TeleportEntity(entity_cb::TeleportEntity {
+                                    entity_id,
+                                    position,
+                                    motion: [0.0; 3],
+                                    yaw,
+                                    pitch,
+                                    relative: 0,
+                                    on_ground: true,
+                                }));
+                                out.push(PlayEvent::RotateHead(entity_cb::RotateHead {
+                                    entity_id,
+                                    head_yaw: angle(yaw),
+                                }));
+                            }
                             if fake.parts != 0 {
                                 out.push(PlayEvent::SetEntityData(meta_cb::SetEntityData {
                                     entity_id,
@@ -2282,6 +2302,37 @@ impl Shots {
                 }
                 self.next_entity_id = next;
             }
+            // `ride <player> mount @e[tag=x,limit=1]`: the fake player sits on the summoned entity. The
+            // client puts a rider in the seat itself; the server only lists it as a passenger.
+            ("ride", target)
+                if word(2) == "mount" && self.fakes.iter().any(|f| fake_selected(f, target)) =>
+            {
+                let tag = word(3)
+                    .split("tag=")
+                    .nth(1)
+                    .and_then(|t| t.split([',', ']']).next())
+                    .unwrap_or("");
+                let vehicle = self
+                    .summoned
+                    .iter()
+                    .find(|(.., tags)| tags.iter().any(|t| t == tag))
+                    .map(|(id, ..)| *id)
+                    .context("ride: no summoned entity with that tag")?;
+                let at = self.summoned_at.get(&vehicle).copied().unwrap_or_default();
+                let at_y = at[1] - f64::from(Y_SHIFT);
+                let spawn = format!("tp {target} {} {at_y} {} 180 0", at[0], at[2]);
+                out.extend(self.command(&spawn, entity_id, (items, blocks))?);
+                let rider = self
+                    .fakes
+                    .iter()
+                    .find(|f| fake_selected(f, target))
+                    .and_then(|f| f.entity)
+                    .context("ride: the player has no entity")?;
+                out.push(PlayEvent::Passengers(entity_cb::SetPassengers {
+                    entity_id: vehicle,
+                    passengers: vec![rider],
+                }));
+            }
             ("gamemode", _) => {
                 let mode = match word(1) {
                     "survival" => 0,
@@ -2293,7 +2344,7 @@ impl Shots {
                 out.push(PlayEvent::PlayerInfoUpdate(entity_cb::PlayerInfoUpdate {
                     actions: entity_cb::ACTION_UPDATE_GAME_MODE,
                     entries: vec![entity_cb::PlayerInfoEntry {
-                        uuid: 0,
+                        uuid: offline_uuid(&self.player_name),
                         game_mode: Some(mode),
                         ..Default::default()
                     }],
@@ -2512,6 +2563,7 @@ impl Shots {
                 };
                 self.summoned
                     .push((entity_id, uuid, raw_type.to_string(), tags));
+                self.summoned_at.insert(entity_id, position);
                 out.push(PlayEvent::SpawnEntity(Box::new(entity_cb::SpawnEntity {
                     entity_id,
                     // An odd default-skin hash gives the slim Alex skin, which the real mannequin wears.
@@ -2979,7 +3031,7 @@ impl Shots {
             for name in names {
                 let skin = json["skin"].as_str().map(str::to_string);
                 let slim = flag("slim") == Some(true);
-                let fake = Fake {
+                let mut fake = Fake {
                     uuid: offline_uuid(&name),
                     name,
                     entity: None,
@@ -2991,7 +3043,11 @@ impl Shots {
                     skin,
                     slim,
                     hat: flag("hat") == Some(true),
-                    parts: if flag("hat") == Some(true) { 0x7f } else { 0 },
+                    parts: match json["parts"].as_i64() {
+                        Some(bits) => bits as i8,
+                        None if flag("hat") == Some(true) => 0x7f,
+                        None => 0,
+                    },
                     listed: flag("listed") != Some(false),
                     latency: json["latency"].as_i64().unwrap_or(0) as i32,
                     list_order: json["list_order"].as_i64().unwrap_or(0) as i32,
@@ -3037,6 +3093,35 @@ impl Shots {
                     }],
                 }));
                 out.push(presence_line(&fake.name, true));
+                // The real server adds the player where the world spawns it, facing 0, and a later
+                // `tp` turns it: its body then trails the head instead of starting turned.
+                if let Some(kind) = self.names.entity_types.get("minecraft:player").copied() {
+                    let entity_id = self.next_entity_id;
+                    self.next_entity_id += 1;
+                    fake.entity = Some(entity_id);
+                    out.push(PlayEvent::SpawnEntity(Box::new(entity_cb::SpawnEntity {
+                        entity_id,
+                        uuid: fake.uuid,
+                        kind,
+                        // The oracle's server spawns its players at the world origin.
+                        position: [0.0, f64::from(Y_SHIFT), 0.0],
+                        velocity: mako_protocol::v774::entities::LpVec3([0.0; 3]),
+                        pitch: 0,
+                        // Facing 1.4 degrees, as the oracle's players spawn.
+                        yaw: 1,
+                        head_yaw: 1,
+                        data: 0,
+                    })));
+                    if fake.parts != 0 {
+                        out.push(PlayEvent::SetEntityData(meta_cb::SetEntityData {
+                            entity_id,
+                            entries: vec![EntityDataEntry {
+                                index: PLAYER_SKIN_PARTS,
+                                value: EntityDataValue::Byte(fake.parts),
+                            }],
+                        }));
+                    }
+                }
                 self.fakes.push(fake);
             }
         }
@@ -3566,7 +3651,8 @@ impl Shots {
                 | entity_cb::ACTION_UPDATE_LISTED
                 | entity_cb::ACTION_UPDATE_LATENCY,
             entries: vec![entity_cb::PlayerInfoEntry {
-                uuid: 0,
+                // The oracle's player is an offline one: its id, and so its default skin, come from the name.
+                uuid: offline_uuid(&self.player_name),
                 name: Some(self.player_name.clone()),
                 game_mode: Some(0),
                 listed: Some(true),

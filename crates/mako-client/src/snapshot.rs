@@ -3237,6 +3237,7 @@ fn nametag_scene(renderer: &mut Renderer, font: &BitmapFont) {
                 background: false,
                 shadow: true,
                 scale: 1.5,
+                ..LabelStyle::default()
             },
         ),
         (

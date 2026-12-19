@@ -1,0 +1,164 @@
+{
+ "harness_gamma": 0.5,
+ "name": "flip_yaws",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 10.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    14
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set noon",
+    "gamerule showDeathMessages false"
+   ]
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Dinnerbone",
+    "tag": "bot",
+    "parts": 127
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Grumm",
+    "tag": "bot",
+    "parts": 1
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Bravo",
+    "tag": "bot",
+    "parts": 127
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Charlie",
+    "tag": "bot",
+    "parts": 1
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Delta",
+    "tag": "bot",
+    "parts": 0
+   }
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tp Dinnerbone -4 4 6.5 180 0",
+    "tp Grumm -2 4 6.5 180 0",
+    "tp Bravo 0 4 6.5 180 0",
+    "tp Charlie 2 4 6.5 180 0",
+    "tp Delta 4 4 6.5 180 0"
+   ]
+  },
+  {
+   "tick": 41,
+   "commands": [
+    "tp Dinnerbone -4 4 6.5 90 0",
+    "tp Grumm -2 4 6.5 90 0",
+    "tp Bravo 0 4 6.5 90 0",
+    "tp Charlie 2 4 6.5 90 0",
+    "tp Delta 4 4 6.5 90 0"
+   ]
+  },
+  {
+   "tick": 81,
+   "commands": [
+    "tp Dinnerbone -4 4 6.5 0 0",
+    "tp Grumm -2 4 6.5 0 0",
+    "tp Bravo 0 4 6.5 0 0",
+    "tp Charlie 2 4 6.5 0 0",
+    "tp Delta 4 4 6.5 0 0"
+   ]
+  },
+  {
+   "tick": 121,
+   "commands": [
+    "tp Dinnerbone -4 4 6.5 270 0",
+    "tp Grumm -2 4 6.5 270 0",
+    "tp Bravo 0 4 6.5 270 0",
+    "tp Charlie 2 4 6.5 270 0",
+    "tp Delta 4 4 6.5 270 0"
+   ]
+  },
+  {
+   "tick": 161,
+   "commands": [
+    "tp Dinnerbone -4 4 6.5 135 0",
+    "tp Grumm -2 4 6.5 135 0",
+    "tp Bravo 0 4 6.5 135 0",
+    "tp Charlie 2 4 6.5 135 0",
+    "tp Delta 4 4 6.5 135 0"
+   ]
+  },
+  {
+   "tick": 6,
+   "server_tab_list": {
+    "header": "",
+    "footer": ""
+   }
+  }
+ ],
+ "cleanup": [
+  "gamerule showDeathMessages true"
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "b"
+  },
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "c"
+  },
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "d"
+  },
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "e"
+  }
+ ],
+ "entity_state": true,
+ "remote_motion": true
+}

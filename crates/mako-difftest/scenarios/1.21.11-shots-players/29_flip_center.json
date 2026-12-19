@@ -1,0 +1,137 @@
+{
+ "harness_gamma": 0.5,
+ "name": "flip_center",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 10.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    14
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set noon",
+    "gamerule showDeathMessages false"
+   ]
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Dinnerbone",
+    "tag": "bot",
+    "parts": 127
+   }
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 0 0"
+   ]
+  },
+  {
+   "tick": 40,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 45 0"
+   ]
+  },
+  {
+   "tick": 76,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 90 0"
+   ]
+  },
+  {
+   "tick": 112,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 135 0"
+   ]
+  },
+  {
+   "tick": 148,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 180 0"
+   ]
+  },
+  {
+   "tick": 184,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 225 0"
+   ]
+  },
+  {
+   "tick": 220,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 270 0"
+   ]
+  },
+  {
+   "tick": 256,
+   "commands": [
+    "tp Dinnerbone 0.5 4 5.5 315 0"
+   ]
+  }
+ ],
+ "cleanup": [
+  "gamerule showDeathMessages true"
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "b"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "c"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "d"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "e"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "f"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "g"
+  },
+  {
+   "ticks": 36,
+   "keys": "",
+   "screenshot": "h"
+  }
+ ],
+ "remote_motion": true
+}

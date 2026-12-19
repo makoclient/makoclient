@@ -22,6 +22,7 @@ impl Nametag {
                 background: config.flag(NAMETAG, "background"),
                 shadow: config.flag(NAMETAG, "shadow"),
                 scale,
+                ..LabelStyle::default()
             },
         }
     }

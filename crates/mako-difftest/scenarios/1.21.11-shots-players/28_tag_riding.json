@@ -1,0 +1,107 @@
+{
+ "harness_gamma": 0.5,
+ "name": "tag_riding",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 10.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    14
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set noon",
+    "gamerule showDeathMessages false",
+    "tp @e[type=!minecraft:player] 0 -60 0",
+    "summon minecraft:oak_boat -4 4 7 {Tags:[\"v1\"],Rotation:[180f,0f]}",
+    "summon minecraft:minecart -2 4 7 {Tags:[\"v2\"],Rotation:[180f,0f]}",
+    "summon minecraft:horse 0.5 4 7 {NoAI:1b,Silent:1b,Tags:[\"v3\"],Rotation:[180f,0f]}",
+    "summon minecraft:pig 3 4 7 {NoAI:1b,Silent:1b,Tags:[\"v4\"],Rotation:[180f,0f]}"
+   ]
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "RideBoat",
+    "tag": "bot",
+    "hat": true
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "RideCart",
+    "tag": "bot",
+    "hat": true
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "RideHorse",
+    "tag": "bot",
+    "hat": true
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "RidePig",
+    "tag": "bot",
+    "hat": true
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "Walker",
+    "tag": "bot",
+    "hat": true
+   }
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tp Walker 5 4 7 180 0",
+    "ride RideBoat mount @e[tag=v1,limit=1]",
+    "ride RideCart mount @e[tag=v2,limit=1]",
+    "ride RideHorse mount @e[tag=v3,limit=1]",
+    "ride RidePig mount @e[tag=v4,limit=1]"
+   ]
+  }
+ ],
+ "cleanup": [
+  "tp @e[type=!minecraft:player] 0 -60 0",
+  "gamerule showDeathMessages true"
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "b"
+  }
+ ],
+ "remote_motion": true
+}

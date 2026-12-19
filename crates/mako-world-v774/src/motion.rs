@@ -317,6 +317,9 @@ pub struct Motion {
     target_yaw: f32,
     target_pitch: f32,
     steps: u32,
+    /// The teleports of the entity seen so far, and the ticks left of the walk a new one skips.
+    seen_teleports: u32,
+    jump_ticks: u32,
     seen_head: f32,
     target_head: f32,
     head_steps: u32,
@@ -361,6 +364,8 @@ impl Motion {
         Self {
             uuid: entity.uuid,
             seen: (entity.position, entity.yaw, entity.pitch),
+            seen_teleports: entity.teleports,
+            jump_ticks: 0,
             target: entity.position,
             target_yaw: entity.yaw,
             target_pitch: entity.pitch,
@@ -459,6 +464,13 @@ impl Motion {
 
     pub fn tick(&mut self, entity: &Entity) {
         let seen = (entity.position, entity.yaw, entity.pitch);
+        if entity.teleports != self.seen_teleports {
+            // The real client turns no body toward a teleport (measured: a player moved 6.5 blocks
+            // in three steps kept its body 50 degrees behind the head), so the lerp does not count
+            // as walking.
+            self.seen_teleports = entity.teleports;
+            self.jump_ticks = LERP_STEPS;
+        }
         if seen != self.seen {
             self.seen = seen;
             self.target = entity.position;
@@ -535,9 +547,19 @@ impl Motion {
         let dx = self.pos[0] - self.prev_pos[0];
         let dz = self.pos[2] - self.prev_pos[2];
         let moved_sq = dx * dx + dz * dz;
+        let walking = if self.jump_ticks > 0 {
+            self.jump_ticks -= 1;
+            false
+        } else {
+            true
+        };
 
         if !self.was_riding {
-            self.turn_body(moved_sq, dx, dz);
+            if walking || self.head_limit != AVATAR_HEAD_LIMIT {
+                self.turn_body(moved_sq, dx, dz);
+            } else {
+                self.turn_body(0.0, 0.0, 0.0);
+            }
         }
         // The previous angles are moved by whole turns to sit within half a turn of the
         // new ones, so a blend between them never spins the long way round.
@@ -785,7 +807,7 @@ impl Motions {
 mod tests {
     use mako_protocol::v774::entities::LpVec3;
     use mako_protocol::v774::entities::clientbound::{
-        MoveEntityPos, MoveEntityPosRot, RemoveEntities, SpawnEntity,
+        MoveEntityPos, MoveEntityPosRot, RemoveEntities, RotateHead, SpawnEntity, TeleportEntity,
     };
 
     use super::*;
@@ -938,6 +960,37 @@ mod tests {
         assert!(pose.body_yaw.abs() < 1e-4, "{pose:?}");
         advance_ticks(&mut motions, &store, 40);
         assert!(motions.get(7).unwrap().sample(1.0).limb_amount < 0.01);
+    }
+
+    #[test]
+    fn a_teleported_player_keeps_its_body_behind_the_head_instead_of_walking() {
+        // The real client (`27_flip_yaws` trace, a player teleported 6.5 blocks while turning to
+        // 180 degrees): the body ends 50 degrees behind the head and is never turned toward the
+        // jump.
+        let mut store = EntityStore::new();
+        store.spawn(&spawn(7, 1, 0.0, 64.0, 0.0, 1));
+        let mut motions = Motions::default();
+        motions.track_with(&store, |_| AVATAR_HEAD_LIMIT);
+        advance_ticks(&mut motions, &store, 2);
+        assert!(store.teleport(&TeleportEntity {
+            entity_id: 7,
+            position: [0.5, 64.0, 6.5],
+            motion: [0.0; 3],
+            yaw: 180.0,
+            pitch: 0.0,
+            relative: 0,
+            on_ground: true,
+        }));
+        assert!(store.rotate_head(&RotateHead {
+            entity_id: 7,
+            head_yaw: -128,
+        }));
+        advance_ticks(&mut motions, &store, 30);
+        let pose = motions.get(7).unwrap().sample(1.0);
+        assert!(
+            (wrap_degrees(pose.body_yaw - 130.0)).abs() < 1.0,
+            "{pose:?}"
+        );
     }
 
     #[test]

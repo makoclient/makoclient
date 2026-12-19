@@ -158,6 +158,7 @@ mod tests {
             effects: Default::default(),
             metadata: Default::default(),
             equipment: Default::default(),
+            teleports: 0,
         }
     }
 

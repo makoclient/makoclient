@@ -1,0 +1,111 @@
+{
+ "harness_gamma": 0.5,
+ "name": "tab_wide",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 10.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    14
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set noon",
+    "gamerule showDeathMessages false"
+   ]
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "WidePlayerName",
+    "count": 76,
+    "tag": "bot"
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "NoSkinPlayer",
+    "tag": "bot",
+    "skin": "0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "LongDisplayOne",
+    "tag": "bot",
+    "list_name": "{\"text\":\"A very long display name that goes on and on and on for quite a while and keeps going\",\"color\":\"green\"}"
+   }
+  },
+  {
+   "tick": 0,
+   "server_fake_player": {
+    "name": "HatPlayerSkin",
+    "tag": "bot",
+    "hat": true,
+    "skin": "0000000000000000000000000000000000000000000000000000000000000001"
+   }
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tp @a[tag=bot] 0 -60 300 0 0"
+   ]
+  },
+  {
+   "tick": 6,
+   "server_tab_list": {
+    "header": "Wide names\nand a wide footer line that keeps going for many words to test the banner width limit",
+    "footer": "Footer"
+   }
+  },
+  {
+   "tick": 440,
+   "commands": [
+    "tellraw @a {\"text\":\"This is a very long chat line that runs past the width of the chat box so it has to wrap onto the next line and then the next one as well, and then some more words follow\",\"color\":\"yellow\"}",
+    "tellraw @a {\"text\":\"Second line\",\"color\":\"aqua\"}",
+    "tellraw @a {\"text\":\"Third line that is also fairly long to fill the width of the chat box completely\",\"color\":\"green\"}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "gamerule showDeathMessages true"
+ ],
+ "steps": [
+  {
+   "ticks": 450,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "tab": true,
+   "screenshot": "b"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c"
+  }
+ ],
+ "tab_state": true
+}

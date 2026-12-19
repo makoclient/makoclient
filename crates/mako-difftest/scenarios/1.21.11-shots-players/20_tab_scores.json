@@ -1,5 +1,5 @@
 {
-  "harness_gamma": 0.5,
+ "harness_gamma": 0.5,
  "name": "tab_scores",
  "start": {
   "x": 0.5,
@@ -190,6 +190,7 @@
   {
    "tick": 368,
    "commands": [
+    "scoreboard objectives modify hp displayname {\"text\":\"Life\"}",
     "scoreboard players set Sc01 hp 23",
     "scoreboard players set Sc02 hp 24",
     "scoreboard players set Sc03 hp 26",

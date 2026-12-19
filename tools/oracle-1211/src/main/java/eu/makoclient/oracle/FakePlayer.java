@@ -104,7 +104,7 @@ final class FakePlayer {
 	}
 
 	/** The default client options with the model parts byte replaced (127 is every layer shown). */
-	private static ClientInformation informationWith(boolean hat) throws ReflectiveOperationException {
+	private static ClientInformation informationWith(int layers) throws ReflectiveOperationException {
 		ClientInformation base = ClientInformation.createDefault();
 		java.lang.reflect.RecordComponent[] parts = ClientInformation.class.getRecordComponents();
 		Object[] values = new Object[parts.length];
@@ -113,7 +113,7 @@ final class FakePlayer {
 			types[i] = parts[i].getType();
 			values[i] = parts[i].getAccessor().invoke(base);
 			if (parts[i].getName().equals("modelCustomisation")) {
-				values[i] = hat ? 127 : 0;
+				values[i] = layers;
 			}
 		}
 		return ClientInformation.class.getDeclaredConstructor(types).newInstance(values);
@@ -125,7 +125,7 @@ final class FakePlayer {
 		GameProfile profile = profileOf(name, spec.skin, spec.slim);
 		ClientInformation information;
 		try {
-			information = informationWith(spec.hat != null && spec.hat);
+			information = informationWith(spec.parts != null ? spec.parts : (spec.hat != null && spec.hat ? 127 : 0));
 		} catch (ReflectiveOperationException | RuntimeException e) {
 			System.out.println("[mako-oracle] fake player options: " + e);
 			information = ClientInformation.createDefault();

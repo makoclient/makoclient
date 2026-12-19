@@ -260,6 +260,8 @@ final class Scenario {
 		Integer latency;
 		Boolean listed;
 		Boolean hat;
+		/** The skin parts byte at spawn (1 cape, 2 jacket, ...; 127 all), overriding `hat`. */
+		Integer parts;
 		/** Tab list display name as JSON text, or `none`. */
 		@SerializedName("list_name")
 		String listName;
