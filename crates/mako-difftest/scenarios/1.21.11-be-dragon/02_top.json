@@ -1,0 +1,67 @@
+{
+ "name": "02_top",
+ "start": {
+  "x": 0.5,
+  "y": 8.5,
+  "z": 3.5,
+  "yaw": 0.0,
+  "pitch": 90.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    24
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    10
+   ],
+   "to": [
+    14,
+    10,
+    10
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "setblock -1 4 3 minecraft:dragon_head[rotation=4,powered=true]",
+    "setblock 1 4 3 minecraft:dragon_head[rotation=4,powered=false]",
+    "setblock 3 4 3 minecraft:dragon_head[rotation=8,powered=true]"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tick freeze"
+   ]
+  }
+ ],
+ "cleanup": [
+  "tick unfreeze",
+  "setblock -1 4 3 minecraft:air",
+  "setblock 1 4 3 minecraft:air",
+  "setblock 3 4 3 minecraft:air"
+ ],
+ "steps": [
+  {
+   "ticks": 14,
+   "keys": "",
+   "screenshot": "t00"
+  }
+ ]
+}

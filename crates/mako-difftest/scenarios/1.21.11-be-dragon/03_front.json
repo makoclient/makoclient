@@ -1,0 +1,199 @@
+{
+ "name": "03_front",
+ "start": {
+  "x": 0.5,
+  "y": 5.2,
+  "z": 6.5,
+  "yaw": 180.0,
+  "pitch": 15.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    24
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    10
+   ],
+   "to": [
+    14,
+    10,
+    10
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "setblock -1 4 3 minecraft:dragon_head[rotation=4,powered=true]",
+    "setblock 1 4 3 minecraft:dragon_head[rotation=4,powered=false]",
+    "setblock 3 4 3 minecraft:dragon_head[rotation=8,powered=true]"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "tick freeze"
+   ]
+  },
+  {
+   "tick": 17,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 25,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 33,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 41,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 49,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 57,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 65,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 73,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 81,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 89,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 97,
+   "commands": [
+    "tick step 1"
+   ]
+  },
+  {
+   "tick": 105,
+   "commands": [
+    "tick step 1"
+   ]
+  }
+ ],
+ "cleanup": [
+  "tick unfreeze",
+  "setblock -1 4 3 minecraft:air",
+  "setblock 1 4 3 minecraft:air",
+  "setblock 3 4 3 minecraft:air"
+ ],
+ "steps": [
+  {
+   "ticks": 14,
+   "keys": "",
+   "screenshot": "f00"
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "screenshot": "f01"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f02"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f03"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f04"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f05"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f06"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f07"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f08"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f09"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f10"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f11"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "screenshot": "f12"
+  }
+ ]
+}
