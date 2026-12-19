@@ -9893,6 +9893,7 @@ impl ApplicationHandler for App {
         if self.quick_setup() {
             match crate::benchmark::gate(&event) {
                 crate::benchmark::Gate::Cancel => {
+                    crate::telemetry::deliberate_exit();
                     std::process::exit(crate::benchmark::CANCEL_EXIT_CODE)
                 }
                 crate::benchmark::Gate::Drop => return,

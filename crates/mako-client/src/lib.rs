@@ -132,6 +132,14 @@ fn test_panic(stage: &str) {
 
 /// Run the graphical client with the command-line arguments of this process.
 pub fn run() -> Result<()> {
+    let result = run_client();
+    if let Err(error) = &result {
+        telemetry::startup_failed(&format!("{error:#}"));
+    }
+    result
+}
+
+fn run_client() -> Result<()> {
     startup::begin();
     env_logger::Builder::from_env(
         env_logger::Env::default().default_filter_or("info,wgpu_hal=off,wgpu_core=warn"),
@@ -369,6 +377,7 @@ pub fn run() -> Result<()> {
         log::error!(
             "The Minecraft 1.8.9 files were not found. Open Mako Launcher and press Play, and it downloads them from Mojang."
         );
+        telemetry::startup_failed("the Minecraft 1.8.9 files were not found");
         std::process::exit(mako_assets::MISSING_FILES_EXIT_CODE);
     }
 

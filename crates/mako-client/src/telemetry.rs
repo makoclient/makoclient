@@ -363,12 +363,7 @@ pub fn clean_exit(stats: &SessionStats, view: SessionView) {
     if !SENDS {
         return;
     }
-    end_run();
-    let marker = dir.join(MARKER);
-    if let Some(writer) = MARKER_WRITER.get() {
-        let _ = writer.send(MarkerWrite::Remove(marker.clone()));
-    }
-    let _ = std::fs::remove_file(marker);
+    remove_marker(&dir);
     if CONSENT.get().is_some_and(|consent| consent.daily_count) {
         add_played(&dir, &utc_day(unix_now()), stats.in_game as u64);
     }
@@ -391,12 +386,45 @@ pub fn record_panic(message: &str, location: &str, thread: &str, backtrace: &str
         "crash",
         &CrashBody::panic(message, location, thread, backtrace),
     );
+    remove_marker(&dir);
+}
+
+/// The game ended on purpose before it could run, with an error or a missing file. The run is not a crash:
+/// its marker is removed, and when crash reports are on, one report carries the error text.
+pub fn startup_failed(error: &str) {
+    if !SENDS {
+        return;
+    }
+    let Some(dir) = dir() else {
+        return;
+    };
+    if CONSENT.get().is_some_and(|consent| consent.crash_reports) {
+        queue_startup_error(&dir.join(OUTBOX), error);
+    }
+    remove_marker(&dir);
+}
+
+/// The game ended on purpose, such as a cancelled quick setup, with nothing to report.
+pub fn deliberate_exit() {
+    if !SENDS {
+        return;
+    }
+    if let Some(dir) = dir() {
+        remove_marker(&dir);
+    }
+}
+
+fn remove_marker(dir: &Path) {
     end_run();
     let marker = dir.join(MARKER);
     if let Some(writer) = MARKER_WRITER.get() {
         let _ = writer.send(MarkerWrite::Remove(marker.clone()));
     }
     let _ = std::fs::remove_file(marker);
+}
+
+fn queue_startup_error(outbox: &Path, error: &str) {
+    queue_at(outbox, "crash", &CrashBody::startup_error(error));
 }
 
 /// Stops heartbeats from writing the marker again after it was removed.
@@ -472,6 +500,20 @@ impl CrashBody {
             gpu: note.map_or_else(gpu, |note| note.gpu.clone()),
             message: parts.join(", "),
             ..Self::base("unexpected_exit")
+        }
+    }
+
+    /// Sent as a `panic` report with the location `startup`, because the telemetry service takes only
+    /// `panic` and `unexpected_exit`.
+    fn startup_error(error: &str) -> Self {
+        Self {
+            message: cap(
+                &anonymize(&format!("startup error: {}", one_line(error))),
+                2048,
+            ),
+            location: "startup".to_owned(),
+            thread: "main".to_owned(),
+            ..Self::base("panic")
         }
     }
 
@@ -951,6 +993,52 @@ mod tests {
             serde_json::from_slice(&std::fs::read(&queued[0]).unwrap()).unwrap();
         assert_eq!(body["kind"], "unexpected_exit");
         assert!(body.get("install").is_none());
+    }
+
+    #[test]
+    fn a_startup_error_removes_the_marker_and_is_not_a_zero_second_crash() {
+        let dir = tempfile::tempdir().unwrap();
+        let consent = Consent {
+            analytics: false,
+            crash_reports: true,
+            daily_count: false,
+        };
+        prepare(dir.path(), consent);
+        assert!(dir.path().join(MARKER).exists());
+        queue_startup_error(&dir.path().join(OUTBOX), "cannot read the session");
+        remove_marker(dir.path());
+        assert!(!dir.path().join(MARKER).exists());
+        let bodies = queued_bodies(dir.path());
+        assert_eq!(bodies.len(), 1);
+        assert_eq!(bodies[0]["kind"], "panic");
+        assert_eq!(bodies[0]["location"], "startup");
+        assert_eq!(
+            bodies[0]["message"],
+            "startup error: cannot read the session"
+        );
+        prepare(dir.path(), consent);
+        let bodies = queued_bodies(dir.path());
+        assert_eq!(bodies.len(), 1);
+        assert!(bodies.iter().all(|body| body["kind"] != "unexpected_exit"));
+    }
+
+    #[test]
+    fn a_startup_error_hides_the_home_folder_and_is_capped() {
+        let home = std::env::var("USERPROFILE")
+            .or_else(|_| std::env::var("HOME"))
+            .unwrap_or_default();
+        let error = format!(
+            "cannot open {home}/mako/file\nsecond line {}",
+            "x".repeat(5000)
+        );
+        let body = serde_json::to_value(CrashBody::startup_error(&error)).unwrap();
+        let message = body["message"].as_str().unwrap();
+        assert!(message.len() <= 2048);
+        assert!(!message.contains('\n'));
+        if home.len() > 3 {
+            assert!(!message.contains(&home));
+            assert!(message.contains("cannot open ~"));
+        }
     }
 
     fn queued_bodies(dir: &Path) -> Vec<serde_json::Value> {
