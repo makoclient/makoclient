@@ -2311,6 +2311,15 @@ impl LocalPlayer {
                     self.held_use.action.starts(context) && !self.cooling_down(&self.held, world),
                 )
             };
+            let held_slot = if offhand { &self.offhand } else { &self.held };
+            let held_slot_item = if stack_empty {
+                None
+            } else {
+                world
+                    .dig_world()
+                    .and_then(|view| view.world.registries.item_name(held_slot.item_id))
+                    .and_then(mako_physics_v774::entity_use_item)
+            };
             let kind = target_state
                 .as_ref()
                 .map(|(name, state)| {
@@ -2318,6 +2327,7 @@ impl LocalPlayer {
                         name,
                         EntityUseState {
                             held_item: !stack_empty,
+                            item: held_slot_item,
                             ..*state
                         },
                     )

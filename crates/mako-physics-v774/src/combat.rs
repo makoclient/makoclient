@@ -409,6 +409,98 @@ pub struct EntityUseState {
     /// The target already carries a passenger. `occupied_minecart` passes to the held item
     /// and offhand instead of consuming the click.
     pub occupied: bool,
+    /// The item in the hand being tried, when it is one of [`ITEM_USES`]'s items.
+    pub item: Option<&'static str>,
+}
+
+const CS: EntityUse = EntityUse::ConsumeSwing;
+const CN: EntityUse = EntityUse::ConsumeNoSwing;
+const P: EntityUse = EntityUse::Pass;
+
+/// What a right click does when a hand holds a given item: (entity type, item, result), as the
+/// real client decided it for an adult, untamed, unsaddled mob standing still
+/// (`1.21.11-entity-use`, scenarios 201 and up, Oracle traces run 50502592266). Item names are
+/// without `minecraft:`.
+pub const ITEM_USES: &[(&str, &str, EntityUse)] = &[
+    ("allay", "amethyst_shard", CS),
+    ("armadillo", "spider_eye", CN),
+    ("axolotl", "tropical_fish_bucket", CN),
+    ("axolotl", "water_bucket", CS),
+    ("bee", "poppy", CN),
+    ("camel", "cactus", CN),
+    ("cat", "cod", CS),
+    ("chicken", "wheat_seeds", CN),
+    ("cow", "bucket", CS),
+    ("cow", "cow_spawn_egg", CN),
+    ("cow", "lead", CN),
+    ("cow", "name_tag", P),
+    ("cow", "shears", P),
+    ("cow", "wheat", CN),
+    ("creeper", "flint_and_steel", CS),
+    ("donkey", "chest", CS),
+    ("fox", "sweet_berries", CN),
+    ("frog", "slime_ball", CN),
+    ("goat", "bucket", CS),
+    ("goat", "wheat", CN),
+    ("horse", "golden_apple", CN),
+    ("horse", "saddle", CS),
+    ("iron_golem", "iron_ingot", P),
+    ("llama", "hay_block", CN),
+    ("mooshroom", "bowl", CS),
+    ("mooshroom", "shears", CS),
+    ("mooshroom", "wheat", CN),
+    ("nautilus", "kelp", P),
+    ("nautilus", "pufferfish_bucket", CN),
+    ("nautilus", "saddle", P),
+    ("panda", "bamboo", P),
+    ("parrot", "cookie", CS),
+    ("pig", "carrot", CN),
+    ("pig", "saddle", CS),
+    ("pig", "shears", P),
+    ("rabbit", "carrot", CN),
+    ("sheep", "bucket", P),
+    ("sheep", "lead", CN),
+    ("sheep", "shears", CN),
+    ("sheep", "wheat", CN),
+    ("sheep", "white_dye", P),
+    ("skeleton", "bow", P),
+    ("sniffer", "torchflower_seeds", CN),
+    ("snow_golem", "shears", CS),
+    ("spider", "lead", CN),
+    ("squid", "lead", CN),
+    ("strider", "warped_fungus", CN),
+    ("turtle", "seagrass", CN),
+    ("villager", "emerald", CS),
+    ("wolf", "beef", CN),
+    ("wolf", "bone", P),
+    ("wolf", "lead", CN),
+    ("zombie", "name_tag", P),
+    ("zombie_nautilus", "saddle", P),
+    ("cat", "bone", P),
+    ("chicken", "lead", CN),
+    ("cow", "apple", P),
+    ("cow", "bucket", CS),
+    ("creeper", "lead", CN),
+    ("horse", "lead", CN),
+    ("horse", "wheat", CN),
+    ("iron_golem", "lead", CN),
+    ("mooshroom", "bucket", CS),
+    ("pig", "apple", P),
+    ("pig", "lead", CN),
+    ("skeleton", "lead", CN),
+    ("snow_golem", "lead", CN),
+    ("villager", "lead", CN),
+    ("wolf", "cod", CN),
+    ("zombie", "lead", CN),
+];
+
+/// The static name of a held item that [`ITEM_USES`] knows (for [`EntityUseState::item`]).
+pub fn entity_use_item(name: &str) -> Option<&'static str> {
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    ITEM_USES
+        .iter()
+        .map(|(_, item, _)| *item)
+        .find(|item| *item == short)
 }
 
 impl EntityUseState {
@@ -437,6 +529,7 @@ impl EntityUseState {
             ),
             baby: baby_metadata(name, entity),
             occupied: !entity.passengers.is_empty(),
+            item: None,
         }
     }
 }
@@ -452,6 +545,15 @@ impl EntityUse {
     /// different result.
     pub fn of_state(name: &str, state: EntityUseState) -> Self {
         let short = name.strip_prefix("minecraft:").unwrap_or(name);
+        if !state.baby
+            && !state.sneaking
+            && let Some(item) = state.item
+            && let Some((_, _, result)) = ITEM_USES
+                .iter()
+                .find(|(mob, held, _)| *mob == short && *held == item)
+        {
+            return *result;
+        }
         let chest_boat = short.ends_with("_chest_boat") || short == "bamboo_chest_raft";
         let plain_boat = (short.ends_with("_boat") && !chest_boat) || short == "bamboo_raft";
         match short {

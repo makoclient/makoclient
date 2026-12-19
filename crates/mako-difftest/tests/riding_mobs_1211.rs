@@ -25,6 +25,8 @@ const SETS: &[&str] = &[
     "1.21.11-ride-mobs-more",
     "1.21.11-ride-camel",
     "1.21.11-ride-water",
+    "1.21.11-ride-water-more",
+    "1.21.11-ride-flow",
 ];
 
 fn dir(kind: &str, set: &str) -> PathBuf {
@@ -82,27 +84,43 @@ fn physics_of(state: &str) -> Result<BlockPhysics> {
 
 struct GridWorld {
     blocks: HashMap<(i32, i32, i32), BlockPhysics>,
+    /// The `level` of water blocks that are not sources.
+    levels: HashMap<(i32, i32, i32), u8>,
 }
 
 impl GridWorld {
     fn from_scenario(scenario: &Value) -> Result<Self> {
         let mut blocks = HashMap::new();
+        let mut levels = HashMap::new();
         for b in scenario["blocks"].as_array().ok_or("blocks")? {
             let corner = |key: &str| -> Result<[i32; 3]> {
                 let list = b[key].as_array().ok_or("corner")?;
                 Ok([int(&list[0])?, int(&list[1])?, int(&list[2])?])
             };
             let (from, to) = (corner("from")?, corner("to")?);
-            let physics = physics_of(b["state"].as_str().ok_or("state")?)?;
+            let state = b["state"].as_str().ok_or("state")?;
+            let physics = physics_of(state)?;
+            let level = state
+                .split("level=")
+                .nth(1)
+                .and_then(|rest| rest.trim_end_matches(']').parse::<u8>().ok());
             for x in from[0].min(to[0])..=from[0].max(to[0]) {
                 for y in from[1].min(to[1])..=from[1].max(to[1]) {
                     for z in from[2].min(to[2])..=from[2].max(to[2]) {
                         blocks.insert((x, y, z), physics);
+                        match level {
+                            Some(level) if physics.kind == BlockKind::Water => {
+                                levels.insert((x, y, z), level);
+                            }
+                            _ => {
+                                levels.remove(&(x, y, z));
+                            }
+                        }
                     }
                 }
             }
         }
-        Ok(Self { blocks })
+        Ok(Self { blocks, levels })
     }
 }
 
@@ -120,6 +138,16 @@ impl CollisionWorld for GridWorld {
 
     fn is_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
         (-8..=8).contains(&chunk_x) && (-8..=8).contains(&chunk_z)
+    }
+
+    fn fluid_state(&self, x: i32, y: i32, z: i32) -> mako_physics_v774::FluidState {
+        use mako_physics_v774::FluidState;
+        if self.block_physics(x, y, z).kind != BlockKind::Water {
+            return FluidState::NONE;
+        }
+        self.levels
+            .get(&(x, y, z))
+            .map_or(FluidState::SOURCE, |level| FluidState::from_level(*level))
     }
 }
 
@@ -454,6 +482,12 @@ fn replay(path: &Path, set: &str) -> Result<Vec<String>> {
         None => None,
     };
     let server_spawn = server_mount(&scenario)?;
+    // A strider that starts cold (on land) is slower from its first tick.
+    if let (Some((m, _)), Some(v)) = (mount.as_mut(), initial.get("vehicle"))
+        && data_of(v, "18").as_deref() == Some("true")
+    {
+        m.set_cold(true);
+    }
     let saddled = scenario["mount"]["saddled"].as_bool().unwrap_or(true)
         && scenario["mount"]["name"].as_str() != Some("minecraft:never");
     let mut charge = JumpCharge::default();

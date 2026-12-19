@@ -16,6 +16,7 @@ use crate::aabb::Aabb;
 use crate::collision::{BlockKind, BlockPhysics, CollisionWorld, collide_swept};
 use crate::math::{cos, floor_double, sin};
 use crate::player::{Input, water_depth};
+use crate::projectile::{FLOW_PUSH, water_touch};
 
 const DEG_TO_RAD: f32 = std::f32::consts::PI / 180.0;
 const GRAVITY: f64 = 0.08;
@@ -425,6 +426,12 @@ impl Mount {
         strafe: f32,
         forward: f32,
     ) {
+        // Flowing water under the mob pushes it before the keys do (a 3 wide channel, every
+        // mount: the steady speed rises by 0.014 / 0.25).
+        let (_, flow) = water_touch(world, &self.aabb());
+        for (v, f) in self.velocity.iter_mut().zip(flow) {
+            *v += f * FLOW_PUSH;
+        }
         self.move_relative(f64::from(0.02f32), strafe, forward);
         let falling = self.velocity[1] <= 0.0;
         let [dx, dy, dz] = self.velocity;
@@ -465,18 +472,19 @@ impl Mount {
         } else {
             self.velocity[1] - sink
         };
-        if depth > WATER_SWIM_THRESHOLD {
+        // Horses and camels float up (the real ones kept bobbing at the surface); a pig or a
+        // strider only sinks to the bottom and walks along it (`1.21.11-ride-water-more`).
+        if depth > WATER_SWIM_THRESHOLD && matches!(self.kind, MountKind::Horse | MountKind::Camel)
+        {
             self.velocity[1] += WATER_SWIM_PUSH;
         }
     }
 
     fn travel(&mut self, world: &impl CollisionWorld, strafe: f32, forward: f32) {
-        if matches!(self.kind, MountKind::Horse | MountKind::Camel) {
-            let depth = water_depth(world, &self.aabb());
-            if depth > 0.0 {
-                self.travel_in_water(world, depth, strafe, forward);
-                return;
-            }
+        let depth = water_depth(world, &self.aabb());
+        if depth > 0.0 {
+            self.travel_in_water(world, depth, strafe, forward);
+            return;
         }
         let speed = self.ridden_speed();
         let floor = LavaFloor {
@@ -530,6 +538,13 @@ impl Mount {
         }
         if res.collided_z {
             self.velocity[2] = 0.0;
+        }
+        // A mob that was out of the water at the start and ends the move in flowing water is
+        // pushed once, after the move and before the tick's drag (`1.21.11-ride-flow`: the
+        // horse falling back into the channel on the tick after it left it).
+        let (_, flow) = water_touch(world, &self.aabb());
+        for (v, f) in self.velocity.iter_mut().zip(flow) {
+            *v += f * FLOW_PUSH;
         }
         let factor = f64::from(self.speed_factor(&floor));
         self.velocity[0] *= factor;

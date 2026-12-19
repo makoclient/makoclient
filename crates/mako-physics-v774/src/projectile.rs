@@ -52,7 +52,7 @@ const THROWN_WATER_DRAG: f64 = 0.8_f32 as f64;
 /// The push of water flowing under a projectile, per tick along the unit flow (measured on 1.21.11:
 /// `-0.014` on z, exactly, on the tick a snowball, a potion and an arrow met flowing water,
 /// `projectiles_1211`).
-const FLOW_PUSH: f64 = 0.014;
+pub(crate) const FLOW_PUSH: f64 = 0.014;
 const STICK_BACK_OFF: f64 = 0.05;
 /// A loyalty trident starts back once it sat in the ground more than this many ticks.
 pub const RETURN_GROUND_TICKS: u32 = 4;
@@ -232,6 +232,53 @@ fn in_water(world: &impl CollisionWorld, pos: [f64; 3]) -> bool {
         physics.kind,
         BlockKind::Water | BlockKind::BubbleColumnUp | BlockKind::BubbleColumnDown
     )
+}
+
+/// Whether `bounds` touches water, and the unit vector flowing water pushes it along (zero
+/// when there is none): the flow of each water block the box overlaps (surface reaching the
+/// feet), summed and normalised. Not a player: the real entity's push on each of 8 recorded
+/// projectile ticks and on mounts in a channel was that vector times 0.014, exactly
+/// (`projectiles_1211`, `riding_mobs_1211`).
+pub(crate) fn water_touch(world: &impl CollisionWorld, bounds: &Aabb) -> (bool, [f64; 3]) {
+    let (min_x, max_x) = (
+        floor_double(bounds.min_x + 0.001),
+        (bounds.max_x - 0.001).ceil() as i32,
+    );
+    let (min_y, max_y) = (
+        floor_double(bounds.min_y + 0.001),
+        (bounds.max_y - 0.001).ceil() as i32,
+    );
+    let (min_z, max_z) = (
+        floor_double(bounds.min_z + 0.001),
+        (bounds.max_z - 0.001).ceil() as i32,
+    );
+    let feet = bounds.min_y + 0.001;
+    let mut touched = false;
+    let mut push = [0.0f64; 3];
+    for x in min_x..max_x {
+        for y in min_y..max_y {
+            for z in min_z..max_z {
+                if fluid_in(world, false, x, y, z).is_empty() {
+                    continue;
+                }
+                let top = f64::from(y as f32 + fluid_height_of(world, false, x, y, z));
+                if top < feet {
+                    continue;
+                }
+                touched = true;
+                let flow = water_flow(world, false, x, y, z);
+                for (sum, f) in push.iter_mut().zip(flow) {
+                    *sum += f;
+                }
+            }
+        }
+    }
+    let length = length_sq(push).sqrt();
+    if length > 1e-5 {
+        (touched, push.map(|p| p / length))
+    } else {
+        (touched, [0.0; 3])
+    }
 }
 
 impl Projectile {
@@ -423,9 +470,7 @@ impl Projectile {
     }
 
     /// After a move: whether the box touches water (the next tick's drag) and the push of flowing
-    /// water, which lands on the velocity after the tick's drag. The flow is averaged over the
-    /// water blocks the box touches and taken as a unit vector times [`FLOW_PUSH`]; the real
-    /// entity's push on each of 8 recorded ticks was that exactly (`projectiles_1211`).
+    /// water, which lands on the velocity after the tick's drag (see [`water_touch`]).
     fn touch_water(&mut self, world: &impl CollisionWorld) {
         let half = self.kind.size() / 2.0;
         let bounds = Aabb::new(
@@ -436,45 +481,10 @@ impl Projectile {
             self.pos[1] + self.kind.size(),
             self.pos[2] + half,
         );
-        let (min_x, max_x) = (
-            floor_double(bounds.min_x + 0.001),
-            (bounds.max_x - 0.001).ceil() as i32,
-        );
-        let (min_y, max_y) = (
-            floor_double(bounds.min_y + 0.001),
-            (bounds.max_y - 0.001).ceil() as i32,
-        );
-        let (min_z, max_z) = (
-            floor_double(bounds.min_z + 0.001),
-            (bounds.max_z - 0.001).ceil() as i32,
-        );
-        let feet = bounds.min_y + 0.001;
-        let mut touched = false;
-        let mut push = [0.0f64; 3];
-        for x in min_x..max_x {
-            for y in min_y..max_y {
-                for z in min_z..max_z {
-                    if fluid_in(world, false, x, y, z).is_empty() {
-                        continue;
-                    }
-                    let top = f64::from(y as f32 + fluid_height_of(world, false, x, y, z));
-                    if top < feet {
-                        continue;
-                    }
-                    touched = true;
-                    let flow = water_flow(world, false, x, y, z);
-                    for (sum, f) in push.iter_mut().zip(flow) {
-                        *sum += f;
-                    }
-                }
-            }
-        }
+        let (touched, push) = water_touch(world, &bounds);
         self.wet = Some(touched);
-        let length = length_sq(push).sqrt();
-        if length > 1e-5 {
-            for (v, p) in self.velocity.iter_mut().zip(push) {
-                *v += p / length * FLOW_PUSH;
-            }
+        for (v, p) in self.velocity.iter_mut().zip(push) {
+            *v += p * FLOW_PUSH;
         }
     }
 

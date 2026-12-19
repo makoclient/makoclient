@@ -401,6 +401,7 @@ impl EntityUseReplay {
                 &target_name,
                 EntityUseState {
                     held_item: item.is_some(),
+                    item: item.as_deref().and_then(mako_physics_v774::entity_use_item),
                     ..target_state
                 },
             );
