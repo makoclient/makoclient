@@ -38,6 +38,9 @@ SIZE = (854, 480)
 # Regions in pixels at 854x480, GUI scale 2 (a 427x240 GUI): x, y, width, height.
 REGIONS = {
     "hotbar": (245, 436, 364, 44),
+    "loom patterns": (366, 96, 150, 122),
+    "loom banner": (528, 86, 48, 88),
+    "loom inputs": (262, 100, 100, 110),
     "hearts+armour": (245, 372, 200, 50),
     "food+air": (445, 372, 164, 50),
     "mount hearts": (520, 358, 89, 58),
@@ -72,6 +75,11 @@ REGIONS = {
     "enchant baseline": (100, 150, 80, 62),
     "enchant tooltip": (470, 80, 240, 170),
     "enchant tooltip baseline": (20, 80, 240, 170),
+    # Cartography table: the map picture with its frame, the error mark over the arrow, and the world beside.
+    "cartography preview": (380, 96, 140, 140),
+    "cartography arrow": (320, 130, 60, 56),
+    "map tooltip": (290, 90, 110, 80),
+    "chest baseline": (20, 80, 200, 170),
     "creative panel": (232, 48, 390, 384),
     "trading panel": (150, 74, 552, 332),
     "large chest panel": (250, 18, 352, 444),
@@ -248,6 +256,17 @@ ENTITY_BOXES["map_frames-frames"] = {
 ENTITY_BOXES["map_held-held"] = {"held map and arms": (240, 360, 400, 120)}
 ENTITY_BOXES["map_held_down-held"] = {"held map and arms": (200, 20, 460, 460), "map picture": (250, 50, 360, 355)}
 ENTITY_BOXES["map_held_offhand-held"] = {"one handed map": (600, 225, 254, 255), "right arm": (660, 410, 120, 70)}
+ENTITY_BOXES["map_held_offhand_down-held"] = {"one handed map": (560, 200, 294, 280), "right arm": (660, 410, 120, 70)}
+ENTITY_BOXES["map_held_offhand_up-held"] = {"one handed map": (560, 200, 294, 280), "right arm": (660, 410, 120, 70)}
+# Markers: a red X, a white banner, a target X and a woodland mansion on the palette map, in a plain frame (right)
+# and a glow frame (left), and held in both hands; then frames whose map has no data (shown as the item).
+ENTITY_BOXES["map_icons_frame-frames"] = {
+    "map with markers": (615, 175, 90, 88), "glow map with markers": (150, 175, 90, 88),
+    "stone wall baseline": (0, 100, 100, 40)}
+ENTITY_BOXES["map_icons_held-held"] = {"held map and markers": (240, 360, 400, 120)}
+ENTITY_BOXES["map_empty_frame-frames"] = {
+    "frame without data": (385, 175, 84, 88), "glow frame without data": (150, 175, 90, 88),
+    "frame with data": (615, 175, 90, 88), "stone wall baseline": (0, 100, 100, 40)}
 
 # Dragon heads with the jaw shut and open, a banner on each side, then the same frame 3 ticks later (38).
 for _m in "abcdefg":
@@ -418,6 +437,15 @@ FOCUS.update({
     "e02_seed_0-shot": ["enchant offers", "enchant baseline"],
     "e03_seed_1-shot": ["enchant offers", "enchant baseline"],
     "e04_seed_77777-shot": ["enchant offers", "enchant baseline"],
+    "map_cartography-cartography": ["furnace panel", "cartography preview", "cartography arrow", "chest baseline"],
+    "lm10_banner_dye-lm10_banner_dye": ["loom patterns", "loom banner", "loom inputs", "chest baseline"],
+    "lm11_banner_only-lm11_banner_only": ["loom patterns", "loom banner", "loom inputs", "chest baseline"],
+    "lm12_empty-lm12_empty": ["loom patterns", "loom banner", "loom inputs", "chest baseline"],
+    "lm13_pick-lm13_pick": ["loom patterns", "loom banner", "loom inputs", "chest baseline"],
+    "lm14_pattern_item-lm14_pattern_item": ["loom patterns", "loom banner", "loom inputs", "chest baseline"],
+    "fb10_furnace_closed-fb10_furnace_closed": ["furnace panel", "chest baseline"],
+    "fb11_furnace_open-fb11_furnace_open": ["furnace panel", "chest baseline"],
+    "map_tooltip-tip": ["chest panel", "map tooltip", "chest baseline"],
     "t01_tip_ok-shot": ["enchant tooltip", "enchant offers", "enchant tooltip baseline"],
     "t02_tip_xp-shot": ["enchant tooltip", "enchant offers", "enchant tooltip baseline"],
     "t03_tip_lapis-shot": ["enchant tooltip", "enchant offers", "enchant tooltip baseline"],

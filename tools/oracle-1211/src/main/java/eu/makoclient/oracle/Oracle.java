@@ -1431,6 +1431,40 @@ public final class Oracle {
 					colors[y * 128 + x] = (byte) (((y / 8) * 16 + x / 8) % 248);
 				}
 			}
+			if (!spec.decorations.isEmpty()) {
+				Class<?> typesClass = Class.forName("net.minecraft.world.level.saveddata.maps.MapDecorationTypes");
+				Method add = null;
+				StringBuilder seen = new StringBuilder();
+				for (Method m : dataClass.getDeclaredMethods()) {
+					if (m.getName().toLowerCase(java.util.Locale.ROOT).contains("decoration")) {
+						seen.append(m.getName()).append('/').append(m.getParameterCount()).append(' ');
+					}
+					if (m.getName().equals("addDecoration") && m.getParameterCount() == 7) {
+						add = m;
+						add.setAccessible(true);
+					}
+				}
+				if (add == null) {
+					throw new NoSuchMethodException("MapItemSavedData.addDecoration; have " + seen);
+				}
+				int n = 0;
+				for (Scenario.DecorationSpec deco : spec.decorations) {
+					Object holder = null;
+					String want = deco.type.toUpperCase(java.util.Locale.ROOT);
+					String flipped = want.startsWith("BANNER_") ? want.substring(7) + "_BANNER" : want;
+					StringBuilder names = new StringBuilder();
+					for (Field f : typesClass.getFields()) {
+						names.append(f.getName()).append(' ');
+						if (holder == null && (f.getName().equals(want) || f.getName().equals(flipped))) {
+							holder = f.get(null);
+						}
+					}
+					if (holder == null) {
+						throw new NoSuchFieldException(want + "; have " + names);
+					}
+					add.invoke(data, holder, world, "oracle_marker_" + (n++), deco.x, deco.z, deco.rotation, null);
+				}
+			}
 			Class<?> idClass = Class.forName("net.minecraft.world.level.saveddata.maps.MapId");
 			Object id = idClass.getConstructor(int.class).newInstance(spec.id);
 			Method set = null;
@@ -2800,11 +2834,53 @@ public final class Oracle {
 			names[registry.getId(value)] = registry.getKey(value).toString();
 		}
 		writeCreativeTabs();
+		writeBannerPatterns(outDir);
 		File enchantments = new File(outDir, "enchantments.json");
 		try (Writer writer = Files.newBufferedWriter(enchantments.toPath(), StandardCharsets.UTF_8)) {
 			gson.toJson(names, writer);
 		} catch (IOException e) {
 			throw new IllegalStateException("cannot write " + enchantments, e);
+		}
+	}
+
+	/** The banner pattern registry in network id order with every tag's contents in the tag's order (the loom's lists). */
+	private void writeBannerPatterns(File outDir) {
+		try {
+			var registry = Minecraft.getInstance().level.registryAccess().lookupOrThrow(Registries.BANNER_PATTERN);
+			Map<String, Object> out = new LinkedHashMap<>();
+			String[] names = new String[registry.size()];
+			for (var value : registry) {
+				names[registry.getId(value)] = registry.getKey(value).toString();
+			}
+			out.put("names", names);
+			Map<String, List<Integer>> tags = new LinkedHashMap<>();
+			Method listTags = null;
+			for (Method m : registry.getClass().getMethods()) {
+				if ((m.getName().equals("listTags") || m.getName().equals("getTags")) && m.getParameterCount() == 0) {
+					listTags = m;
+				}
+			}
+			if (listTags != null) {
+				@SuppressWarnings("unchecked")
+				java.util.stream.Stream<Object> stream = (java.util.stream.Stream<Object>) listTags.invoke(registry);
+				for (Object named : (Iterable<Object>) stream::iterator) {
+					Object key = named.getClass().getMethod("key").invoke(named);
+					String tag = String.valueOf(key.getClass().getMethod("location").invoke(key));
+					List<Integer> ids = new ArrayList<>();
+					@SuppressWarnings("unchecked")
+					java.util.stream.Stream<Object> holders = (java.util.stream.Stream<Object>) named.getClass().getMethod("stream").invoke(named);
+					for (Object holder : (Iterable<Object>) holders::iterator) {
+						ids.add(registry.getId((net.minecraft.world.level.block.entity.BannerPattern) holder.getClass().getMethod("value").invoke(holder)));
+					}
+					tags.put(tag, ids);
+				}
+			}
+			out.put("tags", tags);
+			try (Writer writer = Files.newBufferedWriter(new File(outDir, "banner_patterns.json").toPath(), StandardCharsets.UTF_8)) {
+				gson.toJson(out, writer);
+			}
+		} catch (ReflectiveOperationException | IOException e) {
+			throw new IllegalStateException("cannot write the banner patterns", e);
 		}
 	}
 
@@ -3092,6 +3168,7 @@ public final class Oracle {
 						: new CraftingMenu(id, inventory, net.minecraft.world.inventory.ContainerLevelAccess.create(
 								player.level(), new BlockPos(window.pos[0], window.pos[1], window.pos[2])));
 				case "loom" -> new LoomMenu(id, inventory);
+				case "cartography" -> new net.minecraft.world.inventory.CartographyTableMenu(id, inventory);
 				case "lectern" -> new LecternMenu(id);
 				default -> throw new IllegalStateException("unknown window kind " + window.kind);
 			};

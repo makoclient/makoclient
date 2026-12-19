@@ -1,0 +1,76 @@
+{
+ "name": "map_icons_held",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -12,
+    3,
+    -6
+   ],
+   "to": [
+    12,
+    3,
+    14
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "maps": [
+  {
+   "id": 100,
+   "pattern": "palette",
+   "scale": 0,
+   "x": 0,
+   "z": 0,
+   "tracking": false,
+   "decorations": [
+    {
+     "type": "red_x",
+     "x": 20,
+     "z": -20,
+     "rotation": 0
+    },
+    {
+     "type": "banner_white",
+     "x": -30,
+     "z": 10,
+     "rotation": 0
+    },
+    {
+     "type": "target_x",
+     "x": 30,
+     "z": 30,
+     "rotation": 0
+    },
+    {
+     "type": "woodland_mansion",
+     "x": -40,
+     "z": -30,
+     "rotation": 0
+    }
+   ]
+  }
+ ],
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:filled_map",
+   "count": 1,
+   "map_id": 100
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "held"
+  }
+ ]
+}

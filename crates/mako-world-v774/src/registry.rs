@@ -1119,6 +1119,15 @@ impl RegistryLookups {
         self.orders.insert(registry.to_string(), order);
     }
 
+    /// Sets the contents of one tag (registry ids, in the tag's order). The dev shot harness
+    /// uses it to give a hosted world the tags the small integrated server does not send.
+    pub fn set_tag(&mut self, registry: &str, tag: &str, ids: &[i32]) {
+        self.tags
+            .entry(registry.to_string())
+            .or_default()
+            .insert(tag.to_string(), ids.into());
+    }
+
     pub fn entries(&self, registry: &str) -> usize {
         self.orders.get(registry).map_or(0, |o| o.names.len())
     }

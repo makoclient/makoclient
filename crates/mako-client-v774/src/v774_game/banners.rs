@@ -27,6 +27,9 @@ const PATTERN_DIR: &str = "assets/minecraft/textures/entity/banner/";
 const TEXTURE: u32 = 64;
 /// The cloth part of the texture: the flag's faces lie inside it.
 const CLOTH: (u32, u32) = (42, 41);
+/// The front of the flag in the texture: 20 x 40 pixels from (1, 1).
+pub const FLAG_WIDTH: u32 = 20;
+pub const FLAG_HEIGHT: u32 = 40;
 /// Banners within this many blocks are drawn.
 const RANGE: f64 = 64.0;
 /// Banner textures in memory at once: base colour and patterns make a texture.
@@ -143,6 +146,40 @@ impl Banners {
         self.resident.insert(key, slot);
         self.uploads.push((slot, image));
         Some(slot)
+    }
+
+    /// The 20 x 40 front of a banner flag with `base` dye and `layers` (pattern name, dye) on
+    /// top, as the loom screen draws it. A pattern name with anything but lower case letters,
+    /// digits and underscores is skipped, so it cannot name another file.
+    pub fn flag_image(
+        &mut self,
+        base: usize,
+        layers: &[(&str, usize)],
+        read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    ) -> Option<Image> {
+        let layers: Vec<Layer<'_>> = layers
+            .iter()
+            .take(MAX_LAYERS)
+            .filter(|(name, dye)| {
+                *dye < DYE_CLOTH.len()
+                    && !name.is_empty()
+                    && name
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+            })
+            .map(|&(pattern, dye)| Layer { pattern, dye })
+            .collect();
+        let full = self.compose(base.min(DYE_CLOTH.len() - 1), &layers, read)?;
+        let mut rgba = Vec::with_capacity(FLAG_WIDTH as usize * FLAG_HEIGHT as usize * 4);
+        for y in 0..FLAG_HEIGHT {
+            let at = (((y + 1) * TEXTURE + 1) * 4) as usize;
+            rgba.extend_from_slice(&full.rgba[at..at + (FLAG_WIDTH * 4) as usize]);
+        }
+        Some(Image {
+            width: FLAG_WIDTH,
+            height: FLAG_HEIGHT,
+            rgba,
+        })
     }
 
     fn compose(

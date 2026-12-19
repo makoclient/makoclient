@@ -166,6 +166,50 @@ pub fn enchant_offer_lines(
     out
 }
 
+/// The lines a filled map adds under its name: its id, then "Locked" for a locked map (the
+/// real client's tooltip, measured with a locked map of scale 0), or the zoom of an unlocked
+/// one. `data` is the map's (scale, locked) once its data has arrived.
+pub fn map_lines(slot: &Slot, data: Option<(i8, bool)>, lang: &Lang, out: &mut Vec<TooltipLine>) {
+    let Some(id) = slot.added.iter().find_map(|c| match c {
+        DataComponent::MapId(id) => Some(*id),
+        _ => None,
+    }) else {
+        return;
+    };
+    let text =
+        |key: &str, fallback: &str| lang.get(key).cloned().unwrap_or_else(|| fallback.into());
+    out.insert(
+        1.min(out.len()),
+        TooltipLine {
+            text: text("filled_map.id", "Id #%s").replace("%s", &id.to_string()),
+            color: GRAY,
+        },
+    );
+    let Some((scale, locked)) = data else {
+        return;
+    };
+    if locked {
+        out.insert(
+            2.min(out.len()),
+            TooltipLine {
+                text: text("filled_map.locked", "Locked"),
+                color: GRAY,
+            },
+        );
+    } else if scale > 0 {
+        let zoom = 1u32 << scale.clamp(0, 4);
+        let line = text("filled_map.scale", "Scaling at 1:%s").replace("%s", &zoom.to_string())
+            + &format!(" (Max: {})", 4);
+        out.insert(
+            2.min(out.len()),
+            TooltipLine {
+                text: line,
+                color: GRAY,
+            },
+        );
+    }
+}
+
 /// The tooltip of `slot` as plain lines with their base colour; empty for an empty slot.
 pub fn lines(
     slot: &Slot,
@@ -254,6 +298,27 @@ mod tests {
 
     /// Our lines for the stacks the real server gave must appear, in order, among the
     /// lines the real 1.21.11 client listed, and the first line (the name) must match.
+    #[test]
+    fn a_map_lists_its_id_and_whether_it_is_locked() {
+        let slot = Slot {
+            item_id: 1,
+            count: 1,
+            added: vec![DataComponent::MapId(100)],
+            ..Slot::default()
+        };
+        let lang = Lang::new();
+        let mut out = vec![TooltipLine {
+            text: "Map".into(),
+            color: 0xffffff,
+        }];
+        map_lines(&slot, Some((0, true)), &lang, &mut out);
+        let texts: Vec<&str> = out.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["Map", "Id #100", "Locked"]);
+        let mut bare = vec![out[0].clone()];
+        map_lines(&Slot::default(), None, &lang, &mut bare);
+        assert_eq!(bare.len(), 1);
+    }
+
     #[test]
     fn lines_match_the_real_clients_tooltips() {
         let list: Value =

@@ -14,8 +14,6 @@ use mako_protocol::v774::play::clientbound::MapItemData;
 use mako_render::v774::{EntityMeshV774, MobQuad, SHEET_SLOTS};
 use rustc_hash::FxHashMap;
 
-use super::banners::{RING_SLOTS as BANNER_SLOTS, banner_start};
-
 pub const MAP_SIZE: usize = 128;
 pub const MAP_PIXELS: usize = MAP_SIZE * MAP_SIZE;
 /// Maps kept in memory; the oldest goes first.
@@ -173,6 +171,18 @@ impl MapEntry {
         &self.colours
     }
 
+    /// The picture as a 128 x 128 image (transparent where the map has no colour), for screens
+    /// that draw a map from the GUI atlas.
+    pub fn image(&self) -> Image {
+        let mut rgba = vec![0u8; MAP_PIXELS * 4];
+        self.write_rgba(&mut rgba);
+        Image {
+            width: 128,
+            height: 128,
+            rgba,
+        }
+    }
+
     fn write_rgba(&self, out: &mut [u8]) {
         let (pixels, _) = out.as_chunks_mut::<4>();
         for (code, pixel) in self.colours.iter().zip(pixels) {
@@ -263,9 +273,9 @@ impl MapStore {
 /// (about 0.94 and 0.96; `1.21.11-map-shots` run 50494032577).
 pub const HELD_LIGHT: f32 = 0.94;
 
-/// The first cell of the map pictures, after the banners.
+/// The first cell of the map pictures, after the banners and the off hand's item cell.
 pub fn map_start() -> u16 {
-    banner_start() + BANNER_SLOTS as u16
+    super::entities::offhand_item_slot() + 1
 }
 
 fn background_cell() -> u16 {

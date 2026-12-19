@@ -149,6 +149,15 @@ final class Scenario {
 		int x;
 		int z;
 		boolean tracking;
+		List<DecorationSpec> decorations = new ArrayList<>();
+	}
+
+	/** A map marker: a decoration type name (red_x, banner_white, ...), a world position and a turn in degrees. */
+	static final class DecorationSpec {
+		String type;
+		double x;
+		double z;
+		double rotation;
 	}
 
 	static final class Stack {

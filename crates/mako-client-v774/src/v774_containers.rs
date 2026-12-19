@@ -55,6 +55,15 @@ const STONECUTTER_COLUMNS: usize = 4;
 const STONECUTTER_ROWS: usize = 3;
 const STONECUTTER_VISIBLE: usize = STONECUTTER_COLUMNS * STONECUTTER_ROWS;
 const STONECUTTER_TRACK: f32 = 41.0;
+const LOOM_COLUMNS: usize = 4;
+const LOOM_ROWS: usize = 4;
+pub const LOOM_VISIBLE: usize = LOOM_COLUMNS * LOOM_ROWS;
+/// The flags the loom shows at once: the visible patterns and the banner preview.
+pub const LOOM_FLAG_CELLS: usize = LOOM_VISIBLE + 1;
+const LOOM_TRACK: f32 = 41.0;
+const BANNER_PATTERNS: &str = "minecraft:banner_pattern";
+/// A banner takes at most this many pattern layers.
+const MAX_BANNER_LAYERS: usize = 6;
 const BUBBLES: [u32; 7] = [29, 24, 20, 16, 11, 6, 0];
 const BEACON_PAYMENT: [(&str, f32); 5] = [
     ("minecraft:netherite_ingot", 20.0),
@@ -133,10 +142,14 @@ pub enum Background {
     AdvancementsTileHusbandry,
     EnchantBook,
     SgaFont,
+    /// The picture of a map in the cartography table, rewritten when the map changes.
+    MapPreview,
+    /// The loom's pattern thumbnails and the banner preview: 17 flags of 20 x 40 side by side.
+    LoomFlags,
 }
 
 /// Background textures with the part of each that is used (they are 256x256 or 512x256 in the jar).
-const BACKGROUNDS: [(&str, u32, u32); 56] = [
+const BACKGROUNDS: [(&str, u32, u32); 58] = [
     ("container/generic_54", 176, 222),
     ("container/shulker_box", 176, 166),
     ("container/dispenser", 176, 166),
@@ -193,6 +206,8 @@ const BACKGROUNDS: [(&str, u32, u32); 56] = [
     ("advancements/backgrounds/husbandry", 16, 16),
     ("entity/enchanting_table_book", 64, 32),
     ("font/ascii_sga", 128, 128),
+    ("dynamic/map_preview", 128, 128),
+    ("dynamic/loom_flags", 340, 40),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -324,9 +339,16 @@ pub enum Sprite {
     AdvBoxObtained,
     AdvBoxUnobtained,
     ToastAdvancement,
+    CartographyMap,
+    CartographyError,
+    LoomPattern,
+    LoomPatternSelected,
+    LoomPatternHighlighted,
+    LoomScroller,
+    LoomError,
 }
 
-const SPRITES: [(&str, u32, u32); 127] = [
+const SPRITES: [(&str, u32, u32); 134] = [
     ("container/furnace/lit_progress", 14, 14),
     ("container/furnace/burn_progress", 24, 16),
     ("container/blast_furnace/lit_progress", 14, 14),
@@ -490,6 +512,13 @@ const SPRITES: [(&str, u32, u32); 127] = [
     ("advancements/box_obtained", 200, 26),
     ("advancements/box_unobtained", 200, 26),
     ("toast/advancement", 160, 32),
+    ("container/cartography_table/map", 66, 66),
+    ("container/cartography_table/error", 28, 21),
+    ("container/loom/pattern", 14, 14),
+    ("container/loom/pattern_selected", 14, 14),
+    ("container/loom/pattern_highlighted", 14, 14),
+    ("container/loom/scroller", 12, 15),
+    ("container/loom/error", 26, 26),
 ];
 
 const GUI_TEXTURES: &str = "assets/minecraft/textures/gui/";
@@ -619,6 +648,11 @@ impl ContainerTextures {
             let Some((x, y)) = sheet_origins[index] else {
                 continue;
             };
+            if name.starts_with("dynamic/") {
+                // Drawn by the game, not read from the jar.
+                textures.sheets[index] = Some([x as f32, y as f32, w as f32, h as f32]);
+                continue;
+            }
             let path = match (name.strip_prefix("entity/"), name.strip_prefix("font/")) {
                 (Some(rest), _) => format!("{ENTITY_TEXTURES}{rest}.png"),
                 (_, Some(rest)) => format!("{FONT_TEXTURES}{rest}.png"),
@@ -649,6 +683,15 @@ impl ContainerTextures {
             }
         }
         textures
+    }
+
+    /// Writes a picture the game made into the atlas region of a dynamic background.
+    pub fn write_dynamic(&self, renderer: &Renderer, background: Background, image: &Image) {
+        if let Some([x, y, ..]) = self.sheet(background)
+            && !renderer.set_gui_region(x as u32, y as u32, image)
+        {
+            log::warn!("cannot write the {background:?} region");
+        }
     }
 
     pub fn upload(&self, renderer: &Renderer) {
@@ -1024,12 +1067,20 @@ pub struct ContainerScreen {
     stonecutter_input: Option<i32>,
     stonecutter_list: Vec<(i32, i32)>,
     stonecutter_row: usize,
+    /// The patterns the loom offers for its banner, dye and pattern item (banner pattern
+    /// registry ids), the first visible row, and what the list was made from.
+    loom_list: Vec<i32>,
+    loom_row: usize,
+    loom_key: Option<(i32, usize, i32, i32)>,
     lectern_page: Option<(usize, usize)>,
     lectern_text: String,
     trades: TradeList,
     trade_count: usize,
     villager_level: i32,
     villager_xp: i32,
+    /// The cartography table's map picture is up to date in the atlas: whether the error mark
+    /// shows, `None` while the table holds no map the client has data for.
+    map_shown: Option<bool>,
     show_progress: bool,
     trade_icons: Vec<[SlotIcon; 3]>,
     /// The count the first payment costs after demand and special price, when it differs.
@@ -1150,12 +1201,16 @@ impl ContainerScreen {
             stonecutter_input: None,
             stonecutter_list: Vec::new(),
             stonecutter_row: 0,
+            loom_list: Vec::new(),
+            loom_row: 0,
+            loom_key: None,
             lectern_page: None,
             lectern_text: String::new(),
             trades: TradeList::default(),
             trade_count: 0,
             villager_level: 1,
             villager_xp: 0,
+            map_shown: None,
             show_progress: false,
             trade_icons: Vec::new(),
             trade_adjusted: Vec::new(),
@@ -1326,6 +1381,9 @@ impl ContainerScreen {
         self.stonecutter_input = None;
         self.stonecutter_list.clear();
         self.stonecutter_row = 0;
+        self.loom_list.clear();
+        self.loom_row = 0;
+        self.loom_key = None;
         self.trades = TradeList::default();
         self.lectern_page = None;
         self.lectern_text.clear();
@@ -1420,6 +1478,21 @@ impl ContainerScreen {
                 }
                 None
             }
+            MenuKind::Loom => {
+                let id = |menu: usize| {
+                    inventory
+                        .menu_slot(menu)
+                        .filter(|slot| !slot.is_empty())
+                        .map_or(-1, |slot| slot.item_id)
+                };
+                let layers = banner_layers(&first);
+                let key = (id(0), layers, id(1), id(2));
+                if self.loom_key != Some(key) {
+                    self.loom_key = Some(key);
+                    self.refresh_loom(inventory, lookups);
+                }
+                None
+            }
             _ => None,
         }
     }
@@ -1453,6 +1526,82 @@ impl ContainerScreen {
                 self.stonecutter_list.push(*shown);
             }
         }
+    }
+
+    /// The patterns a banner in the first slot takes with the dye in the second: the patterns
+    /// that need no item, or the ones a pattern item in the third slot provides (the loom
+    /// menu's own rule; a banner with six layers takes none).
+    fn refresh_loom(&mut self, inventory: &InventoryState, lookups: &RegistryLookups) {
+        self.loom_list.clear();
+        self.loom_row = 0;
+        let name = |menu: usize| {
+            inventory
+                .menu_slot(menu)
+                .filter(|slot| !slot.is_empty())
+                .and_then(|slot| lookups.item_name(slot.item_id).map(|name| (slot, name)))
+        };
+        let Some((banner, banner_name)) = name(0) else {
+            return;
+        };
+        let Some((_, dye)) = name(1) else {
+            return;
+        };
+        if !banner_name.ends_with("_banner")
+            || !dye.ends_with("_dye")
+            || banner_layers(banner) >= MAX_BANNER_LAYERS
+        {
+            return;
+        }
+        let tag = match name(2) {
+            None => "minecraft:no_item_required".to_string(),
+            Some((_, item)) => match item
+                .strip_prefix("minecraft:")
+                .unwrap_or(item)
+                .strip_suffix("_banner_pattern")
+            {
+                Some(kind) => format!("minecraft:pattern_item/{kind}"),
+                None => return,
+            },
+        };
+        if let Some(ids) = lookups.tag(BANNER_PATTERNS, &tag) {
+            self.loom_list.extend_from_slice(ids);
+        }
+    }
+
+    /// The banner pattern ids of the loom's visible cells, first row first.
+    pub fn loom_visible(&self) -> impl Iterator<Item = i32> + '_ {
+        self.loom_list
+            .iter()
+            .skip(self.loom_row * LOOM_COLUMNS)
+            .take(LOOM_VISIBLE)
+            .copied()
+    }
+
+    /// The banner pattern id at `index` of the loom's list.
+    pub fn loom_pattern(&self, index: usize) -> Option<i32> {
+        self.loom_list.get(index).copied()
+    }
+
+    /// Whether the open menu is a loom.
+    pub fn is_loom(&self) -> bool {
+        matches!(self.open, Some((_, MenuKind::Loom)))
+    }
+
+    fn max_loom_row(&self) -> usize {
+        self.loom_list
+            .len()
+            .div_ceil(LOOM_COLUMNS)
+            .saturating_sub(LOOM_ROWS)
+    }
+
+    /// Whether the open menu is a cartography table.
+    pub fn is_cartography(&self) -> bool {
+        matches!(self.open, Some((_, MenuKind::CartographyTable)))
+    }
+
+    /// Sets whether the cartography table shows the map picture (and the error mark).
+    pub fn set_map_shown(&mut self, shown: Option<bool>) {
+        self.map_shown = shown;
     }
 
     fn frame(&self) -> Option<(MenuKind, Frame)> {
@@ -1771,6 +1920,18 @@ impl ContainerScreen {
                     ui.sprite(left + 79.0, top + 34.0, w, 16.0, cut, rgb(WHITE));
                 }
             }
+            MenuKind::CartographyTable => {
+                if let Some(error) = self.map_shown {
+                    // The frame, then the 128 pixel picture at 0.45 inside it.
+                    sprite(ui, Sprite::CartographyMap, 67.0, 13.0);
+                    if let Some(src) = textures.sheet(Background::MapPreview) {
+                        ui.sprite(left + 71.0, top + 17.0, 57.6, 57.6, src, rgb(WHITE));
+                    }
+                    if error {
+                        sprite(ui, Sprite::CartographyError, 35.0, 31.0);
+                    }
+                }
+            }
             MenuKind::BrewingStand => {
                 let (fuel, progress, bubbles) =
                     brewing_progress(Self::property(inventory, 0), Self::property(inventory, 1));
@@ -1879,7 +2040,55 @@ impl ContainerScreen {
                     sprite(ui, Sprite::SmithingError, 65.0, 46.0);
                 }
             }
-            MenuKind::Loom => sprite(ui, Sprite::LoomScrollerDisabled, 119.0, 13.0),
+            MenuKind::Loom => {
+                // No pattern is chosen until the server says so (it sends -1 at the start).
+                let selected = inventory
+                    .open_container
+                    .as_ref()
+                    .and_then(|open| open.properties.get(&0))
+                    .map_or(-1, |&value| i32::from(value));
+                let flags = textures.sheet(Background::LoomFlags);
+                let first = self.loom_row * LOOM_COLUMNS;
+                for index in 0..LOOM_VISIBLE {
+                    let pattern = first + index;
+                    if pattern >= self.loom_list.len() {
+                        break;
+                    }
+                    let (x, y) = loom_cell(index);
+                    let cell = if selected == pattern as i32 {
+                        Sprite::LoomPatternSelected
+                    } else if inside(local, x, y, 14.0, 14.0) {
+                        Sprite::LoomPatternHighlighted
+                    } else {
+                        Sprite::LoomPattern
+                    };
+                    sprite(ui, cell, x, y);
+                    // The pattern on a gray banner, the 20 x 40 flag at a quarter size.
+                    if let Some([u, v, ..]) = flags {
+                        let src = [u + index as f32 * 20.0, v, 20.0, 40.0];
+                        ui.sprite(left + x + 4.0, top + y + 2.0, 5.0, 10.0, src, rgb(WHITE));
+                    }
+                }
+                let scrollable = self.loom_list.len() > LOOM_VISIBLE;
+                let offset = if self.max_loom_row() == 0 {
+                    0.0
+                } else {
+                    (LOOM_TRACK * self.loom_row as f32 / self.max_loom_row() as f32).floor()
+                };
+                let scroller = if scrollable {
+                    Sprite::LoomScroller
+                } else {
+                    Sprite::LoomScrollerDisabled
+                };
+                sprite(ui, scroller, 119.0, 13.0 + offset);
+                // The banner the result slot holds, front on.
+                if inventory.menu_slot(3).is_some_and(|slot| !slot.is_empty())
+                    && let Some([u, v, ..]) = flags
+                {
+                    let src = [u + LOOM_VISIBLE as f32 * 20.0, v, 20.0, 40.0];
+                    ui.sprite(left + 141.0, top + 8.0, 20.0, 40.0, src, rgb(0xf0f0f0));
+                }
+            }
             MenuKind::Enchantment => {
                 let lapis = inventory.menu_slot(1).map_or(0, |slot| slot.count);
                 draw_enchant_book(ui, textures, left, top);
@@ -2354,6 +2563,29 @@ impl ContainerScreen {
                 }
                 false
             }
+            MenuKind::Loom => {
+                if self.loom_list.len() > LOOM_VISIBLE && inside(local, 119.0, 13.0, 12.0, 56.0) {
+                    self.scrolling = true;
+                    self.drag_scroller(local.1);
+                    return true;
+                }
+                let first = self.loom_row * LOOM_COLUMNS;
+                for index in 0..LOOM_VISIBLE {
+                    let (x, y) = loom_cell(index);
+                    let pattern = first + index;
+                    if pattern < self.loom_list.len() && inside(local, x, y, 14.0, 14.0) {
+                        if let Some(open) = &mut inventory.open_container {
+                            open.properties.insert(0, pattern as i16);
+                        }
+                        out.push(ContainerPacket::Button(ContainerButtonClick {
+                            container_id,
+                            button: pattern as i8,
+                        }));
+                        return true;
+                    }
+                }
+                false
+            }
             MenuKind::Beacon => {
                 self.sync_beacon(inventory);
                 let levels = Self::property(inventory, 0);
@@ -2394,6 +2626,11 @@ impl ContainerScreen {
     }
 
     fn drag_scroller(&mut self, y: f32) {
+        if self.is_loom() {
+            let fraction = ((y - 13.0 - 7.5) / LOOM_TRACK).clamp(0.0, 1.0);
+            self.loom_row = (fraction * self.max_loom_row() as f32).round() as usize;
+            return;
+        }
         let fraction = ((y - 14.0 - 7.5) / (54.0 - 15.0)).clamp(0.0, 1.0);
         self.stonecutter_row = (fraction * self.max_stonecutter_row() as f32).round() as usize;
     }
@@ -2453,6 +2690,11 @@ impl ContainerScreen {
     pub fn scroll(&mut self, notches: i32) {
         if matches!(self.open, Some((_, MenuKind::Merchant))) {
             self.trades.scroll(f64::from(notches), self.trade_count);
+            return;
+        }
+        if self.is_loom() {
+            let row = self.loom_row as i32 - notches;
+            self.loom_row = row.clamp(0, self.max_loom_row() as i32) as usize;
             return;
         }
         if !matches!(self.open, Some((_, MenuKind::Stonecutter))) {
@@ -2577,6 +2819,24 @@ fn beacon_buttons() -> impl Iterator<Item = BeaconButton> {
             BeaconButton::Confirm,
             BeaconButton::Cancel,
         ])
+}
+
+fn loom_cell(index: usize) -> (f32, f32) {
+    (
+        60.0 + (index % LOOM_COLUMNS) as f32 * 14.0,
+        13.0 + (index / LOOM_COLUMNS) as f32 * 14.0,
+    )
+}
+
+/// How many pattern layers a banner stack carries.
+fn banner_layers(slot: &Slot) -> usize {
+    slot.added
+        .iter()
+        .find_map(|component| match component {
+            DataComponent::BannerPatterns(layers) => Some(layers.len()),
+            _ => None,
+        })
+        .unwrap_or(0)
 }
 
 fn stonecutter_cell(index: usize) -> (f32, f32) {

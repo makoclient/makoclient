@@ -1,0 +1,127 @@
+{
+ "name": "lm13_pick",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    12
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "inventory": [
+  {
+   "slot": 0,
+   "item": "minecraft:cobblestone",
+   "count": 32
+  },
+  {
+   "slot": 1,
+   "item": "minecraft:diamond",
+   "count": 3
+  },
+  {
+   "slot": 11,
+   "item": "minecraft:oak_planks",
+   "count": 7
+  },
+  {
+   "slot": 26,
+   "item": "minecraft:apple",
+   "count": 1
+  }
+ ],
+ "events": [
+  {
+   "tick": 2,
+   "open": {
+    "kind": "loom",
+    "title": "Loom",
+    "items": [
+     {
+      "slot": 0,
+      "item": "minecraft:white_banner",
+      "count": 1
+     },
+     {
+      "slot": 1,
+      "item": "minecraft:red_dye",
+      "count": 1
+     }
+    ]
+   }
+  },
+  {
+   "tick": 10,
+   "ui": {
+    "mouse": "move",
+    "x": 74,
+    "y": 20
+   }
+  },
+  {
+   "tick": 12,
+   "ui": {
+    "mouse": "press",
+    "button": 0,
+    "x": 74,
+    "y": 20
+   }
+  },
+  {
+   "tick": 13,
+   "ui": {
+    "mouse": "release",
+    "button": 0,
+    "x": 74,
+    "y": 20
+   }
+  },
+  {
+   "tick": 20,
+   "ui": {
+    "mouse": "move",
+    "x": 100,
+    "y": 70
+   }
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 30,
+   "keys": "",
+   "screenshot": "lm13_pick"
+  }
+ ],
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:iron_sword",
+   "count": 1
+  },
+  {
+   "slot": 1,
+   "item": "minecraft:bread",
+   "count": 16
+  },
+  {
+   "slot": 2,
+   "item": "minecraft:torch",
+   "count": 64
+  }
+ ],
+ "wire": true
+}

@@ -89,12 +89,90 @@ pub fn palette_colours() -> Vec<u8> {
         .collect()
 }
 
-fn palette_map(id: i32, scale: i8) -> play_cb::MapItemData {
+/// A map the oracle created: where it is centred, whether it tracks the player, and its markers.
+struct HarnessMap {
+    id: i32,
+    scale: i8,
+    centre: [f64; 2],
+    tracking: bool,
+    /// (type id, world x, world z, turn in degrees)
+    markers: Vec<(i32, f64, f64, f64)>,
+}
+
+/// The id of a map marker type by the oracle's name for it (`MapDecorationTypes` constants,
+/// lower case), as in the Map Data packet.
+fn marker_type(name: &str) -> Option<i32> {
+    const COLOURS: [&str; 16] = [
+        "white",
+        "orange",
+        "magenta",
+        "light_blue",
+        "yellow",
+        "lime",
+        "pink",
+        "gray",
+        "light_gray",
+        "cyan",
+        "purple",
+        "blue",
+        "brown",
+        "green",
+        "red",
+        "black",
+    ];
+    if let Some(colour) = name.strip_prefix("banner_") {
+        return COLOURS
+            .iter()
+            .position(|c| *c == colour)
+            .map(|i| 10 + i as i32);
+    }
+    Some(match name {
+        "player" => 0,
+        "frame" => 1,
+        "red_marker" => 2,
+        "blue_marker" => 3,
+        "target_x" => 4,
+        "target_point" => 5,
+        "player_off_map" => 6,
+        "player_off_limits" => 7,
+        "woodland_mansion" => 8,
+        "ocean_monument" => 9,
+        "red_x" => 26,
+        _ => return None,
+    })
+}
+
+/// A marker's packet form: the half-pixel offset from the map centre and the sixteenth turn
+/// (the server's own rounding).
+fn map_icon(kind: i32, x: f64, z: f64, rotation: f64, map: &HarnessMap) -> play_cb::MapIcon {
+    let unit = f64::from(1u32 << map.scale.clamp(0, 4));
+    let half = |d: f64| ((d - 0.0) / unit * 2.0 + 0.5) as i8;
+    let turn = (rotation + if rotation < 0.0 { -8.0 } else { 8.0 }) * 16.0 / 360.0;
+    play_cb::MapIcon {
+        kind,
+        x: half(x - map.centre[0]),
+        z: half(z - map.centre[1]),
+        direction: (turn as i8 & 15) as u8,
+        name: None,
+    }
+}
+
+fn palette_map(map: &HarnessMap, player: [f64; 3], yaw: f64) -> play_cb::MapItemData {
+    let mut icons: Vec<play_cb::MapIcon> = map
+        .markers
+        .iter()
+        .map(|&(kind, x, z, rotation)| map_icon(kind, x, z, rotation, map))
+        .collect();
+    if map.tracking {
+        // The carrier's own marker comes last, so it is drawn on top.
+        icons.push(map_icon(0, player[0], player[2], yaw, map));
+    }
+    let (id, scale) = (map.id, map.scale);
     play_cb::MapItemData {
         map_id: id,
         scale,
         locked: true,
-        icons: Some(Vec::new()),
+        icons: Some(icons),
         patch: Some(play_cb::MapPatch {
             columns: 128,
             rows: 128,
@@ -133,6 +211,8 @@ pub struct Frame {
     /// Left clicks on the inventory or crafting screen at positions relative to its panel's
     /// top left corner (the oracle's `ui.x` and `ui.y` there), for scenarios with `harness_recipes`.
     pub panel_clicks: Vec<(f32, f32)>,
+    /// Clicks on an open container window, in GUI pixels of the whole screen.
+    pub container_clicks: Vec<(f32, f32)>,
     /// Keys and typed text for the open server screen (the oracle's `ui.key` and `ui.text`).
     pub keys: Vec<(winit::keyboard::KeyCode, Option<String>)>,
     /// Where the mouse is (GUI pixels) for the frame: the oracle's mouse sits where the screen
@@ -276,7 +356,7 @@ pub struct Shots {
     offhand: Option<String>,
     inventory: Vec<(usize, String, i32)>,
     /// `maps`: the maps the oracle created (id, scale), each with the palette picture.
-    maps: Vec<(i32, i8)>,
+    maps: Vec<HarnessMap>,
     /// Hotbar slots that hold a filled map, with the map id (`map_id` of a hotbar entry).
     hotbar_maps: Vec<(usize, i32)>,
     creative: bool,
@@ -287,6 +367,8 @@ pub struct Shots {
     /// `harness_recipes`: the oracle's `recipe give` unlocks the jar's recipes and its clicks are
     /// relative to the crafting screen's panel.
     recipes: bool,
+    /// A container window was opened by the scenario; its clicks count from the window's corner.
+    window_opened: bool,
     /// The jar's crafting recipes, read the first time `recipe give` runs.
     recipe_book: Option<mako_integrated_server::v774::RecipeBook>,
     /// `options.txt` lines for the scenario's `options` and `language` (the oracle sets them
@@ -572,6 +654,8 @@ impl Shots {
                     "enchanting" => 13,
                     "hopper" => 16,
                     "smithing" => 21,
+                    "loom" => 18,
+                    "cartography" => 23,
                     "crafting" => 12,
                     "lectern" => 17,
                     _ => window.get("rows").and_then(Value::as_i64).unwrap_or(3) as i32 - 1,
@@ -583,9 +667,11 @@ impl Shots {
                     .flatten()
                     .filter_map(|s| {
                         // A damaged tool is written `item#damage`, split again in `open_window`.
-                        let item = match s["damage"].as_i64() {
-                            Some(damage) => format!("{}#{damage}", s["item"].as_str()?),
-                            None => s["item"].as_str()?.to_string(),
+                        let item = match (s["damage"].as_i64(), s["map_id"].as_i64()) {
+                            (Some(damage), _) => format!("{}#{damage}", s["item"].as_str()?),
+                            // A filled map is written `item@id`, split again in `open_window`.
+                            (None, Some(map)) => format!("{}@{map}", s["item"].as_str()?),
+                            _ => s["item"].as_str()?.to_string(),
                         };
                         Some((
                             s["slot"].as_u64()? as usize,
@@ -793,10 +879,28 @@ impl Shots {
                 .into_iter()
                 .flatten()
                 .filter_map(|m| {
-                    Some((
-                        i32::try_from(m["id"].as_i64()?).ok()?,
-                        m["scale"].as_i64().unwrap_or(0) as i8,
-                    ))
+                    Some(HarnessMap {
+                        id: i32::try_from(m["id"].as_i64()?).ok()?,
+                        scale: m["scale"].as_i64().unwrap_or(0) as i8,
+                        centre: [
+                            m["x"].as_f64().unwrap_or(0.0),
+                            m["z"].as_f64().unwrap_or(0.0),
+                        ],
+                        tracking: m["tracking"].as_bool().unwrap_or(false),
+                        markers: m["decorations"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|d| {
+                                Some((
+                                    marker_type(d["type"].as_str()?)?,
+                                    d["x"].as_f64()?,
+                                    d["z"].as_f64()?,
+                                    d["rotation"].as_f64().unwrap_or(0.0),
+                                ))
+                            })
+                            .collect(),
+                    })
                 })
                 .collect(),
             hotbar_maps: json["hotbar"]
@@ -813,6 +917,7 @@ impl Shots {
             creative: json["creative"].as_bool().unwrap_or(false),
             hardcore: json["harness_hardcore"].as_bool().unwrap_or(false),
             recipes: json["harness_recipes"].as_bool().unwrap_or(false),
+            window_opened: false,
             recipe_book: None,
             cursor: json["harness_cursor"]
                 .as_array()
@@ -1019,7 +1124,12 @@ impl Shots {
             let centered = self.events[self.next_event - 1].centered;
             let middle = WINDOW.0 as f32 / f32::from(GUI_SCALE) / 2.0;
             if let Some(click) = self.events[self.next_event - 1].click {
-                if centered {
+                if self.window_opened {
+                    // A 176x166 window, centred in the 427x240 GUI with integer halves.
+                    frame
+                        .container_clicks
+                        .push((125.0 + click.0, 37.0 + click.1));
+                } else if centered {
                     frame.clicks.push((middle + click.0, click.1));
                 } else if self.recipes {
                     // The oracle's x and y are relative to the panel's corner; only the creative
@@ -1048,7 +1158,10 @@ impl Shots {
             }
             match screen {
                 Some(Screen::Inventory) => frame.open_inventory = true,
-                Some(screen) => self.open_window(screen, items, &mut frame.events),
+                Some(screen) => {
+                    self.window_opened = true;
+                    self.open_window(screen, items, &mut frame.events);
+                }
                 None => {}
             }
             for command in commands {
@@ -1453,8 +1566,13 @@ impl Shots {
             }
         }
         // The maps the oracle created before the scenario: the palette picture, locked.
-        for (id, scale) in &self.maps {
-            out.push(PlayEvent::MapItemData(Box::new(palette_map(*id, *scale))));
+        for map in &self.maps {
+            let player = self.start.position;
+            out.push(PlayEvent::MapItemData(Box::new(palette_map(
+                map,
+                player,
+                f64::from(self.start.yaw),
+            ))));
         }
         for (slot, item, count) in &self.hotbar {
             if let Some(mut stack) = Self::item_slot(items, item, *count) {
@@ -1897,20 +2015,28 @@ impl Shots {
             11 | 16 => 5,
             12 => 10,
             13 => 2,
-            21 => 4,
+            21 | 18 => 4,
+            23 => 3,
             _ => 1,
         };
         let mut content = vec![Slot::empty(); count];
         for (slot, item, n) in &slots {
+            let (item, map) = match item.split_once('@') {
+                Some((name, map)) => (name, map.parse::<i32>().ok()),
+                None => (item.as_str(), None),
+            };
             let (name, damage) = match item.split_once('#') {
                 Some((name, damage)) => (name, damage.parse::<i32>().ok()),
-                None => (item.as_str(), None),
+                None => (item, None),
             };
             if let (Some(cell), Some(mut stack)) =
                 (content.get_mut(*slot), Self::item_slot(items, name, *n))
             {
                 if let Some(damage) = damage {
                     stack.added.push(DataComponent::Damage(damage));
+                }
+                if let Some(map) = map {
+                    stack.added.push(DataComponent::MapId(map));
                 }
                 *cell = stack;
             }
