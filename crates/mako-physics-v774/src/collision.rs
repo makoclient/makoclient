@@ -1,6 +1,7 @@
 use mako_world_v774::{AIR, BlockRegistry, BlockRenderClass, BlockState, BlockStateInfo, World};
 
 use crate::aabb::{Aabb, COLLISION_EPSILON};
+use crate::block_shapes::{self, PixelBoxes};
 use crate::math::floor_double;
 use crate::outline::{self, Outline};
 use mako_world_v774::position::outline_offset;
@@ -25,7 +26,7 @@ pub enum BlockKind {
     PowderSnow,
     SweetBerryBush,
     Climbable,
-    /// A ladder; the name is the way it faces. Vines and scaffolding stay `Climbable`.
+    /// A ladder; the name is the way it faces. Vines stay `Climbable`.
     LadderNorth,
     LadderSouth,
     LadderEast,
@@ -36,7 +37,30 @@ pub enum BlockKind {
     Fence,
     /// A fence that joins its neighbours: bit 0 north, 1 east, 2 south, 3 west.
     FenceArms(u8),
-    Wall,
+    /// A wall or a shut fence gate: its outline, drawn up to 1.5 blocks.
+    Tall(Outline),
+    /// A block that collides with its outline (door, pane, chest, carpet). `blocks_motion` tells
+    /// whether it also stops water and rain.
+    Outlined {
+        shape: Outline,
+        blocks_motion: bool,
+    },
+    /// A block whose collision differs from its outline.
+    Boxes {
+        boxes: PixelBoxes,
+        blocks_motion: bool,
+    },
+    /// No collision, but it stops water and rain: a sign, a banner, an open gate.
+    Open,
+    /// A thin post, shifted inside its cell by the position.
+    Bamboo,
+    /// Pointed dripstone: its outline, shifted inside its cell by the position.
+    Dripstone(Outline),
+    /// Climbable. What it holds up depends on the walker, so `player` adds its boxes; `floor`
+    /// tells an overhanging piece, which also has a floor inside.
+    Scaffolding {
+        floor: bool,
+    },
     /// A snow layer with this many layers (1 to 8); it is `layers - 1` eighths tall.
     SnowLayer(u8),
     Stairs(StairShape),
@@ -46,9 +70,9 @@ pub enum BlockKind {
 }
 
 impl BlockKind {
-    /// A fence (with or without arms) or a wall: 1.5 blocks tall, so it holds a player up.
+    /// A fence, a wall or a shut gate: 1.5 blocks tall, so it holds a player up.
     pub fn is_fence_or_wall(self) -> bool {
-        matches!(self, Self::Fence | Self::FenceArms(_) | Self::Wall)
+        matches!(self, Self::Fence | Self::FenceArms(_) | Self::Tall(_))
     }
 }
 
@@ -249,6 +273,7 @@ impl BlockKind {
         matches!(
             self,
             BlockKind::Climbable
+                | BlockKind::Scaffolding { .. }
                 | BlockKind::LadderNorth
                 | BlockKind::LadderSouth
                 | BlockKind::LadderEast
@@ -296,11 +321,21 @@ impl BlockPhysics {
                 | BlockKind::PowderSnow
                 | BlockKind::SweetBerryBush
                 | BlockKind::Climbable
+                | BlockKind::Scaffolding { .. }
                 | BlockKind::LadderNorth
                 | BlockKind::LadderSouth
                 | BlockKind::LadderEast
                 | BlockKind::LadderWest
                 | BlockKind::Passable
+                | BlockKind::Dripstone(_)
+                | BlockKind::Outlined {
+                    blocks_motion: false,
+                    ..
+                }
+                | BlockKind::Boxes {
+                    blocks_motion: false,
+                    ..
+                }
         )
     }
 }
@@ -351,6 +386,14 @@ pub fn classify_block(registry: &BlockRegistry, state: BlockState) -> BlockPhysi
         return BlockPhysics::SOLID;
     };
     let short = entry.short_name.as_str();
+    let cutout = entry.render_class == BlockRenderClass::Cutout && !has_solid_cutout_shape(short);
+    let shaped = block_shapes::kind_of(short, cutout, |key| registry.property(state, key));
+    if let Some(kind) = shaped {
+        return BlockPhysics {
+            kind,
+            ..BlockPhysics::SOLID
+        };
+    }
     match short {
         "water" => BlockPhysics {
             kind: BlockKind::Water,
@@ -457,8 +500,7 @@ pub fn classify_block(registry: &BlockRegistry, state: BlockState) -> BlockPhysi
         | "weeping_vines"
         | "weeping_vines_plant"
         | "cave_vines"
-        | "cave_vines_plant"
-        | "scaffolding" => BlockPhysics {
+        | "cave_vines_plant" => BlockPhysics {
             kind: BlockKind::Climbable,
             ..BlockPhysics::AIR
         },
@@ -512,10 +554,6 @@ pub fn classify_block(registry: &BlockRegistry, state: BlockState) -> BlockPhysi
                 ..BlockPhysics::SOLID
             }
         }
-        _ if short.ends_with("_wall") => BlockPhysics {
-            kind: BlockKind::Wall,
-            ..BlockPhysics::SOLID
-        },
         _ if short.ends_with("_stairs") => {
             match registry.state(state).and_then(StairShape::parse) {
                 Some(shape) => BlockPhysics {
@@ -525,12 +563,10 @@ pub fn classify_block(registry: &BlockRegistry, state: BlockState) -> BlockPhysi
                 None => BlockPhysics::SOLID,
             }
         }
-        _ if entry.render_class == BlockRenderClass::Cutout && !has_solid_cutout_shape(short) => {
-            BlockPhysics {
-                kind: BlockKind::Passable,
-                ..BlockPhysics::AIR
-            }
-        }
+        _ if cutout => BlockPhysics {
+            kind: BlockKind::Passable,
+            ..BlockPhysics::AIR
+        },
         _ => BlockPhysics::SOLID,
     }
 }
@@ -635,14 +671,31 @@ pub fn push_block_boxes(physics: BlockPhysics, x: i32, y: i32, z: i32, out: &mut
         BlockKind::Bed => out.push(Aabb::new(bx, by, bz, bx + 1.0, by + BED_HEIGHT, bz + 1.0)),
         BlockKind::SlabTop => out.push(Aabb::new(bx, by + 0.5, bz, bx + 1.0, by + 1.0, bz + 1.0)),
         BlockKind::Stairs(shape) => push_stair_boxes(shape, bx, by, bz, out),
-        BlockKind::Wall => out.push(Aabb::new(
-            bx + 0.25,
-            by,
-            bz + 0.25,
-            bx + 0.75,
-            by + 1.5,
-            bz + 0.75,
-        )),
+        BlockKind::Tall(shape) => out.extend(
+            outline::boxes(shape)
+                .iter()
+                .map(|b| Aabb::new(bx + b[0], by, bz + b[2], bx + b[3], by + 1.5, bz + b[5])),
+        ),
+        BlockKind::Outlined { shape, .. } => outline::push(shape, [0.0; 3], [x, y, z], out),
+        BlockKind::Dripstone(shape) => {
+            let offset = outline_offset("pointed_dripstone", x, z);
+            outline::push(shape, offset, [x, y, z], out);
+        }
+        BlockKind::Bamboo => {
+            let [dx, _, dz] = outline_offset("bamboo", x, z);
+            out.push(Aabb::new(
+                bx + (0.40625 + dx),
+                by,
+                bz + (0.40625 + dz),
+                bx + (0.59375 + dx),
+                by + 1.0,
+                bz + (0.59375 + dz),
+            ));
+        }
+        BlockKind::Boxes { boxes, .. } => out.extend(boxes.iter().map(|b| {
+            let [x0, y0, z0, x1, y1, z1] = b.map(|pixels| f64::from(pixels) / 16.0);
+            Aabb::new(bx + x0, by + y0, bz + z0, bx + x1, by + y1, bz + z1)
+        })),
         // A fence post is 4 pixels wide and 1.5 blocks tall; the arms are as wide as the post.
         BlockKind::Fence => out.push(Aabb::new(
             bx + 0.375,
@@ -733,6 +786,8 @@ pub fn push_block_boxes(physics: BlockPhysics, x: i32, y: i32, z: i32, out: &mut
         | BlockKind::PowderSnow
         | BlockKind::SweetBerryBush
         | BlockKind::Climbable
+        | BlockKind::Scaffolding { .. }
+        | BlockKind::Open
         | BlockKind::Passable => {}
     }
 }
@@ -1016,21 +1071,23 @@ pub fn collide_swept(
         let mut step_boxes = Vec::new();
         collect_boxes(&step_expanded, world, &mut step_boxes);
 
-        let (sx, sy, sz) = collide_axes(&start, dx, step_height, dz, &step_boxes);
-        let up_only = collide_axes(&start, 0.0, step_height, 0.0, &step_boxes).1;
-        let stepped = start.offset(0.0, up_only, 0.0);
-        let (lx, _, lz) = collide_axes(&stepped, dx, 0.0, dz, &step_boxes);
-
         let base_dist = rx * rx + rz * rz;
-        let step_dist = sx * sx + sz * sz;
-        let lifted_dist = lx * lx + lz * lz;
-
-        let (best_x, best_y, best_z) = if lifted_dist > step_dist {
-            (lx, up_only, lz)
-        } else {
-            (sx, sy, sz)
-        };
-        if best_x * best_x + best_z * best_z > base_dist {
+        // The lowest ledge that gets the player further wins, not the highest in reach
+        // (`lantern_chain`: the lantern's body before its cap).
+        let mut tried = 0.0;
+        let mut step = None;
+        while step.is_none()
+            && let Some(ledge) = step_boxes
+                .iter()
+                .map(|b| b.max_y - start.min_y)
+                .filter(|&height| height > tried && height <= step_height)
+                .min_by(f64::total_cmp)
+        {
+            tried = ledge;
+            let (sx, sy, sz) = collide_axes(&start, dx, ledge, dz, &step_boxes);
+            step = (sx * sx + sz * sz > base_dist).then_some((sx, sy, sz));
+        }
+        if let Some((best_x, best_y, best_z)) = step {
             let down_start = start.offset(best_x, best_y, best_z);
             let drop_y =
                 collide_axes(&down_start, 0.0, -best_y + (ry - base_y), 0.0, &step_boxes).1;

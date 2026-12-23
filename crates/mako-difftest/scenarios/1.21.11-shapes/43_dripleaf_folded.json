@@ -1,0 +1,69 @@
+{
+ "name": "dripleaf_folded",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    3,
+    4
+   ],
+   "to": [
+    0,
+    3,
+    4
+   ],
+   "state": "minecraft:dirt"
+  },
+  {
+   "from": [
+    0,
+    4,
+    4
+   ],
+   "to": [
+    0,
+    4,
+    4
+   ],
+   "state": "minecraft:big_dripleaf[facing=north,tilt=full,waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 60,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WR"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

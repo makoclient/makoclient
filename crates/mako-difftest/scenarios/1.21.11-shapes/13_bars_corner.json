@@ -1,0 +1,90 @@
+{
+ "name": "bars_corner",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    5
+   ],
+   "to": [
+    0,
+    4,
+    5
+   ],
+   "state": "minecraft:iron_bars[east=false,north=false,south=true,west=true,waterlogged=false]"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    5
+   ],
+   "to": [
+    -1,
+    4,
+    5
+   ],
+   "state": "minecraft:iron_bars[east=true,north=false,south=false,west=false,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    6
+   ],
+   "to": [
+    0,
+    4,
+    6
+   ],
+   "state": "minecraft:iron_bars[east=false,north=true,south=false,west=false,waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 30,
+   "keys": "WR"
+  },
+  {
+   "ticks": 12,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WRA"
+  },
+  {
+   "ticks": 20,
+   "keys": "WRD"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

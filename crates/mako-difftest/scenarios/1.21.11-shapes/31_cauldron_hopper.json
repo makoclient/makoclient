@@ -1,0 +1,69 @@
+{
+ "name": "cauldron_hopper",
+ "start": {
+  "x": 0.5,
+  "y": 5.0,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    0
+   ],
+   "to": [
+    0,
+    4,
+    0
+   ],
+   "state": "minecraft:cauldron"
+  },
+  {
+   "from": [
+    0,
+    4,
+    1
+   ],
+   "to": [
+    0,
+    4,
+    1
+   ],
+   "state": "minecraft:hopper[enabled=true,facing=down]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 60,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WR"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

@@ -881,6 +881,14 @@ impl Player {
             && !world.fluid_state(x, y, z).is_empty();
     }
 
+    fn feet_in_scaffolding(&self, world: &impl CollisionWorld) -> bool {
+        let [x, y, z] = self.position.map(floor_double);
+        matches!(
+            world.block_physics(x, y, z).kind,
+            BlockKind::Scaffolding { .. }
+        )
+    }
+
     fn feet_climbable(&self, world: &impl CollisionWorld) -> bool {
         world
             .block_physics(
@@ -1310,7 +1318,8 @@ impl Player {
             self.velocity[0] = self.velocity[0].clamp(-CLIMB_SPEED, CLIMB_SPEED);
             self.velocity[2] = self.velocity[2].clamp(-CLIMB_SPEED, CLIMB_SPEED);
             self.velocity[1] = self.velocity[1].max(-CLIMB_SPEED);
-            if input.shift && self.velocity[1] < 0.0 {
+            // Sneaking holds on to a ladder, but climbs down scaffolding (`scaffold_sneak_down`).
+            if input.shift && self.velocity[1] < 0.0 && !self.feet_in_scaffolding(world) {
                 self.velocity[1] = 0.0;
             }
         }
@@ -1775,11 +1784,12 @@ impl Player {
         let (mut dx, dy, mut dz) = (self.velocity[0], self.velocity[1], self.velocity[2]);
         self.move_velocity = self.velocity;
         let start = self.aabb();
-        let view = PowderView {
+        let view = WalkerView {
             inner: world,
             feet_y: self.position[1],
             falling: self.fall_distance > 2.5,
             walker: self.wears_leather_boots && !self.descending,
+            descending: self.descending,
         };
         let world = &view;
         if check_sneak_edge {
@@ -2218,10 +2228,6 @@ fn rotate_vector(v: [f64; 3], pitch_deg: f32, yaw_deg: f32) -> [f64; 3] {
     [x2, y1, z2]
 }
 
-/// The world as seen by one walker for powder snow: the block has no collision, except that a
-/// falling body (fall distance above 2.5) lands on its top 0.9 and a walker in leather boots
-/// stands on a full block when its feet are above that block and it is not sneaking
-/// (`powder_fall_far`, `powder_walk_boots`).
 /// The world a spectator moves in: loaded where the real one is, and empty.
 struct Void<'a, W: CollisionWorld>(&'a W);
 
@@ -2237,35 +2243,48 @@ impl<W: CollisionWorld> CollisionWorld for Void<'_, W> {
     }
 }
 
-struct PowderView<'a, W: CollisionWorld> {
+/// The world as seen by one walker, for the blocks whose collision depends on who meets them.
+///
+/// Powder snow has none, except that a falling body (fall distance above 2.5) lands on its top
+/// 0.9 and a walker in leather boots stands on a full block when its feet are above that block and
+/// it is not sneaking (`powder_fall_far`, `powder_walk_boots`). Scaffolding holds up whoever is
+/// above it and not sneaking, and an overhanging piece also has a floor (`scaffold_overhang`).
+struct WalkerView<'a, W: CollisionWorld> {
     inner: &'a W,
     feet_y: f64,
     falling: bool,
     walker: bool,
+    descending: bool,
 }
 
-impl<W: CollisionWorld> CollisionWorld for PowderView<'_, W> {
+impl<W: CollisionWorld> CollisionWorld for WalkerView<'_, W> {
     fn block_physics(&self, x: i32, y: i32, z: i32) -> crate::collision::BlockPhysics {
         self.inner.block_physics(x, y, z)
     }
 
     fn block_boxes(&self, x: i32, y: i32, z: i32, out: &mut Vec<Aabb>) {
-        if self.inner.block_physics(x, y, z).kind != BlockKind::PowderSnow {
-            self.inner.block_boxes(x, y, z, out);
-            return;
-        }
         let (bx, by, bz) = (f64::from(x), f64::from(y), f64::from(z));
+        let above = |height: f64| self.feet_y > by + height - f64::from(1.0e-5f32);
+        let slab = |from: f64, to: f64| Aabb::new(bx, by + from, bz, bx + 1.0, by + to, bz + 1.0);
+        match self.inner.block_physics(x, y, z).kind {
+            BlockKind::PowderSnow => {}
+            BlockKind::Scaffolding { floor } => {
+                if above(1.0) && !self.descending {
+                    out.push(slab(0.875, 1.0));
+                } else if floor && above(0.0) {
+                    out.push(slab(0.0, 0.125));
+                }
+                return;
+            }
+            _ => {
+                self.inner.block_boxes(x, y, z, out);
+                return;
+            }
+        }
         if self.falling {
-            out.push(Aabb::new(
-                bx,
-                by,
-                bz,
-                bx + 1.0,
-                by + f64::from(0.9f32),
-                bz + 1.0,
-            ));
-        } else if self.walker && self.feet_y > by + 1.0 - f64::from(1.0e-5f32) {
-            out.push(Aabb::new(bx, by, bz, bx + 1.0, by + 1.0, bz + 1.0));
+            out.push(slab(0.0, f64::from(0.9f32)));
+        } else if self.walker && above(1.0) {
+            out.push(slab(0.0, 1.0));
         }
     }
 

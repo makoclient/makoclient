@@ -1,0 +1,78 @@
+{
+ "name": "trapdoor_step_up",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    3
+   ],
+   "to": [
+    1,
+    4,
+    3
+   ],
+   "state": "minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    4
+   ],
+   "to": [
+    1,
+    4,
+    4
+   ],
+   "state": "minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    8
+   ],
+   "to": [
+    1,
+    4,
+    8
+   ],
+   "state": "minecraft:oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 70,
+   "keys": "W"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

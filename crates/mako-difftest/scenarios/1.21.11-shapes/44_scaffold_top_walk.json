@@ -1,0 +1,104 @@
+{
+ "name": "scaffold_top_walk",
+ "start": {
+  "x": 0.5,
+  "y": 5.0,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    0
+   ],
+   "to": [
+    0,
+    4,
+    0
+   ],
+   "state": "minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    1
+   ],
+   "to": [
+    0,
+    4,
+    1
+   ],
+   "state": "minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    2
+   ],
+   "to": [
+    0,
+    4,
+    2
+   ],
+   "state": "minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    3
+   ],
+   "to": [
+    0,
+    4,
+    3
+   ],
+   "state": "minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    4
+   ],
+   "to": [
+    0,
+    4,
+    4
+   ],
+   "state": "minecraft:scaffolding[bottom=false,distance=0,waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 55,
+   "keys": "WR"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

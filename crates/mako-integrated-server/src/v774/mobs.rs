@@ -1916,10 +1916,8 @@ impl Mobs {
             return;
         }
         let radians = f64::from(mob.yaw).to_radians();
-        let x = (mob.position[0] - radians.sin() * 0.6).floor() as i32;
-        let z = (mob.position[2] + radians.cos() * 0.6).floor() as i32;
         let y = mob.position[1].floor() as i32;
-        let is_wooden_door = |ctx: &mut World, y: i32| {
+        let is_wooden_door = |ctx: &mut World, [x, z]: [i32; 2], y: i32| {
             ctx.world.block(x, y, z).is_some_and(|state| {
                 state != AIR
                     && ctx
@@ -1928,7 +1926,18 @@ impl Mobs {
                         .is_some_and(|name| name.ends_with("_door") && name != "iron_door")
             })
         };
-        let Some(base) = [y, y + 1].into_iter().find(|&at| is_wooden_door(ctx, at)) else {
+        // A door on the far edge of its cell stops a zombie that already stands in that cell.
+        let found = [0.6, 0.0].into_iter().find_map(|reach| {
+            let column = [
+                (mob.position[0] - radians.sin() * reach).floor() as i32,
+                (mob.position[2] + radians.cos() * reach).floor() as i32,
+            ];
+            [y, y + 1]
+                .into_iter()
+                .find(|&at| is_wooden_door(ctx, column, at))
+                .map(|base| (column, base))
+        });
+        let Some((column, base)) = found else {
             mob.door_ticks = 0;
             return;
         };
@@ -1938,8 +1947,8 @@ impl Mobs {
         }
         mob.door_ticks = 0;
         for at in [base - 1, base, base + 1] {
-            if is_wooden_door(ctx, at) {
-                out.blocks.push(([x, at, z], AIR));
+            if is_wooden_door(ctx, column, at) {
+                out.blocks.push(([column[0], at, column[1]], AIR));
             }
         }
     }
@@ -3650,8 +3659,10 @@ mod tests {
             "states": [{"id": 30, "default": true, "properties": {"east": "true", "north": "false", "south": "false", "waterlogged": "false", "west": "true"}}]},
         "minecraft:ladder": {"properties": {"facing": ["north", "south", "west", "east"], "waterlogged": ["true", "false"]},
             "states": [{"id": 50, "default": true, "properties": {"facing": "north", "waterlogged": "false"}}]},
-        "minecraft:oak_door": {"states": [{"id": 40, "default": true}]},
-        "minecraft:iron_door": {"states": [{"id": 41, "default": true}]}
+        "minecraft:oak_door": {"properties": {"facing": ["north", "south", "west", "east"], "hinge": ["left", "right"], "open": ["true", "false"]},
+            "states": [{"id": 40, "default": true, "properties": {"facing": "north", "hinge": "left", "open": "false"}}]},
+        "minecraft:iron_door": {"properties": {"facing": ["north", "south", "west", "east"], "hinge": ["left", "right"], "open": ["true", "false"]},
+            "states": [{"id": 41, "default": true, "properties": {"facing": "north", "hinge": "left", "open": "false"}}]}
     }"#;
     const ITEMS: &[u8] = br#"{
         "minecraft:porkchop": {}, "minecraft:rotten_flesh": {}, "minecraft:bone": {},

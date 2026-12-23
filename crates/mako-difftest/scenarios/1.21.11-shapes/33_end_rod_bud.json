@@ -1,0 +1,90 @@
+{
+ "name": "end_rod_bud",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    3
+   ],
+   "to": [
+    0,
+    4,
+    3
+   ],
+   "state": "minecraft:end_rod[facing=up]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    6
+   ],
+   "to": [
+    0,
+    4,
+    6
+   ],
+   "state": "minecraft:amethyst_cluster[facing=up,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    8
+   ],
+   "to": [
+    0,
+    4,
+    8
+   ],
+   "state": "minecraft:candle[candles=4,lit=false,waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 30,
+   "keys": "WR"
+  },
+  {
+   "ticks": 12,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WRA"
+  },
+  {
+   "ticks": 20,
+   "keys": "WRD"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

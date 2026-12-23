@@ -1,0 +1,103 @@
+{
+ "name": "wall_tall",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    5
+   ],
+   "to": [
+    -1,
+    4,
+    5
+   ],
+   "state": "minecraft:cobblestone_wall[east=tall,north=none,south=none,west=none,up=true,waterlogged=false]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    5
+   ],
+   "to": [
+    0,
+    4,
+    5
+   ],
+   "state": "minecraft:cobblestone_wall[east=tall,north=none,south=none,west=tall,up=false,waterlogged=false]"
+  },
+  {
+   "from": [
+    1,
+    4,
+    5
+   ],
+   "to": [
+    1,
+    4,
+    5
+   ],
+   "state": "minecraft:cobblestone_wall[east=none,north=none,south=none,west=tall,up=true,waterlogged=false]"
+  },
+  {
+   "from": [
+    -1,
+    5,
+    5
+   ],
+   "to": [
+    1,
+    5,
+    5
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 30,
+   "keys": "WR"
+  },
+  {
+   "ticks": 12,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WRA"
+  },
+  {
+   "ticks": 20,
+   "keys": "WRD"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

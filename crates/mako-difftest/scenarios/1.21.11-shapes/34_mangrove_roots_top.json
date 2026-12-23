@@ -1,0 +1,69 @@
+{
+ "name": "mangrove_roots_top",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    3
+   ],
+   "to": [
+    1,
+    4,
+    3
+   ],
+   "state": "minecraft:mangrove_roots[waterlogged=false]"
+  },
+  {
+   "from": [
+    -1,
+    4,
+    4
+   ],
+   "to": [
+    1,
+    4,
+    4
+   ],
+   "state": "minecraft:mangrove_roots[waterlogged=false]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 60,
+   "keys": "WRJ"
+  },
+  {
+   "ticks": 15,
+   "keys": "WR"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

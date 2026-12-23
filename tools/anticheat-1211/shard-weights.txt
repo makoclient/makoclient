@@ -1,3 +1,4 @@
+block-shapes 18
 blue-ice 15
 bow-moving 25
 brand 8

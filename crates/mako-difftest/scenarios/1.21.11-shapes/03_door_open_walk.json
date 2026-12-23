@@ -1,0 +1,99 @@
+{
+ "name": "door_open_walk",
+ "start": {
+  "x": 0.5,
+  "y": 4,
+  "z": 0.5,
+  "yaw": 0,
+  "pitch": 0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -6
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    4
+   ],
+   "to": [
+    0,
+    4,
+    4
+   ],
+   "state": "minecraft:oak_door[facing=south,hinge=left,open=true,powered=false,half=lower]"
+  },
+  {
+   "from": [
+    0,
+    5,
+    4
+   ],
+   "to": [
+    0,
+    5,
+    4
+   ],
+   "state": "minecraft:oak_door[facing=south,hinge=left,open=true,powered=false,half=upper]"
+  },
+  {
+   "from": [
+    0,
+    4,
+    8
+   ],
+   "to": [
+    0,
+    4,
+    8
+   ],
+   "state": "minecraft:oak_door[facing=south,hinge=right,open=true,powered=false,half=lower]"
+  },
+  {
+   "from": [
+    0,
+    5,
+    8
+   ],
+   "to": [
+    0,
+    5,
+    8
+   ],
+   "state": "minecraft:oak_door[facing=south,hinge=right,open=true,powered=false,half=upper]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": ""
+  },
+  {
+   "ticks": 25,
+   "keys": "WR"
+  },
+  {
+   "ticks": 15,
+   "keys": "WRA"
+  },
+  {
+   "ticks": 20,
+   "keys": "WRD"
+  },
+  {
+   "ticks": 10,
+   "keys": ""
+  }
+ ]
+}

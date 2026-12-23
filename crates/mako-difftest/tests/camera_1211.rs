@@ -250,6 +250,17 @@ fn empty_chunk(x: i32, z: i32) -> Result<ChunkData> {
 
 /// A block report holding exactly the states the scenario uses (the client's own shape table
 /// reads block names and properties, nothing else).
+/// The full state of a scenario's block. A wall written without its sides is a lone post, the
+/// game's default.
+fn full_state(state: &str) -> &str {
+    match state {
+        "minecraft:cobblestone_wall" => {
+            "minecraft:cobblestone_wall[east=none,north=none,south=none,up=true,west=none]"
+        }
+        full => full,
+    }
+}
+
 fn block_report(states: &[String]) -> Vec<u8> {
     let mut by_block: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for state in states {
@@ -297,7 +308,7 @@ struct Built {
 fn build_world(scenario: &Value, name: &str) -> Result<Built> {
     let mut states: Vec<String> = Vec::new();
     for b in scenario["blocks"].as_array().ok_or("blocks")? {
-        let state = b["state"].as_str().ok_or("state")?.to_string();
+        let state = full_state(b["state"].as_str().ok_or("state")?).to_string();
         if !states.contains(&state) {
             states.push(state);
         }
@@ -319,7 +330,7 @@ fn build_world(scenario: &Value, name: &str) -> Result<Built> {
         };
         let (from, to) = (corner("from")?, corner("to")?);
         let state = blocks
-            .state_by_name(b["state"].as_str().ok_or("state")?)
+            .state_by_name(full_state(b["state"].as_str().ok_or("state")?))
             .ok_or("missing state")?;
         for x in from[0].min(to[0])..=from[0].max(to[0]) {
             for y in from[1].min(to[1])..=from[1].max(to[1]) {

@@ -1,0 +1,43 @@
+# Walk through an open door and gate, over carpet, a trapdoor and a lantern, then slide along a pane, a shut gate and a chest.
+chat /effect clear Bot
+3
+chat /clear Bot
+3
+chat /fill 203 67 -22 222 69 -18 air
+3
+chat /setblock 203 67 -20 oak_door[facing=east,half=lower,hinge=left,open=true]
+3
+chat /setblock 203 68 -20 oak_door[facing=east,half=upper,hinge=left,open=true]
+3
+chat /setblock 205 67 -20 oak_fence_gate[facing=east,open=true]
+3
+chat /fill 207 67 -20 208 67 -20 white_carpet
+3
+chat /setblock 210 67 -20 oak_trapdoor[facing=north,half=bottom,open=false]
+3
+chat /setblock 212 67 -20 lantern
+3
+chat /setblock 215 67 -20 glass_pane[north=true,south=true]
+3
+chat /fill 218 67 -21 218 67 -19 oak_fence_gate[facing=east,open=false]
+3
+chat /setblock 221 67 -20 chest[facing=west]
+3
+chat /tp Bot 200.5 67 -19.5 -90 0
+30
+60 forward
+20 forward sprint
+10 forward left
+20 forward sprint jump
+chat /tp Bot 216.5 67 -19.5 -90 0
+20
+15 forward sprint
+15 forward sprint jump
+10 forward right
+chat /tp Bot 219.5 67 -19.5 -90 0
+20
+10 forward sprint
+20 forward sprint jump
+10
+chat /fill 203 67 -22 222 69 -18 air
+10

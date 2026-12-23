@@ -115,11 +115,21 @@ fn stops_rain(kind: BlockKind) -> bool {
             | BlockKind::PowderSnow
             | BlockKind::SweetBerryBush
             | BlockKind::Climbable
+            | BlockKind::Scaffolding { .. }
+            | BlockKind::Dripstone(_)
             | BlockKind::LadderNorth
             | BlockKind::LadderSouth
             | BlockKind::LadderEast
             | BlockKind::LadderWest
             | BlockKind::Passable
+            | BlockKind::Outlined {
+                blocks_motion: false,
+                ..
+            }
+            | BlockKind::Boxes {
+                blocks_motion: false,
+                ..
+            }
     )
 }
 

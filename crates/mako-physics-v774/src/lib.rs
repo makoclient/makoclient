@@ -1,5 +1,6 @@
 pub mod aabb;
 pub mod attributes;
+pub mod block_shapes;
 mod clicks;
 pub mod collision;
 pub mod combat;

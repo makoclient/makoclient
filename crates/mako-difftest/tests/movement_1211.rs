@@ -8,8 +8,9 @@ use mako_physics_v774::{
     Aabb, BlockKind, BlockPhysics, CollisionWorld, EntityUse, EntityUseState, FluidState, Input,
     InteractionPacket, Interactor, ItemCooldowns, ItemUser, MAIN_HAND, MovePacket, OFF_HAND,
     PickTarget, Player, Pose, Pusher, SentState, SpinTarget, StairShape, TRIDENT_MIN_HOLD_TICKS,
-    TickOutput, UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, entity_hit_point,
-    movement_flags, pick_entity, raycast_pick_block, shield_blocks, sprint_change, view_vector,
+    TickOutput, UseAction, UseContext, UseEffects, UseKey, attack_knocks_back, block_shapes,
+    entity_hit_point, movement_flags, pick_entity, raycast_pick_block, shield_blocks,
+    sprint_change, view_vector,
 };
 use mako_protocol::Packet;
 use mako_protocol::v774::entities::clientbound::SetEntityMotion;
@@ -68,6 +69,7 @@ const SETS: &[&str] = &[
     "1.21.11-freeze-edge",
     "1.21.11-dimension-lava-more",
     "1.21.11-sneak-edge",
+    "1.21.11-shapes",
 ];
 
 /// Ticks a shield needs to be held before it blocks (`blocks_attacks` block delay 0.25 s).
@@ -123,7 +125,7 @@ fn physics_of(state: &str) -> Result<BlockPhysics> {
     };
     Ok(match short {
         "air" => BlockPhysics::AIR,
-        "stone" | "obsidian" => BlockPhysics::SOLID,
+        "stone" | "obsidian" | "sand" | "dirt" => BlockPhysics::SOLID,
         "water" => kind(BlockKind::Water),
         "bubble_column" => kind(if prop("drag") == Some("true") {
             BlockKind::BubbleColumnDown
@@ -156,6 +158,7 @@ fn physics_of(state: &str) -> Result<BlockPhysics> {
             ..BlockPhysics::SOLID
         },
         "hay_block" => BlockPhysics::SOLID,
+        "farmland" => solid(BlockKind::Farmland, 0.6, 1.0, 1.0),
         "snow" => kind(BlockKind::SnowLayer(
             prop("layers").ok_or("snow layers")?.parse()?,
         )),
@@ -174,7 +177,6 @@ fn physics_of(state: &str) -> Result<BlockPhysics> {
                 1.0,
             )
         }
-        "cobblestone_wall" => solid(BlockKind::Wall, 0.6, 1.0, 1.0),
         "stone_stairs" => BlockPhysics {
             kind: BlockKind::Stairs(
                 StairShape::from_properties(
@@ -186,7 +188,13 @@ fn physics_of(state: &str) -> Result<BlockPhysics> {
             ),
             ..BlockPhysics::SOLID
         },
-        other => return Err(format!("unsupported block state {other}").into()),
+        other => solid(
+            block_shapes::kind_of(other, false, prop)
+                .ok_or_else(|| format!("unsupported block state {other}"))?,
+            0.6,
+            1.0,
+            1.0,
+        ),
     })
 }
 
