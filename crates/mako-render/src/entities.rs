@@ -635,6 +635,15 @@ impl EntityMesh {
         }
     }
 
+    /// Draws something that has quads between its boxes. Its boxes are written as vertices at
+    /// once: its runs of records would be too short to be worth a draw call.
+    pub(crate) fn between_quads(&mut self, holds: bool, draw: impl FnOnce(&mut Self)) {
+        let records = self.box_instances;
+        self.box_instances &= !holds;
+        draw(self);
+        self.box_instances = records;
+    }
+
     pub fn lamp_rgb(&self) -> [f32; 3] {
         self.lamp
     }
@@ -1169,7 +1178,9 @@ impl EntityMesh {
         self.mesh_here = self.eye.is_none_or(|eye| {
             eye.distance_squared(feet) <= crate::skin_mesh::MESH_DISTANCE.powi(2)
         });
-        self.model(player, root, cape_root, Mat3::IDENTITY, held, head);
+        self.between_quads(held.is_some() || head.is_some(), |mesh| {
+            mesh.model(player, root, cape_root, Mat3::IDENTITY, held, head);
+        });
         self.mesh_here = true;
     }
 
