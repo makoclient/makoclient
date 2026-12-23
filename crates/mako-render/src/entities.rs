@@ -269,6 +269,9 @@ enum Piece<'a> {
     Boxes(&'a [BoxInstance]),
 }
 
+/// Fewer boxes than this between other quads are cheaper as vertices than as a draw of their own.
+const SHORTEST_BOX_RUN: usize = 64;
+
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
     pub(crate) vertices: Vec<EntityVertex>,
@@ -305,6 +308,23 @@ impl Batch {
         self.boxes.clear();
         self.cuts.clear();
         self.sealed = 0;
+    }
+
+    /// Called before quads are added. A short run of boxes before them is written as vertices
+    /// instead, as `vs_box` would make them, so a crowd that holds things does not cost a draw
+    /// call or two for each of its mobs.
+    #[inline]
+    fn before_quads(&mut self) {
+        if let Some(&cut) = self.cuts[self.sealed..].last()
+            && cut.at == self.vertices.len()
+            && cut.len < SHORTEST_BOX_RUN
+        {
+            for instance in &self.boxes[cut.first..] {
+                self.vertices.extend(instance.vertices());
+            }
+            self.boxes.truncate(cut.first);
+            self.cuts.pop();
+        }
     }
 
     /// Where the end of the batch is, as a number of vertices and of cuts.
@@ -764,6 +784,11 @@ impl EntityMesh {
     }
 
     #[cfg(test)]
+    pub(crate) fn holds_boxes(&self) -> bool {
+        self.batches.iter().any(|batch| !batch.boxes.is_empty())
+    }
+
+    #[cfg(test)]
     pub(crate) fn reference() -> Self {
         Self {
             reference: true,
@@ -1025,9 +1050,9 @@ impl EntityMesh {
             extra,
         };
         // A range knows its length, so the vertices are written in place after one capacity check.
-        self.batches[layer as usize]
-            .vertices
-            .extend((0..4).map(vertex));
+        let batch = &mut self.batches[layer as usize];
+        batch.before_quads();
+        batch.vertices.extend((0..4).map(vertex));
     }
 
     pub fn border_wall(&mut self, corners: [Vec3; 4], tile: [[f32; 2]; 4], color: Color) {
@@ -5276,6 +5301,36 @@ mod tests {
         assert!(mesh.quad_count() * 4 * VERTEX_SIZE > 1 << 20);
         assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
         assert!(geometry.is_empty());
+    }
+
+    #[test]
+    fn a_crowd_that_holds_things_costs_few_draws() {
+        let (device, queue) = noop_device();
+        let mut arena = FrameArena::new(&device);
+        let model = sword();
+        let held = HeldItem {
+            model: &model,
+            enchanted: false,
+            uv_shift: [0.0; 2],
+            skull_skin: None,
+            tints: [[1.0; 4]; 5],
+        };
+        for every in [1, 2, 12, usize::MAX] {
+            let mut crowd = mobs(1000, 0.0);
+            for mob in crowd.iter_mut().step_by(every) {
+                mob.held = Some(held);
+            }
+            let mut mesh = EntityMesh::with_box_instances();
+            crate::MobCrowd::with_threads(4).draw(&mut mesh, &crowd);
+            for _ in 0..30 {
+                mesh.player_held(&player(SkinModel::Classic, true), Some(&held));
+            }
+            let mut geometry = Geometry::default();
+            geometry.upload(&device, &queue, &mut arena, &mesh);
+            arena.flush(&device, &queue);
+            let draws = geometry.draws.len();
+            assert!(draws < 200, "one in {every} armed: {draws} draws");
+        }
     }
 
     #[test]

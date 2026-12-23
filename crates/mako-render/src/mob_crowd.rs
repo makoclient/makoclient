@@ -388,6 +388,13 @@ mod tests {
                     mob.draw(&mut plain);
                 }
                 builder.draw(&mut fast, &mobs[..100]);
+                // Mobs that hold nothing make runs long enough to stay records.
+                let bare: Vec<MobDraw> = mobs.iter().map(|m| MobDraw::new(m.mob)).collect();
+                for mob in &bare {
+                    mob.draw(&mut plain);
+                }
+                builder.draw(&mut fast, &bare);
+                assert_eq!(fast.holds_boxes(), boxes);
                 assert_same(&plain, &fast);
                 assert_eq!(plain.quad_count(), fast.quad_count());
                 assert!(plain.quad_count() > 10_000);

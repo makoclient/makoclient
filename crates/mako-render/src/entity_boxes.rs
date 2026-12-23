@@ -4,12 +4,8 @@
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
-#[cfg(test)]
-use crate::entities::EntityVertex;
-use crate::entities::sheet_uv;
-#[cfg(test)]
-use crate::player_model::FACE_POINTS;
-use crate::player_model::{SkinBox, box_uvs};
+use crate::entities::{EntityVertex, sheet_uv};
+use crate::player_model::{FACE_POINTS, SkinBox, box_uvs};
 use crate::ui::Color;
 
 /// A box the vertex shader `vs_box` turns into the 24 vertices of its faces.
@@ -79,8 +75,7 @@ impl BoxInstance {
         }
     }
 
-    /// What `vs_box` in entities.wgsl makes of this box, step for step.
-    #[cfg(test)]
+    /// What `vs_box` in entity_boxes.wgsl makes of this box, step for step.
     pub(crate) fn vertices(&self) -> [EntityVertex; 24] {
         const FACE_SIDES: [[usize; 2]; 6] = [[1, 2], [4, 5], [0, 1], [2, 4], [1, 2], [2, 3]];
         std::array::from_fn(|index| {
