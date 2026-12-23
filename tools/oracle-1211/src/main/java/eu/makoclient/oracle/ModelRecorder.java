@@ -1,5 +1,6 @@
 package eu.makoclient.oracle;
 
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.object.equipment.ElytraModel;
 import net.minecraft.client.renderer.entity.state.HumanoidRenderState;
@@ -16,7 +17,6 @@ import java.util.WeakHashMap;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.Model;
 import net.minecraft.client.model.geom.ModelPart;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.client.renderer.rendertype.TextureTransform;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -37,7 +37,7 @@ public final class ModelRecorder {
 	private record Seen(int id, String type, float partial) {
 	}
 
-	private static final Map<LivingEntityRenderState, Seen> STATES = new WeakHashMap<>();
+	private static final Map<EntityRenderState, Seen> STATES = new WeakHashMap<>();
 	private static final List<Map<String, Object>> FRAMES = new ArrayList<>();
 	private static final Map<Integer, Integer> COUNTS = new HashMap<>();
 	private static final Map<Integer, String> LAST = new HashMap<>();
@@ -54,7 +54,7 @@ public final class ModelRecorder {
 		LAST.clear();
 	}
 
-	public static void extracted(LivingEntity entity, LivingEntityRenderState state, float partial) {
+	public static void extracted(LivingEntity entity, EntityRenderState state, float partial) {
 		if (on) {
 			STATES.put(state, new Seen(entity.getId(),
 					BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString(), partial));
@@ -62,7 +62,7 @@ public final class ModelRecorder {
 	}
 
 	@SuppressWarnings("unchecked")
-	public static void drawn(LivingEntityRenderState state, Model<?> model, PoseStack pose) {
+	public static void drawn(EntityRenderState state, Model<?> model, PoseStack pose) {
 		Seen seen = on ? STATES.get(state) : null;
 		if (seen == null || COUNTS.getOrDefault(seen.id, 0) >= PER_ENTITY) {
 			return;
@@ -73,7 +73,7 @@ public final class ModelRecorder {
 		}
 		COUNTS.merge(seen.id, 1, Integer::sum);
 		model.resetPose();
-		((Model<LivingEntityRenderState>) model).setupAnim(state);
+		((Model<EntityRenderState>) model).setupAnim(state);
 		Map<String, Object> frame = new TreeMap<>();
 		frame.put("id", seen.id);
 		frame.put("type", seen.type);

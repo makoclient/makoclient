@@ -1,0 +1,65 @@
+{
+ "name": "happy_ghast_side",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_model": true,
+ "start": {
+  "x": 0.5,
+  "y": 6,
+  "z": -4,
+  "yaw": 0.0,
+  "pitch": 5
+ },
+ "blocks": [
+  {
+   "from": [
+    -10,
+    3,
+    -6
+   ],
+   "to": [
+    10,
+    3,
+    24
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -1,
+    5,
+    -5
+   ],
+   "to": [
+    1,
+    5,
+    -3
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "gamemode creative @p",
+    "kill @e[type=!minecraft:player]",
+    "summon minecraft:happy_ghast 4.5 5 8.5 {NoAI:1b,Silent:1b,Rotation:[90f,0f]}",
+    "summon minecraft:happy_ghast -3.5 5 8.5 {NoAI:1b,Silent:1b,Rotation:[90f,0f],equipment:{body:{id:\"minecraft:lime_harness\"}}}",
+    "summon minecraft:happy_ghast 0.5 5 3.5 {NoAI:1b,Silent:1b,Age:-24000,Rotation:[90f,0f]}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 60,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 7,
+   "keys": "",
+   "screenshot": "b"
+  }
+ ]
+}

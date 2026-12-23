@@ -1,0 +1,63 @@
+{
+ "name": "dragon_top",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_model": true,
+ "start": {
+  "x": 0.5,
+  "y": 22,
+  "z": 2,
+  "yaw": 0.0,
+  "pitch": 62
+ },
+ "blocks": [
+  {
+   "from": [
+    -10,
+    3,
+    -6
+   ],
+   "to": [
+    10,
+    3,
+    24
+   ],
+   "state": "minecraft:obsidian"
+  },
+  {
+   "from": [
+    0,
+    21,
+    2
+   ],
+   "to": [
+    0,
+    21,
+    2
+   ],
+   "state": "minecraft:obsidian"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "gamemode creative @p",
+    "kill @e[type=!minecraft:player]",
+    "summon minecraft:ender_dragon 0.5 6 9.5 {NoAI:1b,Silent:1b,Rotation:[0f,0f]}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 60,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 7,
+   "keys": "",
+   "screenshot": "b"
+  }
+ ]
+}

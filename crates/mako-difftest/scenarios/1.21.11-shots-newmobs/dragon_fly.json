@@ -1,0 +1,78 @@
+{
+ "name": "dragon_fly",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_model": true,
+ "start": {
+  "x": 0.5,
+  "y": 12,
+  "z": -24,
+  "yaw": 0.0,
+  "pitch": 8
+ },
+ "blocks": [
+  {
+   "from": [
+    -10,
+    3,
+    -6
+   ],
+   "to": [
+    10,
+    3,
+    24
+   ],
+   "state": "minecraft:obsidian"
+  },
+  {
+   "from": [
+    -1,
+    11,
+    -25
+   ],
+   "to": [
+    1,
+    11,
+    -23
+   ],
+   "state": "minecraft:obsidian"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "gamemode creative @p",
+    "kill @e[type=!minecraft:player]",
+    "summon minecraft:ender_dragon 0.5 12 12.5 {Silent:1b,DragonPhase:0,Rotation:[90f,0f]}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "screenshot": "b"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "screenshot": "c"
+  },
+  {
+   "ticks": 20,
+   "keys": "",
+   "screenshot": "d"
+  },
+  {
+   "ticks": 60,
+   "keys": "",
+   "screenshot": "e"
+  }
+ ]
+}
