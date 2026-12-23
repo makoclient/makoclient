@@ -1,0 +1,82 @@
+{
+ "name": "lightning",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 5.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    32
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]"
+   ]
+  },
+  {
+   "tick": 10,
+   "commands": [
+    "summon minecraft:lightning_bolt 4 4 24",
+    "summon minecraft:lightning_bolt -6 4 20"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 11,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t11"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t12"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t13"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t14"
+  },
+  {
+   "ticks": 2,
+   "keys": "",
+   "screenshot": "t16"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "t20"
+  }
+ ]
+}

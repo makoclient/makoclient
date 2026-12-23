@@ -1,0 +1,75 @@
+{
+ "name": "dark",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 5.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -4,
+    3,
+    -2
+   ],
+   "to": [
+    4,
+    8,
+    8
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -3,
+    4,
+    -1
+   ],
+   "to": [
+    3,
+    7,
+    7
+   ],
+   "state": "minecraft:air"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]"
+   ]
+  },
+  {
+   "tick": 20,
+   "commands": [
+    "summon minecraft:wind_charge 2.5 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:fireball 1.7 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:small_fireball 0.8999999999999999 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:dragon_fireball 0.09999999999999964 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:wither_skull -0.7000000000000002 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:shulker_bullet -1.5 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:llama_spit -2.3000000000000007 5.2 4.5 {NoGravity:1b}",
+    "summon minecraft:eye_of_ender 2.0 6.0 5.5 {NoGravity:1b}",
+    "summon minecraft:evoker_fangs 0.0 4 5.5 {Warmup:20}",
+    "summon minecraft:ominous_item_spawner -2.0 5.0 4.5 {spawn_item_after_ticks:2000L,item:{id:\"minecraft:diamond_sword\",count:1}}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 45,
+   "keys": "",
+   "screenshot": "a"
+  }
+ ],
+ "loose": true
+}

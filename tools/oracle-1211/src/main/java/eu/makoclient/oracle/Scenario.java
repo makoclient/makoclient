@@ -177,6 +177,9 @@ final class Scenario {
 	/** Writes the model pose of every living entity drawn since the last tick. */
 	@SerializedName("record_model")
 	boolean recordModel;
+	/** Writes what the renderer was given for every entity that is not alive. */
+	@SerializedName("record_draws")
+	boolean recordDraws;
 	/** Writes the first-person item matrix of every frame drawn since the last tick. */
 	@SerializedName("record_hand")
 	boolean recordHand;

@@ -1,0 +1,75 @@
+{
+ "name": "rocket",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 5.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    32
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]"
+   ]
+  },
+  {
+   "tick": 10,
+   "commands": [
+    "summon minecraft:firework_rocket 2.5 4.5 8.0 {LifeTime:80}",
+    "summon minecraft:firework_rocket -1.5 5.5 8.0 {NoGravity:1b,LifeTime:80,ShotAtAngle:1b,Motion:[-0.08,0.01,0.0]}",
+    "summon minecraft:firework_rocket 1.0 5.0 5.0 {NoGravity:1b,LifeTime:80,ShotAtAngle:1b}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 12,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t12"
+  },
+  {
+   "ticks": 2,
+   "keys": "",
+   "screenshot": "t14"
+  },
+  {
+   "ticks": 6,
+   "keys": "",
+   "screenshot": "t20"
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "screenshot": "t30"
+  }
+ ],
+ "record_particles": true,
+ "entity_state": true
+}

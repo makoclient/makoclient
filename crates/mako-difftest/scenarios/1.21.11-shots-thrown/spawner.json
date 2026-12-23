@@ -1,0 +1,90 @@
+{
+ "name": "spawner",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 5.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    32
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]"
+   ]
+  },
+  {
+   "tick": 5,
+   "commands": [
+    "summon minecraft:ominous_item_spawner 2.5 5.0 4.5 {spawn_item_after_ticks:2000L,item:{id:\"minecraft:diamond_sword\",count:1}}",
+    "summon minecraft:ominous_item_spawner 0.5 5.0 4.5 {spawn_item_after_ticks:2000L,item:{id:\"minecraft:diamond_block\",count:1}}",
+    "summon minecraft:ominous_item_spawner -1.5 5.0 4.5 {spawn_item_after_ticks:2000L,item:{id:\"minecraft:emerald\",count:1}}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 6,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t06"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "t10"
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "screenshot": "t20"
+  },
+  {
+   "ticks": 20,
+   "keys": "",
+   "screenshot": "t40"
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "screenshot": "t50"
+  },
+  {
+   "ticks": 50,
+   "keys": "",
+   "screenshot": "t100"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t101"
+  }
+ ],
+ "record_particles": true,
+ "entity_state": true
+}

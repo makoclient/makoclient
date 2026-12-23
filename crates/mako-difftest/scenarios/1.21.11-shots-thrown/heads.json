@@ -1,0 +1,77 @@
+{
+ "name": "heads",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 5.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    32
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]",
+    "summon minecraft:wither_skull 3.0 5.0 4.5 {NoGravity:1b}",
+    "summon minecraft:wither_skull 1.75 5.0 4.5 {NoGravity:1b,dangerous:1b,Rotation:[150f,20f]}",
+    "summon minecraft:shulker_bullet 0.5 5.0 4.5 {NoGravity:1b}",
+    "summon minecraft:llama_spit -0.75 5.0 4.5 {NoGravity:1b,Rotation:[90f,0f]}",
+    "summon minecraft:eye_of_ender -2.0 5.0 4.5 {NoGravity:1b}",
+    "summon minecraft:wither_skull 3.0 6.3 5.5 {NoGravity:1b,Rotation:[180f,0f]}",
+    "summon minecraft:wither_skull 1.75 6.3 5.5 {NoGravity:1b,Rotation:[90f,0f]}",
+    "summon minecraft:wither_skull 0.5 6.3 5.5 {NoGravity:1b,Rotation:[0f,45f]}",
+    "summon minecraft:llama_spit -0.75 6.3 5.5 {NoGravity:1b,Rotation:[0f,0f]}",
+    "summon minecraft:llama_spit -2.0 6.3 5.5 {NoGravity:1b,Rotation:[180f,35f]}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 12,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "b"
+  },
+  {
+   "ticks": 3,
+   "keys": "",
+   "screenshot": "c"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "d"
+  },
+  {
+   "ticks": 20,
+   "keys": "",
+   "screenshot": "e"
+  }
+ ],
+ "record_particles": true
+}

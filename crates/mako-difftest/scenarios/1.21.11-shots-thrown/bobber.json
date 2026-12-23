@@ -1,0 +1,119 @@
+{
+ "name": "bobber",
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "record_draws": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 20.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    2,
+    -8
+   ],
+   "to": [
+    8,
+    2,
+    32
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    32
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -3,
+    3,
+    3
+   ],
+   "to": [
+    3,
+    3,
+    12
+   ],
+   "state": "minecraft:water"
+  }
+ ],
+ "events": [],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ],
+ "steps": [
+  {
+   "ticks": 10,
+   "keys": "",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 1,
+   "keys": "V",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "fly",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 60,
+   "keys": "",
+   "screenshot": "still",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "f5": 1,
+   "screenshot": "back",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "f5": 1,
+   "screenshot": "front",
+   "pitch": 20.0
+  },
+  {
+   "ticks": 2,
+   "keys": "",
+   "f5": 1,
+   "pitch": 20.0
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "yaw": 30.0,
+   "pitch": 40.0,
+   "screenshot": "turned"
+  }
+ ],
+ "projectiles": true,
+ "record_particles": true,
+ "loose": true,
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:fishing_rod",
+   "count": 1
+  }
+ ]
+}

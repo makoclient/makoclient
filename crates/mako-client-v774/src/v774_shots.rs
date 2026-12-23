@@ -3423,6 +3423,17 @@ impl Shots {
                     }
                 }
             }
+            // `entityevent <n> <status>`: the Entity Event packet the real server sent for the n-th
+            // summoned entity (evoker fangs start biting with status 4).
+            ("entityevent", n) => {
+                if let Some(&(id, ..)) = n.parse::<usize>().ok().and_then(|n| self.summoned.get(n))
+                {
+                    out.push(PlayEvent::EntityEvent(entity_cb::EntityEvent {
+                        entity_id: id,
+                        status: word(2).parse().context("entity event status")?,
+                    }));
+                }
+            }
             ("swing", tag) => {
                 let animation = if word(2) == "off" { 3 } else { 0 };
                 for (id, .., tags) in &self.summoned {
@@ -4413,6 +4424,42 @@ impl Shots {
                             value: EntityDataValue::ItemStack(Box::new(slot)),
                         });
                     }
+                }
+                // What a thrown or shot object shows: the stack of an eye of ender, a fireball or an
+                // item spawner (`item:` there), and a wither skull's blue flag.
+                if matches!(
+                    raw_type,
+                    "minecraft:eye_of_ender"
+                        | "minecraft:fireball"
+                        | "minecraft:small_fireball"
+                        | "minecraft:ominous_item_spawner"
+                ) {
+                    let default = match raw_type {
+                        "minecraft:eye_of_ender" => Some("minecraft:ender_eye"),
+                        "minecraft:fireball" | "minecraft:small_fireball" => {
+                            Some("minecraft:fire_charge")
+                        }
+                        _ => None,
+                    };
+                    let named = ["Item:{id:\"", "item:{id:\""]
+                        .iter()
+                        .find_map(|key| line.find(key).map(|at| &line[at + key.len()..]))
+                        .and_then(|rest| rest.split('"').next());
+                    if let Some(slot) = named
+                        .or(default)
+                        .and_then(|name| Self::item_slot(items, name, 1))
+                    {
+                        meta.push(EntityDataEntry {
+                            index: 8,
+                            value: EntityDataValue::ItemStack(Box::new(slot)),
+                        });
+                    }
+                }
+                if raw_type == "minecraft:wither_skull" && line.contains("dangerous:1b") {
+                    meta.push(EntityDataEntry {
+                        index: 8,
+                        value: EntityDataValue::Boolean(true),
+                    });
                 }
                 if raw_type.ends_with("item_frame")
                     && let Some(at) = line.find("Item:{id:\"")
