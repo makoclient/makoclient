@@ -6,7 +6,7 @@ use mako_assets::{Image, VersionJar};
 use super::swim_stroke;
 pub use crate::mob_parts::MAX_PARTS;
 use crate::mob_parts::{Cube, NO_PARENT, c};
-use crate::player_model::{Joint, PIXEL, PartKind, SkinBox, box_faces};
+use crate::player_model::{Joint, PIXEL, PartKind, SkinBox, box_faces_v774};
 
 const HALF_PI: f32 = FRAC_PI_2;
 const FRAC_PI_9: f32 = PI / 9.0;
@@ -1162,7 +1162,7 @@ pub(crate) fn push_cube(
     if cube.size == [0.0; 3] {
         return;
     }
-    for face in box_faces(&cube_box(cube)) {
+    for face in box_faces_v774(&cube_box(cube)) {
         let corners = face
             .corners
             .map(|corner| m.transform_point3(corner * PIXEL));

@@ -35,6 +35,18 @@ impl Dir {
         self as usize
     }
 
+    /// Where the client has it in its own list: down, up, north, south, west, east.
+    pub const fn client_order(self) -> usize {
+        match self {
+            Dir::Down => 0,
+            Dir::Up => 1,
+            Dir::North => 2,
+            Dir::South => 3,
+            Dir::West => 4,
+            Dir::East => 5,
+        }
+    }
+
     fn parse(name: &str) -> Option<Dir> {
         Some(match name {
             "up" => Dir::Up,
@@ -130,6 +142,16 @@ pub struct BakedQuad {
     pub cull: Option<Dir>,
     pub shade: bool,
     pub normal: Dir,
+    /// The side of the element, turned by the variant but not by the element's own rotation.
+    pub side: Dir,
+    /// Where 1.8.9 puts the first corner after the variant's turns.
+    pub first_corner: u8,
+    /// The element has a rotation of its own.
+    pub tilted: bool,
+    /// 1.8.9 still turns a locked texture by the quarter turns of the face; `uvs` leaves them out.
+    pub locked_turns: u8,
+    /// Counts up in the order that 1.8.9 draws them: by element, then [`Dir::client_order`] before turns.
+    pub order: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -692,6 +714,7 @@ fn bake_element(
         .and_then(Value::as_bool)
         .unwrap_or(true);
     let (turns_x, turns_y) = (quarter_turns(variant.x), quarter_turns(variant.y));
+    let first = out.len() * Dir::ALL.len();
     for (name, face) in faces {
         let Some(dir) = Dir::parse(name) else {
             continue;
@@ -768,16 +791,17 @@ fn bake_element(
             [uv[2], uv[3]],
             [uv[2], uv[1]],
         ];
-        if variant.uvlock && rotation.is_none() {
-            let locked = final_dir.frame();
+        let spin = face
+            .get("rotation")
+            .and_then(Value::as_u64)
+            .map_or(0, |d| quarter_turns((d % 360) as u32));
+        let locked = variant.uvlock && rotation.is_none();
+        if locked {
+            let frame = final_dir.frame();
             for (uv, corner) in uvs.iter_mut().zip(&corners) {
-                *uv = locked.locked_uv(*corner);
+                *uv = frame.locked_uv(*corner);
             }
         } else {
-            let spin = face
-                .get("rotation")
-                .and_then(Value::as_u64)
-                .map_or(0, |d| quarter_turns((d % 360) as u32));
             uvs.rotate_left(spin);
         }
         let cull = face
@@ -791,6 +815,14 @@ fn bake_element(
                     Dir::nearest(turn_y(turn_x(d.normal(), turns_x), turns_y))
                 }
             });
+        let turned_x = turn_x(dir.normal(), turns_x);
+        let mut first_corner = 0;
+        if matches!(dir, Dir::East | Dir::West) {
+            first_corner += turns_x;
+        }
+        if turned_x[1].abs() > 0.5 {
+            first_corner += turns_y;
+        }
         out.push(BakedQuad {
             positions: corners,
             uvs,
@@ -800,8 +832,13 @@ fn bake_element(
                 .and_then(Value::as_i64)
                 .map_or(-1, |i| i as i32),
             cull,
+            order: first + dir.client_order(),
             shade,
             normal: Dir::nearest(normal),
+            side: Dir::nearest(turn_y(turned_x, turns_y)),
+            first_corner: (first_corner % 4) as u8,
+            tilted: rotation.is_some(),
+            locked_turns: if locked { spin as u8 } else { 0 },
         });
     }
 }

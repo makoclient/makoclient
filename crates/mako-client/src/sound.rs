@@ -3,6 +3,7 @@ use std::sync::Arc;
 use glam::Vec3;
 use mako_assets::{MinecraftDir, ResourcePack};
 use mako_audio::{Audio, Listener, MusicContext, Volumes};
+use mako_particles::noises::Noise;
 use mako_physics::{
     ClickSound, Cue, Player, TickEnd, TickStart, Walker, break_cue, hit_cue, place_cue,
 };
@@ -110,6 +111,10 @@ impl Sounds {
 
     pub fn named(&mut self, name: &str, at: [f64; 3], volume: f32, pitch: f32) {
         self.audio.play(name, Some(at), volume, pitch);
+    }
+
+    pub fn noise(&mut self, noise: Noise) {
+        self.named(noise.event, noise.at, noise.volume, noise.pitch);
     }
 
     pub fn chest(&mut self, at: [f64; 3], opened: bool) {

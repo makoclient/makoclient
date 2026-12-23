@@ -46,7 +46,7 @@ pub struct SkinBox {
     pub mirror: bool,
 }
 
-const fn skin_box(
+pub(crate) const fn skin_box(
     part: PartKind,
     uv: [f32; 2],
     origin: [f32; 3],
@@ -149,7 +149,6 @@ pub fn skin_boxes(model: SkinModel) -> [SkinBox; 12] {
 
 pub const ARMOUR_OUTER: f32 = 1.0;
 pub const ARMOUR_LEGGINGS: f32 = 0.5;
-pub const ARMOUR_OVERLAY_GROW: f32 = 0.01;
 pub const ARMOUR_SLOTS: usize = 4;
 
 const fn armour_box(
@@ -165,14 +164,25 @@ const fn armour_box(
     b
 }
 
-const HELMET_BOXES: [SkinBox; 1] = [armour_box(
-    PartKind::Head,
-    [0.0, 0.0],
-    [-4.0, -8.0, -4.0],
-    [8.0, 8.0, 8.0],
-    ARMOUR_OUTER,
-    false,
-)];
+const HELMET_BOXES: [SkinBox; 2] = [
+    armour_box(
+        PartKind::Head,
+        [0.0, 0.0],
+        [-4.0, -8.0, -4.0],
+        [8.0, 8.0, 8.0],
+        ARMOUR_OUTER,
+        false,
+    ),
+    // Empty in the textures of the client, but not in those of many resource packs.
+    armour_box(
+        PartKind::Head,
+        [32.0, 0.0],
+        [-4.0, -8.0, -4.0],
+        [8.0, 8.0, 8.0],
+        ARMOUR_OUTER + HEAD_OUTER,
+        false,
+    ),
+];
 
 const CHESTPLATE_BOXES: [SkinBox; 3] = [
     armour_box(
@@ -268,7 +278,17 @@ pub struct Face {
     pub normal: Vec3,
 }
 
+/// The faces in the order in which the client draws them, which shows where they share a depth.
 pub fn box_faces(b: &SkinBox) -> [Face; 6] {
+    let faces = faces_by_side(b);
+    DRAW_ORDER.map(|i| faces[i])
+}
+
+/// The indices of the sides in the order in which the client draws them.
+pub(crate) const DRAW_ORDER: [usize; 6] = [3, 2, 4, 5, 0, 1];
+
+/// North, south, west, east, the top and the bottom.
+pub(crate) fn faces_by_side(b: &SkinBox) -> [Face; 6] {
     let points = box_points(b);
     let uvs = box_uvs(b);
     let normals = [
@@ -286,7 +306,15 @@ pub fn box_faces(b: &SkinBox) -> [Face; 6] {
     })
 }
 
-/// The corners of each face as indices into `box_points`, in the order of `box_faces`.
+/// The faces with the underside as the 1.21.11 client has drawn it so far.
+// TODO: use `box_faces` there too once a recording of the real 1.21.11 client confirms it.
+pub fn box_faces_v774(b: &SkinBox) -> [Face; 6] {
+    let mut faces = faces_by_side(b);
+    faces[5].uv.swap(1, 3);
+    faces
+}
+
+/// The corners of each face as indices into `box_points`, in the order of `faces_by_side`.
 pub(crate) const FACE_POINTS: [[usize; 4]; 6] = [
     [0, 1, 3, 2],
     [5, 4, 6, 7],
@@ -318,7 +346,7 @@ pub(crate) fn box_uvs(b: &SkinBox) -> [[f32; 4]; 6] {
         [u, v + d, u + d, v + d + h],
         [u + d + w, v + d, u + 2.0 * d + w, v + d + h],
         [u + d, v, u + d + w, v + d],
-        [u + d + w, v, u + d + 2.0 * w, v + d],
+        [u + d + w, v + d, u + d + 2.0 * w, v],
     ];
     if b.mirror {
         for uv in &mut uvs {
@@ -409,8 +437,8 @@ impl PlayerPose {
                 Joint::at(0.0, 0.0, 0.0),
                 Joint::at(-5.0, shoulder, 0.0),
                 Joint::at(5.0, shoulder, 0.0),
-                Joint::at(-1.9, 12.0, 0.0),
-                Joint::at(1.9, 12.0, 0.0),
+                Joint::at(-1.9, 12.0, LEG_BACK),
+                Joint::at(1.9, 12.0, LEG_BACK),
             ],
         };
         let head = s.joint_mut(PartKind::Head);
@@ -510,6 +538,9 @@ impl PlayerPose {
     }
 }
 
+/// The client puts the legs of players a little behind their body.
+const LEG_BACK: f32 = 0.1;
+
 pub fn root_matrix(feet: Vec3, body_yaw: f32, sneaking: bool) -> Mat4 {
     corpse_root_matrix(feet, body_yaw, sneaking, 0.0)
 }
@@ -577,8 +608,12 @@ pub fn old_held_matrix() -> Mat4 {
         * Mat4::from_scale(Vec3::splat(OLD_HELD_SCALE))
 }
 
-pub fn hand_matrix(root: Mat4, skeleton: &Skeleton) -> Mat4 {
-    hand_from_arm(root * skeleton.joint(PartKind::RightArm).matrix())
+pub fn hand_matrix(root: Mat4, skeleton: &Skeleton, model: SkinModel) -> Mat4 {
+    let mut arm = *skeleton.joint(PartKind::RightArm);
+    if model == SkinModel::Slim {
+        arm.pivot.x += 1.0;
+    }
+    hand_from_arm(root * arm.matrix())
 }
 
 pub fn hand_from_arm(arm: Mat4) -> Mat4 {
@@ -690,22 +725,26 @@ const LIGHT_AMBIENT: f32 = 0.4;
 const LIGHT_DIFFUSE: f32 = 0.6;
 
 pub fn entity_shade(normal: Vec3) -> f32 {
-    entity_shades(normal).0
+    entity_light(normal.normalize_or_zero()).min(1.0)
 }
 
-/// `entity_shade` of a normal and of its opposite.
-pub(crate) fn entity_shades(normal: Vec3) -> (f32, f32) {
+/// The two lamps before the client cuts the lit colour off at white.
+pub fn entity_light(normal: Vec3) -> f32 {
+    entity_lights(normal).0
+}
+
+/// `entity_light` of a normal and of its opposite.
+pub(crate) fn entity_lights(normal: Vec3) -> (f32, f32) {
     let lights = [
         Vec3::new(0.2, 1.0, -0.7).normalize(),
         Vec3::new(-0.2, 1.0, 0.7).normalize(),
     ];
-    let n = normal.normalize_or_zero();
-    let dots = lights.map(|l| n.dot(l));
-    let shade = |sign: f32| {
+    let dots = lights.map(|l| normal.dot(l));
+    let light = |sign: f32| {
         let diffuse: f32 = dots.iter().map(|d| (sign * d).max(0.0)).sum();
-        (LIGHT_AMBIENT + LIGHT_DIFFUSE * diffuse).min(1.0)
+        LIGHT_AMBIENT + LIGHT_DIFFUSE * diffuse
     };
-    (shade(1.0), shade(-1.0))
+    (light(1.0), light(-1.0))
 }
 
 #[cfg(test)]
@@ -754,7 +793,7 @@ mod tests {
     fn uv_rects_match_box_sizes_and_stay_on_the_skin() {
         for model in [SkinModel::Classic, SkinModel::Slim] {
             for b in skin_boxes(model) {
-                let faces = box_faces(&b);
+                let faces = faces_by_side(&b);
                 let width = |f: &Face| f.uv[2] - f.uv[0];
                 let height = |f: &Face| f.uv[3] - f.uv[1];
                 assert_eq!((width(&faces[0]), height(&faces[0])), (b.size.x, b.size.y));
@@ -766,12 +805,12 @@ mod tests {
             }
         }
         let classic = skin_boxes(SkinModel::Classic);
-        assert_eq!(box_faces(&classic[0])[0].uv, [8.0, 8.0, 16.0, 16.0]);
-        assert_eq!(box_faces(&classic[6])[0].uv, [40.0, 8.0, 48.0, 16.0]);
-        assert_eq!(box_faces(&classic[2])[0].uv, [44.0, 20.0, 48.0, 32.0]);
+        assert_eq!(faces_by_side(&classic[0])[0].uv, [8.0, 8.0, 16.0, 16.0]);
+        assert_eq!(faces_by_side(&classic[6])[0].uv, [40.0, 8.0, 48.0, 16.0]);
+        assert_eq!(faces_by_side(&classic[2])[0].uv, [44.0, 20.0, 48.0, 32.0]);
         let slim = skin_boxes(SkinModel::Slim);
-        assert_eq!(box_faces(&slim[3])[0].uv, [36.0, 52.0, 39.0, 64.0]);
-        assert_eq!(box_faces(&slim[3])[1].uv, [43.0, 52.0, 46.0, 64.0]);
+        assert_eq!(faces_by_side(&slim[3])[0].uv, [36.0, 52.0, 39.0, 64.0]);
+        assert_eq!(faces_by_side(&slim[3])[1].uv, [43.0, 52.0, 46.0, 64.0]);
     }
 
     #[test]
@@ -1000,7 +1039,7 @@ mod tests {
             translation: [0.0, 1.25 / 16.0, -3.5 / 16.0],
             scale: [0.85; 3],
         };
-        let hand = hand_matrix(root, &skeleton);
+        let hand = hand_matrix(root, &skeleton, SkinModel::Classic);
         let m = hand * display_matrix(&display);
         let reach = m.transform_point3(Vec3::splat(0.5)) - hand.transform_point3(Vec3::ZERO);
         let vanilla = Vec3::new(0.0, 2.5, -7.0).length() * PIXEL * MODEL_SCALE;
@@ -1046,8 +1085,8 @@ mod tests {
         let right = armour_boxes(0)[0];
         let left = armour_boxes(0)[1];
         assert!(!right.mirror && left.mirror);
-        let r = box_faces(&right);
-        let l = box_faces(&left);
+        let r = faces_by_side(&right);
+        let l = faces_by_side(&left);
         assert_eq!(l[0].uv, [r[0].uv[2], r[0].uv[1], r[0].uv[0], r[0].uv[3]]);
         assert_eq!(l[2].uv, [r[3].uv[2], r[3].uv[1], r[3].uv[0], r[3].uv[3]]);
         assert_eq!(l[3].uv, [r[2].uv[2], r[2].uv[1], r[2].uv[0], r[2].uv[3]]);
@@ -1065,8 +1104,9 @@ mod tests {
                 } else {
                     ARMOUR_OUTER
                 };
-                assert_eq!(b.inflate, wanted);
-                let faces = box_faces(b);
+                let over = if b.uv == [32.0, 0.0] { HEAD_OUTER } else { 0.0 };
+                assert_eq!(b.inflate, wanted + over);
+                let faces = faces_by_side(b);
                 let (width, height) = (
                     (faces[0].uv[2] - faces[0].uv[0]).abs(),
                     faces[0].uv[3] - faces[0].uv[1],

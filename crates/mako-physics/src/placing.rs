@@ -15,6 +15,11 @@ const VINE: u16 = 106;
 const GLASS: u16 = 20;
 const STAINED_GLASS: u16 = 95;
 const GLOWSTONE: u16 = 89;
+const TNT: u16 = 46;
+const SPAWNER: u16 = 52;
+const SLIME_BLOCK: u16 = 165;
+const BARRIER: u16 = 166;
+const SEA_LANTERN: u16 = 169;
 const HOPPER: u16 = 154;
 const REDSTONE_WIRE: u16 = 55;
 const FARMLAND: u16 = 60;
@@ -232,11 +237,12 @@ fn is_normal_cube(world: &World, at: [i32; 3]) -> bool {
 pub fn has_solid_top(world: &World, at: [i32; 3]) -> bool {
     let state = block_at(world, at);
     let id = state.id();
-    is_opaque_cube(id)
+    (is_opaque_cube(id) && !matches!(id, TNT | GLOWSTONE | SEA_LANTERN))
+        || matches!(id, SPAWNER | END_PORTAL_FRAME | SLIME_BLOCK | BARRIER)
         || (kind(id) == Kind::Slab && state.meta() & 8 != 0)
         || (kind(id) == Kind::Stairs && state.meta() & 4 != 0)
         || id == HOPPER
-        || (id == SNOW_LAYER && state.meta() == 7)
+        || (id == SNOW_LAYER && state.meta() == 6)
 }
 
 fn is_solid_material(world: &World, at: [i32; 3]) -> bool {

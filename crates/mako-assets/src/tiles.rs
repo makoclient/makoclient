@@ -61,7 +61,7 @@ pub const BANNER_PATTERNS: [&str; 39] = [
     "triangle_top",
 ];
 
-const SINGLE: [(&str, &str); 16] = [
+const SINGLE: [(&str, &str); 17] = [
     ("chest/normal", "entity/chest/normal.png"),
     ("chest/trapped", "entity/chest/trapped.png"),
     ("chest/ender", "entity/chest/ender.png"),
@@ -77,6 +77,7 @@ const SINGLE: [(&str, &str); 16] = [
     ("book", "entity/enchanting_table_book.png"),
     ("beam", "entity/beacon_beam.png"),
     ("end_sky", "environment/end_sky.png"),
+    ("end_portal", "entity/end_portal.png"),
     ("font", "font/ascii.png"),
 ];
 
@@ -396,7 +397,11 @@ mod tests {
                 v1: 1.0,
             },
         );
-        let atlas = BlockAtlas { image, tiles };
+        let atlas = BlockAtlas {
+            image,
+            tiles,
+            mips: Default::default(),
+        };
         let tile = crop(&atlas, "enchanting_table_top").unwrap();
         assert_eq!((tile.width, tile.height, tile.rgba[0]), (16, 16, 99));
         assert!(crop(&atlas, "missing").is_none());

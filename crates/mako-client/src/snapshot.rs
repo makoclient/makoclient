@@ -4,19 +4,21 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use glam::Vec3;
+use mako_client_base::object_layers::{fuse_look, item_frame};
 use mako_physics::{ClickEnv, ClickInput, Clicker, Pick, Player};
 use mako_render::first_person::{HandPose, HandStyle, HandUse};
-use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell};
+use mako_render::leash::{LeashHolder, Leashed};
+use mako_render::object_draw::{CartBlock, Gaze};
 use mako_render::player_model::display_matrix;
 use mako_render::{
     ARMOUR_SLOTS, CAPE_SEGMENTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, Dimension,
-    FrameContent, HandArm, HeadItem, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance,
-    MobKind, MobLook, PlayerInstance, PlayerPose, Renderer, SkyState, StandInstance, WeatherState,
-    mesh_sections,
+    FrameContent, HandArm, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance, MobKind,
+    MobLook, PlayerExtras, PlayerInstance, PlayerPose, Renderer, SkyState, StandInstance,
+    WeatherState, mesh_sections,
 };
 
 use crate::app::{
-    PUMPKIN, apply_video_options, block_outline, collect_cracks, load_armour, load_atlas,
+    apply_video_options, block_outline, collect_cracks, load_armour, load_atlas,
     load_cloud_texture, load_gui_atlas, load_mobs, load_panorama_textures, load_shadow_texture,
     load_skins, load_sky_textures, load_weather_textures,
 };
@@ -28,7 +30,6 @@ use crate::demo::{
 };
 use crate::font::BitmapFont;
 use crate::game_options::{Clouds, GameOptions, SmoothLighting};
-use crate::gear;
 use crate::hud::{Hud, HudInfo, gui_scale};
 use crate::hud_mods::{self, HudFrame, Keys, PotionLine, SprintState};
 use crate::items::ItemIcons;
@@ -43,6 +44,7 @@ use crate::sim::Sim;
 use crate::skins::Skins;
 use crate::survival::{Mode as SurvivalMode, Rng, Survival};
 use crate::weather::{FANCY_RADIUS, collect_columns};
+use mako_client_base::{gear, mob_layers};
 use mako_world::{
     BlockState, Column, ColumnPos, EQUIPMENT_SLOTS, Effect, Effects, Entity, EntityKind, FixedPos,
     Inventory, ItemStack, Medium, SKIN_PARTS_ALL, SLOT_HELD, SLOT_HELMET, SkinModel, SkullOwner,
@@ -1464,6 +1466,7 @@ fn tile_blocks(world: &mut World) {
         [13, 61, row],
         TileData::Spawner {
             mob: "Zombie".into(),
+            delay: 20,
         },
     );
     world.tiles.set_data(
@@ -1770,6 +1773,7 @@ fn snapshot_player(
         layers: SKIN_PARTS_ALL,
         local: false,
         armour: [None; ARMOUR_SLOTS],
+        extras: PlayerExtras::default(),
     }
 }
 
@@ -2544,12 +2548,7 @@ fn particle_scene(
         .texture(mako_world::BlockState::new(1, 0))
         .map(mako_particles::BlockTexture::plain);
     mako_particles::break_block(&mut particles.system, [bx, by, bz], stone);
-    mako_particles::explosion(
-        &mut particles.system,
-        at(-1.5, 0.8).map(|v| v as f32),
-        4.0,
-        &[],
-    );
+    particles.system.huge_explosion(at(-1.5, 0.8));
     for _ in 0..4 {
         particles.system.tick(world);
     }
@@ -2906,7 +2905,7 @@ fn mob_row(name: &str) -> (f32, f32, Vec<(MobKind, MobLook)>) {
                     l.bits = 0;
                 }),
                 with(Wolf, |l| l.bits = 4),
-                with(Guardian, |l| l.attacking = true),
+                with(Guardian, |l| l.bits = 4),
                 with(Wither, |l| l.armoured = true),
             ],
         ),
@@ -3021,7 +3020,11 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                 .enumerate()
             {
                 let at = Vec3::new(x - 4.5 + i as f32 * 1.3, lift + 0.8, row(0.0));
-                mesh.xp_orb(at, count, 3.0 + i as f32, right, up, day);
+                let gaze = Gaze {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                };
+                mesh.xp_orb(at, count, 3.0 + i as f32, gaze, day);
             }
             for (i, (id, meta)) in [(12u16, 0i16), (13, 0), (145, 0), (46, 0)]
                 .into_iter()
@@ -3031,13 +3034,13 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                 worn.damage = meta;
                 if let Some(block) = icons.held(&worn) {
                     let at = Vec3::new(x - 4.5 + i as f32 * 1.4, lift - 0.8, row(0.5));
-                    mesh.block_cube(at, &block, 0.98, day, 0.0);
+                    mesh.falling_block(at, &block, day);
                 }
             }
             if let Some(tnt) = held(46) {
                 for (i, fuse) in [75.0f32, 34.0, 4.0].into_iter().enumerate() {
                     let at = Vec3::new(x + 1.0 + i as f32 * 1.6, lift - 0.8, row(0.5));
-                    mesh.block_cube(at, &tnt, 0.98 * tnt_swell(fuse), day, tnt_flash(fuse));
+                    mesh.primed_tnt(at, &tnt, fuse_look(fuse, 0.0), (day, 1.0));
                 }
             }
         }
@@ -3050,7 +3053,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                         slot: row * MAP_WALL.0 + column,
                         icons: &[],
                     };
-                    mesh.item_frame(at, 2, FrameContent::Map(Some(&card)), 0, day);
+                    item_frame(mesh, icons, (at, 2), FrameContent::Map(Some(&card)), 0, day);
                 }
             }
             let sword = held(276);
@@ -3058,11 +3061,19 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
             let sword = sword
                 .as_ref()
                 .map_or(FrameContent::Empty, FrameContent::Item);
-            mesh.item_frame(beside, 2, sword, 0, day);
-            mesh.item_frame(beside + Vec3::NEG_Y, 2, FrameContent::Empty, 0, day);
-            mesh.item_frame(
-                beside + Vec3::NEG_Y * 2.0,
-                2,
+            item_frame(mesh, icons, (beside, 2), sword, 0, day);
+            item_frame(
+                mesh,
+                icons,
+                (beside + Vec3::NEG_Y, 2),
+                FrameContent::Empty,
+                0,
+                day,
+            );
+            item_frame(
+                mesh,
+                icons,
+                (beside + Vec3::NEG_Y * 2.0, 2),
                 FrameContent::Map(None),
                 0,
                 day,
@@ -3071,7 +3082,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
         "objects-hanging" => {
             for (i, motive) in [0u8, 7, 12, 14, 20, 24].into_iter().enumerate() {
                 let at = Vec3::new(x - 7.0 + i as f32 * 2.9, lift + 0.8, z + 6.0);
-                mesh.painting(at, motive, 2, day);
+                mesh.painting(at.floor(), motive, 2, |_| day);
             }
             let sword = held(276);
             let apple = held(260);
@@ -3083,7 +3094,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                     apple.as_ref()
                 };
                 let item = item.map_or(FrameContent::Empty, FrameContent::Item);
-                mesh.item_frame(at, 2, item, i * 2, day);
+                item_frame(mesh, icons, (at, 2), item, i * 2, day);
             }
         }
         "objects-pistons" => {
@@ -3132,8 +3143,9 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
             );
         }
         "objects-vehicles" => {
-            mesh.boat(Vec3::new(x - 3.0, lift, z + 5.0), 150.0, 8.0, day, false);
+            mesh.boat(Vec3::new(x - 3.0, lift, z + 5.0), 150.0, 8.0, day);
             mesh.minecart(
+                1,
                 Vec3::new(x - 1.0, lift, z + 5.0),
                 CartTilt {
                     yaw: 160.0,
@@ -3141,8 +3153,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                     wobble: 0.0,
                 },
                 None,
-                day,
-                false,
+                (day, 1.0),
             );
             let contents = [54u16, 61, 46];
             for (i, id) in contents.into_iter().enumerate() {
@@ -3152,7 +3163,14 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                     yaw: 200.0 - i as f32 * 15.0,
                     ..CartTilt::default()
                 };
-                mesh.minecart(at, tilt, block.as_ref(), day, false);
+                let content = block.as_ref().map(|held| CartBlock {
+                    held,
+                    offset: 6,
+                    chest: id == 54,
+                    grow: 1.0,
+                    flash: 0.0,
+                });
+                mesh.minecart(1, at, tilt, content, (day, 1.0));
             }
         }
         "objects-stands" => {
@@ -3192,6 +3210,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                     visible: true,
                     armour,
                     hurt: false,
+                    age: 0.0,
                 };
                 mesh.armor_stand(
                     &stand,
@@ -3204,13 +3223,17 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
         "objects-projectiles" => {
             let toward = Vec3::NEG_Z;
             let basis = (right, up, toward);
+            let gaze = Gaze {
+                yaw: 0.0,
+                pitch: 0.0,
+            };
             let y = lift + 1.2;
             for (i, (yaw, pitch)) in [(0.0f32, 0.0f32), (90.0, 20.0), (45.0, -30.0)]
                 .into_iter()
                 .enumerate()
             {
                 let at = Vec3::new(x - 5.0 + i as f32 * 1.4, y, z + 5.0);
-                mesh.arrow(at, arrow_direction(yaw, pitch), day);
+                mesh.arrow(at, yaw, pitch, 0.0, day);
             }
             for (i, (id, size)) in [
                 (332u16, 0.5f32),
@@ -3241,8 +3264,9 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
             );
             mesh.wither_skull(Vec3::new(x - 3.8, y - 1.6, z + 5.0), 200.0, 10.0, true, day);
             let bobber = Vec3::new(x - 1.0, y - 1.7, z + 5.0);
-            mesh.bobber(bobber, right, up, day);
-            mesh.fishing_line(Vec3::new(x + 1.5, y - 0.2, z + 4.0), bobber, toward);
+            mesh.bobber(bobber, gaze, day);
+            let hand = Vec3::new(x + 1.5, y - 0.2, z + 4.0);
+            mesh.fishing_line(bobber, hand, bobber + toward * 5.0, 0.001);
             let knot = Vec3::new(x + 3.0, y - 1.7, z + 5.0);
             mesh.leash_knot(knot, day);
             let mut pig = MobInstance::new(
@@ -3254,9 +3278,19 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
             pig.light = day;
             mesh.mob(&pig);
             mesh.leash(
-                knot + Vec3::Y * 0.4,
-                pig.position + Vec3::Y * 0.5,
-                toward,
+                &Leashed {
+                    at: pig.position,
+                    width: 0.9,
+                    height: 0.9,
+                    body_yaw: pig.body_yaw,
+                },
+                &LeashHolder {
+                    at: knot,
+                    eye_height: 0.0,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    hung: true,
+                },
                 day,
             );
         }
@@ -3266,9 +3300,10 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                     continue;
                 };
                 let dx = x - 2.5 + i as f32 * 1.6;
-                mesh.item_frame(
-                    Vec3::new(dx, lift + 1.2, z + 5.0),
-                    2,
+                item_frame(
+                    mesh,
+                    icons,
+                    (Vec3::new(dx, lift + 1.2, z + 5.0), 2),
                     FrameContent::Item(&item),
                     0,
                     day,
@@ -3336,6 +3371,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                 visible: true,
                 armour,
                 hurt: false,
+                age: 0.0,
             };
             mesh.armor_stand(&stand, icons.held(&sword).as_ref(), None, day);
             let mut player = snapshot_player(
@@ -3407,40 +3443,19 @@ fn mobs_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str) {
         if kind == MobKind::Wolf {
             instance.shake = 0.3;
         }
-        mesh.mob(&instance);
         if kind == MobKind::IronGolem {
             instance.rose = 100.0;
-            if let Some(held) = icons.held(&Worn::plain(crate::app::POPPY)) {
-                mesh.mob_rose(&instance, &held);
-            }
         }
-        if kind == MobKind::Witch
-            && let Some(held) = icons.held(&Worn::plain(373))
-        {
-            mesh.mob_held(&instance, &held);
-        }
-        if kind == MobKind::Mooshroom
-            && let Some(held) = icons.held(&Worn::plain(crate::app::RED_MUSHROOM))
-        {
-            mesh.mob_mushrooms(&instance, &held);
+        let mut equipment = [const { None }; mako_world::EQUIPMENT_SLOTS];
+        if kind == MobKind::Witch {
+            equipment[mako_world::SLOT_HELD] = Some(Worn::plain(373));
         }
         if kind == MobKind::Zombie {
-            let mut equipment = [const { None }; mako_world::EQUIPMENT_SLOTS];
             for (slot, item) in [(4, 306), (3, 307), (2, 308), (1, 309)] {
                 equipment[slot] = Some(Worn::plain(item));
             }
-            mesh.mob_armour(&instance, &crate::gear::armour_from(&equipment));
         }
-        if kind == MobKind::Snowman
-            && let Some(held) = icons.held(&Worn::plain(PUMPKIN))
-        {
-            mesh.mob_crown(&instance, &HeadItem { held, skull: false });
-        }
-        if kind == MobKind::Enderman
-            && let Some(block) = icons.held(&Worn::plain(look.carried))
-        {
-            mesh.mob_carried(&instance, &block);
-        }
+        mob_layers::draw(mesh, &instance, &equipment, icons);
     }
 }
 
@@ -4375,7 +4390,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
             &world,
             &mut renderer,
             0.5,
-            (camera.position.to_array(), glam::IVec3::ZERO),
+            (&camera, glam::IVec3::ZERO),
             font.unicode().map(|u| &**u),
         );
         let reader = camera.position.to_array();
@@ -4387,7 +4402,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         }
         view.push_models(
             renderer.entities_mut(),
-            &world,
+            (&world, 0.5),
             reader,
             textured,
             |owner| skins.skull(owner),

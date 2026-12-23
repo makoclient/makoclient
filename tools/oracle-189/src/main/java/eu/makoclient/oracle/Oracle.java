@@ -2121,7 +2121,7 @@ public final class Oracle {
 		return players.isEmpty() ? null : players.get(0);
 	}
 
-	private static void deleteTree(File file) {
+	static void deleteTree(File file) {
 		File[] children = file.listFiles();
 		if (children != null) {
 			for (File child : children) {

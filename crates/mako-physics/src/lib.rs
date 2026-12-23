@@ -11,6 +11,7 @@ mod drop_look;
 mod dropped;
 mod fall;
 mod fishing;
+mod java_random;
 mod lift;
 mod liquid;
 mod math;
@@ -48,14 +49,17 @@ pub use drop_look::{
 pub use dropped::DroppedItem;
 pub use fall::{fall_damage, landing_multiplier};
 pub use fishing::{hook_cast_motion, hook_cast_start};
+pub use java_random::JavaRandom;
 pub use lift::push_up_from_blocks;
+pub use liquid::water_acceleration;
+pub use mako_world::mounted_offset;
 pub use math::{atan2, cos, floor_double, sin, skylight_subtracted, sqrt_float};
 pub use placing::has_solid_top;
 pub use player::{
     Abilities, Effects, EntityAction, Input, MovePacket, Player, SentState, TickOutput,
 };
 pub use projectile::{EntityHit, HitBox, Projectile, ProjectileKind, ProjectileSample};
-pub use ride::{HorseJump, Steer, mounted_offset};
+pub use ride::{HorseJump, Steer};
 pub use rules::{BlockEffect, Ruleset, V189, Version};
 pub use shapes::{Kind, blocks_movement, collision_boxes, is_opaque_cube, kind, slipperiness};
 pub use sounds::{Cue, TickEnd, TickStart, Walker, break_cue, hit_cue, place_cue};

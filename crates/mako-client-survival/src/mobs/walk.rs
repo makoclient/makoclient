@@ -239,7 +239,13 @@ pub fn swim(
 }
 
 fn solid(world: &World, x: i32, y: i32, z: i32) -> bool {
-    blocks_movement(world.block(x, y, z).id())
+    match world.block(x, y, z).id() {
+        // Signs, pressure plates and banners stop water, but nobody who walks.
+        63 | 68 | 70 | 72 | 147 | 148 | 176 | 177 => false,
+        // Repeaters, cocoa, flower pots, skulls and comparators are the other way round.
+        93 | 94 | 127 | 140 | 144 | 149 | 150 => true,
+        id => blocks_movement(id),
+    }
 }
 
 fn tall(world: &World, x: i32, y: i32, z: i32) -> bool {

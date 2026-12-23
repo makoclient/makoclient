@@ -6,8 +6,8 @@ use crate::block_models::{self, Model, ModelSet};
 use crate::deferred::Deferred;
 use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot};
+use crate::model_position;
 use crate::queue_gate::GatedQueue;
-use crate::vertex::{MODEL_BIAS, MODEL_FRACTION_BITS, POS_SCALE};
 
 pub const STAGES: usize = 10;
 pub const MAX_CRACKS: usize = 256;
@@ -59,18 +59,13 @@ pub struct CrackRenderer {
 
 fn tile_pixels(atlas: &BlockAtlas, name: &str) -> Option<(u32, u32, u32)> {
     let rect = atlas.tiles.get(name)?;
-    let width = atlas.image.width as f32;
-    let height = atlas.image.height as f32;
-    let x = (rect.u0 * width - 0.5).round();
-    let y = (rect.v0 * height - 0.5).round();
-    let size = ((rect.u1 - rect.u0) * width + 1.0).round();
-    let fits = x >= 0.0
-        && y >= 0.0
-        && size >= 1.0
+    let (width, height) = (atlas.image.width, atlas.image.height);
+    let (x, y, size) = rect.cell(width);
+    let fits = size >= 1
         && x + size <= width
         && y + size <= height
         && atlas.image.rgba.len() >= atlas.image.width as usize * atlas.image.height as usize * 4;
-    fits.then_some((x as u32, y as u32, size as u32))
+    fits.then_some((x, y, size))
 }
 
 fn stage_layers(atlas: &BlockAtlas) -> Option<(u32, Vec<u8>)> {
@@ -218,16 +213,10 @@ fn push_model(
 ) {
     let origin = (IVec3::from_array(crack.block) - base).as_vec3();
     let layer = u32::from(crack.stage);
-    let bias = MODEL_BIAS as f32;
-    let scale = (POS_SCALE << MODEL_FRACTION_BITS) as f32;
     for quad in set.quads(model) {
-        let corners = quad.corners.map(|c| {
-            Vec3::new(
-                (f32::from(c[0]) - bias) / scale,
-                (f32::from(c[1]) - bias) / scale,
-                (f32::from(c[2]) - bias) / scale,
-            ) + origin
-        });
+        let corners = quad
+            .corners
+            .map(|c| Vec3::from_array(c.map(|v| model_position::decode(u32::from(v)))) + origin);
         face(
             out,
             corners,
@@ -540,6 +529,7 @@ mod tests {
                 rgba,
             },
             tiles,
+            mips: Default::default(),
         }
     }
 

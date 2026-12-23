@@ -6,7 +6,7 @@ use mako_assets::{HeldModel, ItemDisplay};
 use mako_world::SkinModel;
 
 use super::mob_models::MobQuad;
-use crate::player_model::{ArmPose, PIXEL, PartKind, PlayerPose, box_faces, skin_boxes};
+use crate::player_model::{ArmPose, PIXEL, PartKind, PlayerPose, box_faces_v774, skin_boxes};
 
 const SKIN_SIZE: f32 = 64.0;
 
@@ -64,7 +64,7 @@ pub fn arm_part_quads(
         if skin_box.part != part || (skin_box.outer && !sleeve) {
             continue;
         }
-        for face in box_faces(&skin_box) {
+        for face in box_faces_v774(&skin_box) {
             let [u0, v0, u1, v1] = face.uv.map(|texel| texel / SKIN_SIZE);
             out.push(MobQuad {
                 corners: face
@@ -225,6 +225,7 @@ mod tests {
     fn held_quads_normalize_uvs_to_the_atlas() {
         let held = HeldModel {
             quads: vec![HeldQuad {
+                atlas: None,
                 corners: [
                     [0.0, 1.0, 0.5],
                     [1.0, 1.0, 0.5],
@@ -236,7 +237,7 @@ mod tests {
                 tint: 255,
             }],
             block: false,
-            frame_turned: false,
+            builtin: mako_assets::Builtin::None,
             third_person: ItemDisplay::default(),
             first_person: ItemDisplay::default(),
             head: ItemDisplay::default(),

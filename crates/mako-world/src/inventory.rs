@@ -28,6 +28,8 @@ pub struct ItemStack {
     pub skull_owner: Option<Arc<SkullOwner>>,
 }
 
+const ITEM_POTION: u16 = 373;
+
 impl ItemStack {
     pub fn new(item: u16, count: u8, damage: i16) -> Self {
         Self {
@@ -43,7 +45,9 @@ impl ItemStack {
     }
 
     pub fn glints(&self) -> bool {
-        !self.enchantments.is_empty() || crate::item_data::always_glints(self.item, self.damage)
+        // Only its effects make a potion shine.
+        self.item != ITEM_POTION && !self.enchantments.is_empty()
+            || crate::item_data::always_glints(self.item, self.damage)
     }
 
     pub fn enchantment_level(&self, id: i16) -> i16 {

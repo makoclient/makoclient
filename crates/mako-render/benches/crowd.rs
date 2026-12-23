@@ -4,7 +4,7 @@ use glam::Vec3;
 use mako_render::player_model::PlayerPose;
 use mako_render::{
     ARMOUR_SLOTS, Armour, EntityMesh, MobCrowd, MobDraw, MobInstance, MobKind, MobLook,
-    PlayerInstance,
+    PlayerExtras, PlayerInstance,
 };
 use mako_world::{SKIN_PARTS_ALL, SkinModel};
 
@@ -50,6 +50,7 @@ fn player(i: usize) -> PlayerInstance {
             dye: None,
             enchanted: false,
         }); ARMOUR_SLOTS],
+        extras: PlayerExtras::default(),
     }
 }
 

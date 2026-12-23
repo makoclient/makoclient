@@ -10,7 +10,7 @@ const CONTINUOUS_USE_LIMIT: i32 = 1000;
 const BOW_PULL_SMALL: f32 = 13.0;
 const BOW_PULL_LARGE: f32 = 18.0;
 const SWAY_CHASE: f32 = 0.5;
-const ITEM_FISHING_ROD: u16 = 346;
+pub(crate) const ITEM_FISHING_ROD: u16 = 346;
 pub const ROD_CAST_MODEL: &str = "fishing_rod_cast";
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,6 +131,7 @@ impl HandState {
 }
 
 pub fn bow_model(drawn: f32) -> &'static str {
+    let drawn = drawn.floor();
     if drawn >= BOW_PULL_LARGE {
         "bow_pulling_2"
     } else if drawn > BOW_PULL_SMALL {
@@ -411,7 +412,9 @@ mod tests {
     #[test]
     fn the_bow_sprite_follows_the_draw_time() {
         assert_eq!(bow_model(0.0), "bow");
+        assert_eq!(bow_model(0.9), "bow");
         assert_eq!(bow_model(3.0), "bow_pulling_0");
+        assert_eq!(bow_model(13.9), "bow_pulling_0");
         assert_eq!(bow_model(14.0), "bow_pulling_1");
         assert_eq!(bow_model(18.0), "bow_pulling_2");
     }

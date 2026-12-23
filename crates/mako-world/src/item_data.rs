@@ -97,7 +97,7 @@ pub fn always_glints(item: u16, damage: i16) -> bool {
     match item {
         322 => damage > 0,
         373 => damage & 15 != 0,
-        384 | 399 | 403 => true,
+        384 | 387 | 399 | 403 => true,
         _ => false,
     }
 }
@@ -724,6 +724,7 @@ mod tests {
         assert!(!always_glints(322, 0));
         assert!(always_glints(403, 0));
         assert!(always_glints(384, 0));
+        assert!(always_glints(387, 0));
         assert!(always_glints(399, 0));
         assert!(always_glints(373, 8193));
         assert!(!always_glints(373, 0));

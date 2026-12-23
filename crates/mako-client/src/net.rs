@@ -133,6 +133,7 @@ const STATUS_DEATH: i8 = 3;
 const STATUS_WOLF_SHAKE: i8 = 8;
 const STATUS_SHEEP_GRAZE: i8 = 10;
 const STATUS_GOLEM_SLAM: i8 = 4;
+const STATUS_SQUID_STROKE: i8 = 19;
 const STATUS_RABBIT_HOP: i8 = 1;
 const STATUS_GOLEM_ROSE: i8 = 11;
 const STATUS_ZOMBIE_CURE: i8 = 16;
@@ -228,6 +229,7 @@ pub struct Changes {
     pub own_potion: Option<i32>,
     pub own_potion_ambient: Option<bool>,
     pub own_flags: Option<u8>,
+    pub own_arrows: Option<u8>,
     pub entity_events: Vec<(i32, EntityEvent)>,
     /// Ids spawned in this batch, each with the number of `entity_events`
     /// queued before the spawn. Those earlier events belong to the entity
@@ -241,7 +243,7 @@ pub struct Changes {
     pub resource_packs: Vec<mako_protocol::play::clientbound::ResourcePackSend>,
     pub weather: Vec<(u8, f32)>,
     pub credits: bool,
-    pub lightning: Vec<[f32; 3]>,
+    pub lightning: Vec<[f64; 3]>,
     pub particles: Vec<ParticleEvent>,
     pub sign_editor: Option<[i32; 3]>,
     pub book_open: bool,
@@ -641,7 +643,7 @@ impl NetSession {
             } => changes.weather.push((reason, value)),
             ServerEvent::LightningSpawned { pos, .. } => {
                 let (x, y, z) = pos.to_blocks();
-                changes.lightning.push([x as f32, y as f32, z as f32]);
+                changes.lightning.push([x, y, z]);
             }
             ServerEvent::ChunkLoaded(pos, column) => {
                 world.insert_column(pos, *column);
@@ -851,6 +853,9 @@ impl NetSession {
                             (8, MetaValue::Int(ambient)) => {
                                 changes.own_potion_ambient = Some(ambient & 0xff != 0)
                             }
+                            (9, MetaValue::Int(arrows)) => {
+                                changes.own_arrows = Some(*arrows as u8);
+                            }
                             _ => {}
                         }
                     }
@@ -921,6 +926,9 @@ impl NetSession {
                 if status == STATUS_WOLF_SHAKE {
                     changes.entity_events.push((id, EntityEvent::Shake));
                 }
+                if status == STATUS_SQUID_STROKE {
+                    changes.entity_events.push((id, EntityEvent::Stroke));
+                }
                 if status == STATUS_RABBIT_HOP {
                     changes.entity_events.push((id, EntityEvent::Hop));
                 }
@@ -943,9 +951,9 @@ impl NetSession {
                     && let Some(entity) = world.entities.get(id)
                 {
                     let (x, y, z) = entity.pos.to_blocks();
-                    changes
-                        .sounds
-                        .push(NetSound::ZombieRemedy { at: [x, y, z] });
+                    changes.sounds.push(NetSound::ZombieRemedy {
+                        at: [x + 0.5, y + 0.5, z + 0.5],
+                    });
                 }
                 if status == STATUS_HURT && self.joined && id == self.entity_id {
                     changes.sounds.push(NetSound::OwnHurt);
@@ -1427,6 +1435,7 @@ fn block_action(
         54 | 130 | 146 if byte1 == 1 => {
             world.tiles.open_lid(at, byte2);
         }
+        52 if byte1 == 1 => world.tiles.spawner_spawned(at),
         25 if changes.particles.len() < MAX_PARTICLE_EVENTS => {
             changes.particles.push(ParticleEvent::Note {
                 position: at,

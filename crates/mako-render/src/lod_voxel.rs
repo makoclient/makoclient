@@ -5,13 +5,13 @@ use mako_world::blocks::{RenderKind, render_tables, tint};
 use mako_world::light::light_tables;
 
 use crate::biome_colors::{self, BiomeColors, ColumnNoise, Kind as TintKind};
+use crate::block_variants::variant_choice;
 use crate::lod_layout::{TILE_CELLS, TileKey};
 use crate::lod_mesh::{
     FULL_LIGHT, FaceLook, LodPalette, LodQuad, NO_MATERIAL, Paint, SurfaceSource, TileMesh,
     WATER_TOP, cell_included, face, fallback_color, flag, flat_look_tinted, merge_runs,
     pack_height, slot, water_color,
 };
-use crate::mesher::variant_rotation;
 
 const AIR: u16 = 0;
 const STONE: u16 = 1 << 4;
@@ -500,6 +500,7 @@ struct Tints<'a> {
 
 impl Tints<'_> {
     fn color(&self, kind: u8, i: i32, y: i32, j: i32) -> [u8; 3] {
+        let kind = tint::blended(kind);
         let biome_kind = match kind {
             tint::NONE => return [255; 3],
             tint::GRASS => TintKind::Grass,
@@ -754,7 +755,7 @@ impl Mesher<'_> {
             let flags = if rotate && dir.face == face::UP {
                 let wx = self.grid.block_x(i);
                 let wz = self.grid.block_z(j);
-                (variant_rotation(wx, at.1, wz) as u8) << flag::ROTATION_SHIFT
+                (variant_choice([wx, at.1, wz], 4) as u8) << flag::ROTATION_SHIFT
             } else {
                 0
             };
@@ -865,7 +866,7 @@ impl Mesher<'_> {
         let render = tables.state(block);
         let (material, tint_kind) = if render.top_half {
             let below = BlockState(self.grid.state(i, y - 1, j));
-            let (texture, tint_kind) = tables.double_plant_top(below.meta() & 7);
+            let (texture, tint_kind) = tables.double_plant_top(below);
             (
                 self.palette
                     .map_or(NO_MATERIAL, |p| p.texture_material(texture)),

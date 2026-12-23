@@ -1,13 +1,15 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use glam::{IVec3, Vec3};
+use glam::{DVec3, IVec3, Vec3};
 use mako_assets::{
     BlockAtlas, MinecraftDir, TileSheet, UnicodeFont, banner_slot_origin, tile_banner_rect,
 };
+use mako_render::camera::Camera;
 use mako_render::tile_mesh::spawner_transform;
 use mako_render::{
-    EntityMesh, MobInstance, MobLook, Renderer, StaticMesh, TileBuilder, TileVertex, mob_kind,
+    EntityMesh, GlowMesh, GlowMoment, MobInstance, Renderer, StaticMesh, TileBuilder, TileVertex,
+    mob_kind,
 };
 use mako_world::{SkullOwner, TileData, World};
 
@@ -19,12 +21,15 @@ const REBUILD_INTERVAL: Duration = Duration::from_millis(250);
 const MOVE_REBUILD: f32 = 32.0;
 const BEACON_INTERVAL: Duration = Duration::from_secs(4);
 const MODEL_RANGE: f32 = 64.0;
+/// How far before the eye the client looks into a portal from.
+const PORTAL_VIEW: f32 = 0.05;
 
 pub struct TileView {
     started: Instant,
     builder: Option<TileBuilder>,
     mesh: StaticMesh,
     dynamic: Vec<TileVertex>,
+    glow: GlowMesh,
     version: Option<(u64, usize)>,
     font: Option<(u32, bool)>,
     built_at: Option<(Instant, [f32; 3])>,
@@ -40,6 +45,7 @@ impl Default for TileView {
             builder: None,
             mesh: StaticMesh::default(),
             dynamic: Vec::new(),
+            glow: GlowMesh::default(),
             version: None,
             font: None,
             built_at: None,
@@ -130,13 +136,15 @@ impl TileView {
         world: &World,
         renderer: &mut Renderer,
         partial: f32,
-        (eye, origin): ([f32; 3], IVec3),
+        (camera, origin): (&Camera, IVec3),
         unicode: Option<&UnicodeFont>,
     ) {
         let Some(builder) = &self.builder else {
             return;
         };
-        let ticks = self.started.elapsed().as_secs_f32() * 20.0;
+        let eye = camera.position.to_array();
+        let elapsed = self.started.elapsed();
+        let ticks = elapsed.as_secs_f32() * 20.0;
         let version = (world.tiles.version(), world.tiles.len());
         // Sign text follows the unicode font and the forced-unicode option, so a change of either rebuilds it.
         let font = unicode.map(|u| (u.id(), u.forced()));
@@ -171,7 +179,7 @@ impl TileView {
                 },
             );
             self.font = font;
-            renderer.set_tiles_static(&self.mesh.opaque, &self.mesh.beams, self.mesh.origin);
+            renderer.set_tiles_static(&self.mesh.opaque, self.mesh.origin);
             self.version = Some(version);
             self.built_at = Some((now, eye));
         }
@@ -184,6 +192,18 @@ impl TileView {
             renderer.set_tiles_dynamic(&self.dynamic);
         }
         self.drew_dynamic = animated;
+        let glowed = !self.glow.is_empty();
+        let shown = (&self.mesh.beams[..], &self.mesh.portals[..]);
+        if glowed || !shown.0.is_empty() || !shown.1.is_empty() {
+            let moment = GlowMoment {
+                ticks: elapsed.as_secs_f64() * 20.0,
+                millis: elapsed.as_millis() as u64,
+                eye: DVec3::from(camera.position + camera.forward() * PORTAL_VIEW),
+            };
+            self.glow
+                .build(builder.sheet(), shown, self.mesh.origin, &moment);
+            renderer.set_tiles_glow(&self.glow);
+        }
     }
 
     pub fn animate_books(&mut self, now: Instant, reader: impl Fn([f32; 3]) -> Option<[f32; 3]>) {
@@ -193,7 +213,7 @@ impl TileView {
     pub fn push_models(
         &self,
         mesh: &mut EntityMesh,
-        world: &World,
+        (world, partial): (&World, f32),
         eye: [f32; 3],
         mobs: bool,
         skin: impl Fn(&SkullOwner) -> Option<u16>,
@@ -216,17 +236,17 @@ impl TileView {
             mesh.table_book(placed(at), yaw, &pose);
         }
         mesh.set_lamp([1.0; 3]);
-        let time = self.books.ticks();
         for &(at, id) in self.mesh.spawners.iter().filter(|(at, _)| shown(at)) {
             let Some(kind) = mob_kind(id) else {
                 continue;
             };
             let centre = Vec3::new(at[0] as f32 + 0.5, at[1] as f32 + 0.5, at[2] as f32 + 0.5);
-            let mut mob = MobInstance::new(kind, MobLook::default(), Vec3::ZERO);
-            mob.age = time;
-            mob.light = lamp(centre);
+            let mob = MobInstance::caged(kind, lamp(centre), partial);
             let place = (IVec3::from_array(at) - origin).to_array();
-            mesh.spawner_mob(&mob, spawner_transform(place, id, time));
+            mesh.spawner_mob(
+                &mob,
+                spawner_transform(place, world.tiles.spin(at).degrees(partial)),
+            );
         }
         for (at, matrix) in self.mesh.heads.iter().filter(|(at, _)| near(*at, eye)) {
             let texture = match world.tiles.get(*at).map(|tile| &tile.data) {
@@ -246,35 +266,4 @@ impl TileView {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rebuilds_are_throttled_and_follow_the_camera() {
-        let start = Instant::now();
-        let eye = [0.0, 64.0, 0.0];
-        assert!(needs_rebuild(None, false, start, eye));
-        let built = Some((start, eye));
-        let soon = start + Duration::from_millis(50);
-        assert!(!needs_rebuild(built, true, soon, eye));
-        let later = start + Duration::from_millis(300);
-        assert!(needs_rebuild(built, true, later, eye));
-        assert!(!needs_rebuild(built, false, later, [5.0, 64.0, 5.0]));
-        assert!(needs_rebuild(built, false, later, [40.0, 64.0, 0.0]));
-    }
-
-    #[test]
-    fn the_nearest_reader_within_reach_is_chosen() {
-        let centre = [0.5, 64.5, 0.5];
-        let readers = [[2.5, 64.5, 0.5], [1.5, 64.5, 0.5], [0.5, 64.5, 10.0]];
-        assert_eq!(nearest_reader(centre, readers), Some([1.5, 64.5, 0.5]));
-        assert_eq!(nearest_reader(centre, [[0.5, 64.5, 10.0]]), None);
-        assert_eq!(nearest_reader(centre, []), None);
-    }
-
-    #[test]
-    fn models_are_only_pushed_close_to_the_camera() {
-        assert!(near([0, 64, 0], [0.5, 64.5, 0.5]));
-        assert!(!near([0, 64, 0], [0.5, 64.5, MODEL_RANGE + 2.0]));
-    }
-}
+mod tests;

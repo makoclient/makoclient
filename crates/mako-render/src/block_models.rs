@@ -1,18 +1,20 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use mako_assets::{Blockstate, ModelJsonCache, VersionJar, bake_cached, blockstate_path};
+use mako_assets::{Blockstate, Dir, ModelJsonCache, VersionJar, bake_cached, blockstate_path};
 use mako_world::BlockState;
 use mako_world::blocks::render_tables;
 use mako_world::model_state::{self, Dynamic};
 
-use crate::vertex::{MODEL_BIAS, MODEL_NO_SHADE};
-use crate::world_renderer::MAX_TILES;
+use crate::block_variants::variant_choice;
+use crate::face_light::{FACE_NORMAL_AXIS, POSITIVE_FACES};
+use crate::model_position;
+use crate::quad_order::vanilla_order;
+use crate::vertex::{MODEL_NO_SHADE, UNMIPPED_TILES};
 
 pub const NO_CULL: u8 = 6;
 const NO_MODEL: u32 = u32::MAX;
 const STATE_COUNT: usize = 4096;
-const UNITS_PER_STEP: f32 = 8.0;
 const UV_STEPS: f32 = 4.0;
 const MAX_UV: f32 = 16.0;
 
@@ -25,6 +27,8 @@ pub struct ModelQuad {
     pub cull: u8,
     pub shade: u8,
     pub normal: u8,
+    /// Lies on the boundary of the block, so the cells in front light it.
+    pub flush: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,7 +36,6 @@ pub struct Model {
     start: u32,
     len: u32,
     pub ambient_occlusion: bool,
-    pub translucent: bool,
     pub particle: u16,
 }
 
@@ -81,8 +84,11 @@ impl ModelSet {
                 let base = set.slots.len() as u32;
                 let mut any = false;
                 for code in 0..model_state::code_count(kind) {
-                    let model = model_state::model_state(state, code as u8)
-                        .and_then(|(file, key)| builder.model(&mut set, read, state, file, key));
+                    let model =
+                        model_state::model_state(state, code as u8).and_then(|(file, key)| {
+                            let turns = if kind == Dynamic::Turned { code } else { 0 };
+                            builder.model(&mut set, read, state, (file, key, turns as u32))
+                        });
                     any |= model.is_some();
                     set.slots.push(model.unwrap_or(NO_MODEL));
                 }
@@ -116,7 +122,8 @@ impl ModelSet {
         let kind = self.kind(state)?;
         let code = match kind {
             Dynamic::Static => 0,
-            Dynamic::Fire => {
+            Dynamic::Turned => variant_choice(pos, 4) as u8,
+            Dynamic::Fire if model_state::fire_exposed(&at) => {
                 model_state::code(kind, state, at)
                     | model_state::fire_variant(pos[0], pos[1], pos[2])
             }
@@ -165,10 +172,9 @@ impl ModelSet {
             else {
                 continue;
             };
-            let at = |c: [u16; 3]| {
-                c.map(|v| (f32::from(v) - MODEL_BIAS as f32) / (UNITS_PER_STEP * 16.0))
-            };
-            quads.push(mako_assets::HeldQuad {
+            let at = |c: [u16; 3]| c.map(|v| model_position::decode(u32::from(v)));
+            let quad = mako_assets::HeldQuad {
+                atlas: None,
                 corners: quad.corners.map(at),
                 uv: quad.uvs.map(|[u, v]| {
                     let scale = icon[2] / (UV_STEPS * 16.0);
@@ -179,12 +185,14 @@ impl ModelSet {
                 }),
                 normal: NORMALS[usize::from(quad.normal).min(5)],
                 tint: mako_assets::TINT_NONE,
-            });
+            };
+            // Faces of blocks are listed the other way around than those of entities.
+            quads.push(quad.flipped());
         }
         mako_assets::HeldModel {
             quads,
             block: true,
-            frame_turned: false,
+            builtin: mako_assets::Builtin::None,
             third_person: mako_assets::ItemDisplay::default(),
             first_person: mako_assets::ItemDisplay::default(),
             head: mako_assets::ItemDisplay::default(),
@@ -210,7 +218,8 @@ impl ModelSet {
 
 struct Builder {
     states: HashMap<String, Option<Blockstate>>,
-    baked: HashMap<(String, String), Option<u32>>,
+    /// By block state file, variant and extra quarter turns.
+    baked: HashMap<(String, String, u32), Option<u32>>,
     tiles: HashMap<String, Option<u16>>,
     json_cache: ModelJsonCache,
 }
@@ -221,14 +230,12 @@ impl Builder {
         set: &mut ModelSet,
         read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
         state: BlockState,
-        file: String,
-        key: String,
+        cache_key: (String, String, u32),
     ) -> Option<u32> {
-        let cache_key = (file, key);
         if let Some(found) = self.baked.get(&cache_key) {
             return *found;
         }
-        let made = self.bake(set, read, state, &cache_key.0, &cache_key.1);
+        let made = self.bake(set, read, state, &cache_key);
         self.baked.insert(cache_key, made);
         made
     }
@@ -238,8 +245,7 @@ impl Builder {
         set: &mut ModelSet,
         read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
         state: BlockState,
-        file: &str,
-        key: &str,
+        (file, key, turns): &(String, String, u32),
     ) -> Option<u32> {
         let blockstate = self
             .states
@@ -256,19 +262,24 @@ impl Builder {
             log::warn!("block model: {file} has no variant {key}");
             return None;
         };
-        let Some(baked) = bake_cached(read, variant, &mut self.json_cache) else {
+        let mut variant = variant.clone();
+        variant.y = (variant.y + 90 * turns) % 360;
+        let Some(baked) = bake_cached(read, &variant, &mut self.json_cache) else {
             log::warn!("block model: cannot bake {file} {key}");
             return None;
         };
         let id = state.id();
         let start = set.quads.len() as u32;
-        for quad in &baked.quads {
+        let mut quads: Vec<_> = baked.quads.iter().collect();
+        quads.sort_by_key(|quad| (quad.cull.map_or(usize::MAX, Dir::client_order), quad.order));
+        for quad in quads {
             let Some(tile) = self.tile(set, &quad.texture) else {
                 continue;
             };
+            let ordered = vanilla_order(quad);
             set.quads.push(ModelQuad {
-                corners: quad.positions.map(|p| p.map(quantise_position)),
-                uvs: quad.uvs.map(|uv| uv.map(quantise_uv)),
+                corners: ordered.corners.map(|p| p.map(model_position::encode)),
+                uvs: ordered.uvs.map(|uv| uv.map(quantise_uv)),
                 tile,
                 tint: if quad.tint_index >= 0 {
                     model_state::model_tint(id)
@@ -277,11 +288,12 @@ impl Builder {
                 },
                 cull: quad.cull.map_or(NO_CULL, |d| d.index() as u8),
                 shade: if quad.shade {
-                    quad.normal.index() as u8
+                    quad.side.index() as u8
                 } else {
                     MODEL_NO_SHADE as u8
                 },
-                normal: quad.normal.index() as u8,
+                normal: ordered.normal as u8,
+                flush: is_flush(&quad.positions, ordered.normal),
             });
         }
         let particle = baked
@@ -294,7 +306,6 @@ impl Builder {
             start,
             len: set.quads.len() as u32 - start,
             ambient_occlusion: baked.ambient_occlusion,
-            translucent: model_state::is_translucent_model(id),
             particle,
         });
         Some(index)
@@ -307,7 +318,7 @@ impl Builder {
         let tables = render_tables();
         let id = tables.texture_id(name).or_else(|| {
             let index = set.first_extra_tile + set.textures.len();
-            if index >= MAX_TILES {
+            if index >= UNMIPPED_TILES as usize {
                 log::warn!("block model: no tile left for {name}");
                 return None;
             }
@@ -319,9 +330,17 @@ impl Builder {
     }
 }
 
-fn quantise_position(units: f32) -> u16 {
-    let steps = (units * UNITS_PER_STEP).round() + MODEL_BIAS as f32;
-    steps.clamp(0.0, f32::from(u16::MAX)) as u16
+/// Whether the quad lies on the block's boundary, within the tolerance of the real client.
+fn is_flush(positions: &[[f32; 3]; 4], face: usize) -> bool {
+    let axis = FACE_NORMAL_AXIS[face];
+    let limit = 16.0 * 1e-4;
+    positions.iter().all(|p| {
+        if POSITIVE_FACES[face] {
+            p[axis] > 16.0 - limit
+        } else {
+            p[axis] < limit
+        }
+    })
 }
 
 pub(crate) fn quantise_uv(value: f32) -> u8 {
@@ -357,6 +376,22 @@ pub fn install_from_jar(jar: &mut VersionJar) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vertex::MODEL_BIAS;
+
+    #[test]
+    fn only_quads_on_the_block_boundary_are_flush() {
+        let level = |y: f32| {
+            [
+                [0.0, y, 0.0],
+                [0.0, y, 16.0],
+                [16.0, y, 16.0],
+                [16.0, y, 0.0],
+            ]
+        };
+        assert!(is_flush(&level(16.0), 0) && !is_flush(&level(16.0), 1));
+        assert!(is_flush(&level(0.0), 1) && !is_flush(&level(0.01), 1));
+        assert!(!is_flush(&level(15.99), 0));
+    }
 
     const TORCH_STATE: &str = r#"{"variants": {
         "facing=up": {"model": "torch_up"},
@@ -405,7 +440,6 @@ mod tests {
         let set = build();
         let model = set.model(BlockState::new(50, 5), 0).unwrap();
         assert!(model.ambient_occlusion);
-        assert!(!model.translucent);
         let quads = set.quads(model);
         assert_eq!(quads.len(), 2);
         let tables = render_tables();
@@ -533,15 +567,15 @@ mod tests {
         for name in set.extra_textures() {
             assert!(atlas.tiles.contains_key(name), "{name}");
         }
-        assert!(set.first_extra_tile() + set.extra_textures().len() < MAX_TILES);
+        assert!(set.first_extra_tile() + set.extra_textures().len() < UNMIPPED_TILES as usize);
     }
 
     #[test]
     fn positions_are_quantised_with_the_bias() {
-        assert_eq!(quantise_position(0.0), MODEL_BIAS as u16);
-        assert_eq!(quantise_position(16.0), MODEL_BIAS as u16 + 128);
-        assert_eq!(quantise_position(-1.0), MODEL_BIAS as u16 - 8);
-        assert_eq!(quantise_position(0.0625), MODEL_BIAS as u16 + 1);
+        assert_eq!(model_position::encode(0.0), MODEL_BIAS as u16);
+        assert_eq!(model_position::encode(16.0), MODEL_BIAS as u16 + 128);
+        assert_eq!(model_position::encode(-1.0), MODEL_BIAS as u16 - 8);
+        assert_eq!(model_position::encode(0.0625), MODEL_BIAS as u16 + 1);
         assert_eq!(quantise_uv(16.0), 64);
         assert_eq!(quantise_uv(7.25), 29);
     }

@@ -56,6 +56,7 @@ const ITEM_DYE: u16 = 351;
 const ITEM_BONE: u16 = 352;
 const ITEM_SADDLE: u16 = 329;
 const ITEM_SHEARS: u16 = 359;
+const MOOSHROOM_HEIGHT: f32 = 1.3;
 const ITEM_LEAD: u16 = 420;
 const SHEARS_DURABILITY: i16 = 237;
 const SHEARS_WEAR_BLOCKS: &[u16] = &[18, 30, 31, 35, 106, 132, 161];
@@ -227,11 +228,25 @@ pub enum ClickAction {
     },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ClickParticle {
-    Hit { block: [i32; 3], face: u8 },
-    Broke { block: [i32; 3], state: BlockState },
-    ItemCrack { item: u16, damage: i16, count: u8 },
+    Hit {
+        block: [i32; 3],
+        face: u8,
+    },
+    Broke {
+        block: [i32; 3],
+        state: BlockState,
+    },
+    ItemCrack {
+        item: u16,
+        damage: i16,
+        count: u8,
+    },
+    /// The puff of a mooshroom that loses its mushrooms.
+    Sheared {
+        at: [f64; 3],
+    },
 }
 
 const USE_CRACKS: u8 = 5;
@@ -923,6 +938,9 @@ impl Clicker {
             Some(ITEM_SHEARS) if kind == MOB_SHEEP => self.shear_sheep(world, entity, env),
             Some(ITEM_SADDLE) if kind == MOB_PIG => self.saddle_pig(world, id, entity, env),
             Some(ITEM_SHEARS) if kind == MOB_MOOSHROOM && entity.meta_int(AGE_META) >= 0 => {
+                let [x, y, z] = entity.smooth.pos;
+                let at = [x, y + f64::from(MOOSHROOM_HEIGHT / 2.0), z];
+                self.particles.push(ClickParticle::Sheared { at });
                 world.entities.remove(id);
                 true
             }
@@ -1986,6 +2004,7 @@ pub(crate) fn trace_any_block_hit(
     trace_any_block_point(world, from, to, scratch).is_some()
 }
 
+/// Where a line first meets a block. Liquids do not count.
 pub fn trace_any_block_point(
     world: &World,
     from: Point,

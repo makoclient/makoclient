@@ -29,13 +29,11 @@ const OPEN_STEP: f32 = 0.1;
 const IDLE_TURN: f32 = 0.02;
 const TURN_EASE: f32 = 0.4;
 const FLIP_CHANCE: i32 = 40;
+/// Below this the pages turn all the time.
+const WIDE: f32 = 0.5;
 const FLIP_PULL: f32 = 0.4;
 const FLIP_LIMIT: f32 = 0.2;
 const FLIP_DAMPING: f32 = 0.9;
-const PAGE_SHIFT_LEFT: f32 = 0.25;
-const PAGE_SHIFT_RIGHT: f32 = 0.75;
-const PAGE_RANGE: f32 = 1.6;
-const PAGE_LAG: f32 = 0.3;
 const MAX_TRIES: usize = 16;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -55,10 +53,6 @@ fn wrap(angle: f32) -> f32 {
     (angle + PI).rem_euclid(TAU) - PI
 }
 
-fn page(value: f32) -> f32 {
-    ((value - value.floor()) * PAGE_RANGE - PAGE_LAG).clamp(0.0, 1.0)
-}
-
 impl Book {
     fn tick(&mut self, centre: [f32; 3], reader: Option<[f32; 3]>, random: &mut JavaRandom) {
         self.open_before = self.open;
@@ -68,7 +62,7 @@ impl Book {
             Some(at) => {
                 self.target = (at[2] - centre[2]).atan2(at[0] - centre[0]);
                 self.open += OPEN_STEP;
-                if random.next_int(FLIP_CHANCE) == 0 {
+                if self.open < WIDE || random.next_int(FLIP_CHANCE) == 0 {
                     let before = self.flip_target;
                     for _ in 0..MAX_TRIES {
                         self.flip_target += (random.next_int(4) - random.next_int(4)) as f32;
@@ -166,15 +160,7 @@ impl TableBooks {
         let open = book.open_before + (book.open - book.open_before) * partial;
         let flip = book.flip_before + (book.flip - book.flip_before) * partial;
         let yaw = book.yaw_before + wrap(book.yaw - book.yaw_before) * partial;
-        Some((
-            yaw,
-            BookPose {
-                open,
-                flip_left: page(flip + PAGE_SHIFT_LEFT),
-                flip_right: page(flip + PAGE_SHIFT_RIGHT),
-                time: self.ticks(),
-            },
-        ))
+        Some((yaw, BookPose::new(open, flip, self.ticks())))
     }
 }
 
@@ -230,13 +216,9 @@ mod tests {
     }
 
     #[test]
-    fn angles_wrap_into_one_turn_and_pages_stay_in_range() {
+    fn angles_wrap_into_one_turn() {
         assert!((wrap(3.0 * PI) - -PI).abs() < 1e-5 || (wrap(3.0 * PI) - PI).abs() < 1e-5);
         assert!((wrap(0.5) - 0.5).abs() < 1e-6);
-        for i in -50..50 {
-            let value = page(i as f32 * 0.173);
-            assert!((0.0..=1.0).contains(&value));
-        }
     }
 
     #[test]

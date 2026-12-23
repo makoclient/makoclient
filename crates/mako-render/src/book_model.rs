@@ -3,13 +3,12 @@ use mako_assets::MobTexture;
 
 use crate::entities::EntityMesh;
 use crate::mob_model::texture_origin;
-use crate::player_model::{PIXEL, PartKind, SkinBox, box_faces, inventory_light};
+use crate::player_model::{PIXEL, PartKind, SkinBox, box_faces_v774, inventory_light};
 
 const BOOK_DEPTH: f32 = 50.0;
 const SPREAD_BASE: f32 = 1.25;
 const SPREAD_WOBBLE: f32 = 0.1;
 const SPREAD_RATE: f32 = 0.02;
-const SHEET_THICKNESS: f32 = 0.02;
 const OPEN_SHIFT: Vec3 = Vec3::new(0.2, 0.1, 0.25);
 const OPEN_TURN: f32 = 90.0;
 /// The 1.21.11 screen's pose was fitted, every value free, to the real client's frames of the open
@@ -23,9 +22,14 @@ const SCREEN_AMBIENT: f32 = 0.4;
 const SCREEN_DIFFUSE: f32 = 0.87;
 const SCREEN_LIGHT: Vec3 = Vec3::new(0.0, -0.5, 0.866);
 const TEXEL_INSET: f32 = 0.005;
+const SHEET_THICKNESS: f32 = 0.02;
 const SCREEN_STRIPS: usize = 5;
 const LOOK_DOWN: f32 = 25.0;
 const UNIT: f32 = 16.0;
+const PAGE_SHIFT_LEFT: f32 = 0.25;
+const PAGE_SHIFT_RIGHT: f32 = 0.75;
+const PAGE_RANGE: f32 = 1.6;
+const PAGE_LAG: f32 = 0.3;
 const TABLE_TOP: f32 = 0.75;
 const TABLE_BOB_LIFT: f32 = 0.1;
 const TABLE_BOB_RATE: f32 = 0.1;
@@ -38,6 +42,22 @@ pub struct BookPose {
     pub flip_left: f32,
     pub flip_right: f32,
     pub time: f32,
+}
+
+fn page(value: f32) -> f32 {
+    ((value - value.floor()) * PAGE_RANGE - PAGE_LAG).clamp(0.0, 1.0)
+}
+
+impl BookPose {
+    /// `flip`: how many pages have been turned.
+    pub fn new(open: f32, flip: f32, time: f32) -> Self {
+        Self {
+            open,
+            flip_left: page(flip + PAGE_SHIFT_LEFT),
+            flip_right: page(flip + PAGE_SHIFT_RIGHT),
+            time,
+        }
+    }
 }
 
 fn book_box(uv: [f32; 2], origin: [f32; 3], size: [f32; 3]) -> SkinBox {
@@ -82,7 +102,7 @@ pub fn gui_book_faces(
         * Mat4::from_rotation_y((-OPEN_TURN * open).to_radians())
         * Mat4::from_rotation_x(std::f32::consts::PI);
     for (b, m) in book_parts(base, pose, &SCREEN_JOINT) {
-        for face in box_faces(&b) {
+        for face in box_faces_v774(&b) {
             let normal = m.transform_vector3(face.normal).normalize_or_zero();
             if normal.z <= 0.0 {
                 continue;
@@ -145,9 +165,49 @@ impl EntityMesh {
     }
 
     fn book_boxes(&mut self, base: Mat4, pose: &BookPose, light: Mat3) {
+        let open = pose.open.clamp(0.0, 1.0);
+        let spread = ((pose.time * SPREAD_RATE).sin() * SPREAD_WOBBLE + SPREAD_BASE) * open;
+        let turned = |x: f32, z: f32, angle: f32| {
+            base * Mat4::from_translation(Vec3::new(x, 0.0, z) / UNIT)
+                * Mat4::from_rotation_y(angle)
+        };
+        let page = |angle: f32| turned(spread.sin(), 0.0, angle);
         let origin = texture_origin(MobTexture::EnchantBook);
-        for (b, m) in &book_parts(base, pose, &ENTITY_JOINT) {
-            self.skin_box(b, *m, light, origin, [1.0; 4], [1.0, 0.0]);
+        let white = [1.0; 4];
+        let extra = [1.0, 0.0];
+        let pi = std::f32::consts::PI;
+        let parts: [(SkinBox, Mat4); 7] = [
+            (
+                book_box([0.0, 0.0], [-6.0, -5.0, 0.0], [6.0, 10.0, 0.0]),
+                turned(0.0, -1.0, pi + spread),
+            ),
+            (
+                book_box([16.0, 0.0], [0.0, -5.0, 0.0], [6.0, 10.0, 0.0]),
+                turned(0.0, 1.0, -spread),
+            ),
+            (
+                book_box([12.0, 0.0], [-1.0, -5.0, 0.0], [2.0, 10.0, 0.0]),
+                turned(0.0, 0.0, pi / 2.0),
+            ),
+            (
+                book_box([0.0, 10.0], [0.0, -4.0, -0.99], [5.0, 8.0, 1.0]),
+                page(spread),
+            ),
+            (
+                book_box([12.0, 10.0], [0.0, -4.0, -0.01], [5.0, 8.0, 1.0]),
+                page(-spread),
+            ),
+            (
+                book_box([24.0, 10.0], [0.0, -4.0, 0.0], [5.0, 8.0, 0.0]),
+                page(spread - spread * 2.0 * pose.flip_left.clamp(0.0, 1.0)),
+            ),
+            (
+                book_box([24.0, 10.0], [0.0, -4.0, 0.0], [5.0, 8.0, 0.0]),
+                page(spread - spread * 2.0 * pose.flip_right.clamp(0.0, 1.0)),
+            ),
+        ];
+        for (b, m) in &parts {
+            self.skin_box(b, *m, light, origin, white, extra);
         }
     }
 }
@@ -173,7 +233,7 @@ pub fn book_quads(base: Mat4, pose: &BookPose) -> impl Iterator<Item = BookQuad>
     book_parts(base, pose, &WORLD_JOINT)
         .into_iter()
         .flat_map(|(b, m)| {
-            box_faces(&b).into_iter().map(move |face| BookQuad {
+            box_faces_v774(&b).into_iter().map(move |face| BookQuad {
                 corners: face.corners.map(|c| m.transform_point3(c / UNIT)),
                 uv: face.uv,
             })
@@ -188,17 +248,12 @@ struct Joint {
     left_pages: f32,
 }
 
-const ENTITY_JOINT: Joint = Joint {
-    cover_gap: 0.0,
-    spine_turn: 0.0,
-    left_pages: -1.0,
-};
-
 /// The 1.21.11 world's books: both page blocks lie on their covers, as the real frames show
 /// them.
 const WORLD_JOINT: Joint = Joint {
+    cover_gap: 0.0,
+    spine_turn: 0.0,
     left_pages: 1.0,
-    ..ENTITY_JOINT
 };
 
 /// Measured on the 1.21.11 enchanting screen: a closed book is as thick as its pages, with
@@ -282,6 +337,15 @@ mod tests {
         let batch = &mesh.batches[Layer::Model as usize];
         assert_eq!(batch.index_count(), 7 * 6 * 6);
         assert_eq!(batch.vertices.len(), 7 * 6 * 4);
+    }
+
+    #[test]
+    fn pages_stay_in_range() {
+        for i in -50..50 {
+            let pose = BookPose::new(1.0, i as f32 * 0.173, 0.0);
+            assert!((0.0..=1.0).contains(&pose.flip_left));
+            assert!((0.0..=1.0).contains(&pose.flip_right));
+        }
     }
 
     #[test]

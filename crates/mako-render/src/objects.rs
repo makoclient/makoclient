@@ -1,30 +1,13 @@
-use std::f32::consts::PI;
-
-use glam::{Mat3, Mat4, Vec3};
+use glam::{Mat4, Vec3};
 use mako_assets::MobTexture;
 
-use crate::entities::{
-    Armour, EntityMesh, FrameContent, HeadItem, HeldItem, Layer, MAP_PIXELS, head_item_matrix,
-    sheet_uv,
-};
-use crate::mob_model::{cube_box, texture_origin};
-use crate::mob_parts::{ARMOR_STAND, BOAT, MINECART, Part};
-use crate::player_model::{
-    ARMOUR_SLOTS, Joint, PartKind, PlayerPose, display_matrix, hand_matrix, root_matrix,
-};
-use mako_physics::{copy_offsets, orb_color, stack_copies};
-use mako_world::SkinModel;
+use crate::entities::{EntityMesh, HeldItem, Layer, sheet_uv};
+use crate::mob_model::texture_origin;
+use mako_physics::{copy_offsets, stack_copies};
 
-const HURT_TINT: f32 = 0.3;
-const ITEM_LIFT: f32 = 0.25;
 const FLAT_ITEM_SIZE: f32 = 0.5;
 const BLOCK_ITEM_SIZE: f32 = 0.25;
 const RESTING_LIFT: f32 = 0.02;
-const ORB_SIZE: f32 = 0.3;
-const ORB_LIFT: f32 = 0.1;
-const LEASH_SEGMENTS: usize = 24;
-const LINE_SEGMENTS: usize = 16;
-const ARROW_SCALE: f32 = 0.05625;
 const GUARDIAN_BEAM_RADIUS: f32 = 0.282;
 const GUARDIAN_BEAM_TILES: f32 = 2.5;
 const GUARDIAN_BEAM_SEGMENTS: usize = 64;
@@ -75,12 +58,7 @@ pub const PAINTING_ART: [PaintingArt; 26] = [
     art(64, 48, 192, 112),
 ];
 
-const PAINTING_BACK: (f32, f32) = (200.0, 8.0);
-const PAINTING_HALF_DEPTH: f32 = 1.0 / 32.0;
 const HANGING_OFFSET: f32 = 0.46875;
-const FRAME_BAR: f32 = 1.0 / 16.0;
-const FRAME_SIZE: f32 = 0.75;
-const MAP_FRAME_BACK: f32 = 14.0 / 16.0;
 
 pub fn facing(direction: u8) -> Vec3 {
     match direction & 3 {
@@ -107,16 +85,15 @@ pub fn xp_icon(count: i16) -> u8 {
     }
 }
 
-pub fn tnt_swell(fuse: f32) -> f32 {
-    let f = (1.0 - (fuse + 1.0) / 100.0).clamp(0.0, 1.0);
+/// `left`: ticks on the fuse, with the one that is running out.
+pub fn tnt_swell(left: f32) -> f32 {
+    let f = (1.0 - left / 10.0).clamp(0.0, 1.0);
     1.0 + f * f * f * f * 0.3
 }
 
-pub fn tnt_flash(fuse: f32) -> f32 {
-    if (fuse / 5.0).floor() as i32 % 2 != 0 {
-        return 0.0;
-    }
-    ((1.0 - (fuse + 1.0) / 100.0) * 0.8).clamp(0.0, 1.0)
+/// How much white the block flashes with. `timer`: whole ticks on the fuse.
+pub fn tnt_flash(timer: f32) -> f32 {
+    f32::from(u8::from(timer.max(0.0) as i32 / 5 % 2 == 0))
 }
 
 pub fn painting_center(block: Vec3, art: &PaintingArt, direction: u8) -> Vec3 {
@@ -135,19 +112,6 @@ pub fn painting_center(block: Vec3, art: &PaintingArt, direction: u8) -> Vec3 {
     block + Vec3::splat(0.5) - f * HANGING_OFFSET + r * lateral + Vec3::Y * lift
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StandInstance {
-    pub position: Vec3,
-    pub yaw: f32,
-    pub pose: [[f32; 3]; 6],
-    pub small: bool,
-    pub arms: bool,
-    pub base: bool,
-    pub visible: bool,
-    pub armour: [Option<Armour>; ARMOUR_SLOTS],
-    pub hurt: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct CartTilt {
     pub yaw: f32,
@@ -160,25 +124,6 @@ pub fn wobble_degrees(hit: f32, damage: f32, direction: i32) -> f32 {
         return 0.0;
     }
     hit.sin() * hit * damage.max(0.0) / 10.0 * direction.signum() as f32
-}
-
-pub fn arrow_direction(yaw: f32, pitch: f32) -> Vec3 {
-    let (sy, cy) = yaw.to_radians().sin_cos();
-    let (sp, cp) = pitch.to_radians().sin_cos();
-    Vec3::new(sy * cp, sp, cy * cp)
-}
-
-pub fn leash_points(from: Vec3, to: Vec3, segments: usize) -> impl Iterator<Item = Vec3> {
-    let sag = 0.15 + from.distance(to) * 0.04;
-    (0..=segments).map(move |i| {
-        let t = i as f32 / segments as f32;
-        let hang = 1.0 - (2.0 * t - 1.0) * (2.0 * t - 1.0);
-        from.lerp(to, t) - Vec3::Y * (hang * sag)
-    })
-}
-
-fn radians(angles: [f32; 3]) -> Vec3 {
-    Vec3::from(angles) * (PI / 180.0)
 }
 
 const FIRE_WIDTH: f32 = 1.4;
@@ -223,281 +168,6 @@ impl EntityMesh {
         self.quad(Layer::Model, corners, uv, color, extra);
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn oriented_box(
-        &mut self,
-        center: Vec3,
-        r: Vec3,
-        u: Vec3,
-        f: Vec3,
-        half: Vec3,
-        origin: (u32, u32),
-        spot: (f32, f32),
-        color: [f32; 4],
-        extra: [f32; 2],
-    ) {
-        let rect = [spot.0, spot.1, spot.0 + 1.0, spot.1 + 1.0];
-        let lamp = self.lamp_rgb();
-        let tint = |shade: f32| {
-            [
-                color[0] * shade * lamp[0],
-                color[1] * shade * lamp[1],
-                color[2] * shade * lamp[2],
-                color[3],
-            ]
-        };
-        self.front_quad(
-            center + f * half.z,
-            r,
-            u,
-            (half.x, half.y),
-            origin,
-            rect,
-            tint(0.8),
-            extra,
-        );
-        self.front_quad(
-            center - f * half.z,
-            -r,
-            u,
-            (half.x, half.y),
-            origin,
-            rect,
-            tint(0.8),
-            extra,
-        );
-        self.front_quad(
-            center + r * half.x,
-            -f,
-            u,
-            (half.z, half.y),
-            origin,
-            rect,
-            tint(0.6),
-            extra,
-        );
-        self.front_quad(
-            center - r * half.x,
-            f,
-            u,
-            (half.z, half.y),
-            origin,
-            rect,
-            tint(0.6),
-            extra,
-        );
-        self.front_quad(
-            center + u * half.y,
-            r,
-            -f,
-            (half.x, half.z),
-            origin,
-            rect,
-            tint(1.0),
-            extra,
-        );
-        self.front_quad(
-            center - u * half.y,
-            r,
-            f,
-            (half.x, half.z),
-            origin,
-            rect,
-            tint(0.5),
-            extra,
-        );
-    }
-
-    pub fn painting(&mut self, block: Vec3, motive: u8, direction: u8, lamp: [f32; 3]) {
-        let Some(art) = PAINTING_ART.get(usize::from(motive)) else {
-            return;
-        };
-        let f = facing(direction);
-        let r = (-f).cross(Vec3::Y);
-        let center = painting_center(block, art, direction);
-        let (w, h) = (art.width as f32 / 16.0, art.height as f32 / 16.0);
-        let sheet = texture_origin(MobTexture::Paintings);
-        let paint = [
-            art.x as f32,
-            art.y as f32,
-            (art.x + art.width) as f32,
-            (art.y + art.height) as f32,
-        ];
-        let before = self.lamp_rgb();
-        self.set_lamp(lamp);
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        self.front_quad(
-            center + f * (PAINTING_HALF_DEPTH + 0.002),
-            r,
-            Vec3::Y,
-            (w / 2.0, h / 2.0),
-            sheet,
-            paint,
-            color,
-            [1.0, 0.0],
-        );
-        self.oriented_box(
-            center,
-            r,
-            Vec3::Y,
-            f,
-            Vec3::new(w / 2.0, h / 2.0, PAINTING_HALF_DEPTH),
-            sheet,
-            PAINTING_BACK,
-            [1.0; 4],
-            [1.0, 0.0],
-        );
-        self.set_lamp(before);
-    }
-
-    pub fn item_frame(
-        &mut self,
-        block: Vec3,
-        direction: u8,
-        content: FrameContent<'_>,
-        rotation: u8,
-        lamp: [f32; 3],
-    ) {
-        let f = facing(direction);
-        let r = (-f).cross(Vec3::Y);
-        let center = block + Vec3::splat(0.5) - f * HANGING_OFFSET;
-        let before = self.lamp_rgb();
-        self.set_lamp(lamp);
-        let planks = texture_origin(MobTexture::Planks);
-        let back = texture_origin(MobTexture::ItemFrameBack);
-        let framed_map = matches!(content, FrameContent::Map(_));
-        let (half, back_half, back_rect, back_lift, bar_lift) = if framed_map {
-            (
-                0.5,
-                MAP_FRAME_BACK / 2.0,
-                [1.0, 1.0, 15.0, 15.0],
-                PAINTING_HALF_DEPTH * 0.95,
-                0.0,
-            )
-        } else {
-            (
-                FRAME_SIZE / 2.0,
-                FRAME_SIZE / 2.0,
-                [0.0, 0.0, 16.0, 16.0],
-                PAINTING_HALF_DEPTH * 0.5,
-                PAINTING_HALF_DEPTH,
-            )
-        };
-        self.front_quad(
-            center + f * back_lift,
-            r,
-            Vec3::Y,
-            (back_half, back_half),
-            back,
-            back_rect,
-            [lamp[0], lamp[1], lamp[2], 1.0],
-            [1.0, 0.0],
-        );
-        let depth = Vec3::new(0.0, 0.0, PAINTING_HALF_DEPTH);
-        let bars: [(Vec3, (f32, f32)); 4] = [
-            (Vec3::Y * (half - FRAME_BAR / 2.0), (half, FRAME_BAR / 2.0)),
-            (
-                Vec3::NEG_Y * (half - FRAME_BAR / 2.0),
-                (half, FRAME_BAR / 2.0),
-            ),
-            (Vec3::X * (half - FRAME_BAR / 2.0), (FRAME_BAR / 2.0, half)),
-            (
-                Vec3::NEG_X * (half - FRAME_BAR / 2.0),
-                (FRAME_BAR / 2.0, half),
-            ),
-        ];
-        for (offset, size) in bars {
-            let c = center + r * offset.x + Vec3::Y * offset.y + f * bar_lift;
-            self.oriented_box(
-                c,
-                r,
-                Vec3::Y,
-                f,
-                Vec3::new(size.0, size.1, depth.z),
-                planks,
-                (4.0, 4.0),
-                [1.0; 4],
-                [1.0, 0.0],
-            );
-        }
-        self.set_lamp(before);
-        match content {
-            FrameContent::Map(Some(map)) => {
-                let turn = Mat4::from_rotation_z(-f32::from(rotation & 3) * PI / 2.0);
-                let basis = Mat4::from_cols(
-                    r.extend(0.0),
-                    Vec3::Y.extend(0.0),
-                    f.extend(0.0),
-                    (center + f * 0.05).extend(1.0),
-                );
-                let size = MAP_PIXELS as f32;
-                let m = basis
-                    * turn
-                    * Mat4::from_scale(Vec3::splat(1.0 / size))
-                    * Mat4::from_translation(Vec3::new(-size / 2.0, -size / 2.0, 0.0));
-                self.framed_map_card(m, map, lamp);
-            }
-            FrameContent::Item(held) => {
-                let spin = Mat4::from_rotation_z(-(f32::from(rotation & 7)) * PI / 4.0);
-                let basis = Mat4::from_cols(
-                    r.extend(0.0),
-                    Vec3::Y.extend(0.0),
-                    f.extend(0.0),
-                    (center + f * 0.07).extend(1.0),
-                );
-                let front = if held.model.frame_turned {
-                    Mat4::from_rotation_y(PI)
-                } else {
-                    Mat4::IDENTITY
-                };
-                let m = basis
-                    * spin
-                    * front
-                    * Mat4::from_scale(Vec3::splat(0.5))
-                    * Mat4::from_translation(Vec3::splat(-0.5));
-                self.held_lit(m, held, lamp, 0.0);
-            }
-            FrameContent::Map(None) | FrameContent::Empty => {}
-        }
-    }
-
-    pub fn xp_orb(
-        &mut self,
-        center: Vec3,
-        count: i16,
-        age: f32,
-        right: Vec3,
-        up: Vec3,
-        lamp: [f32; 3],
-    ) {
-        let icon = u32::from(xp_icon(count));
-        let (col, row) = (icon % 4, icon / 4);
-        let origin = texture_origin(MobTexture::ExperienceOrb);
-        let rect = [
-            (col * 16) as f32,
-            (row * 16) as f32,
-            (col * 16 + 16) as f32,
-            (row * 16 + 16) as f32,
-        ];
-        let [red, green, blue] = orb_color(age).map(|channel| f32::from(channel) / 255.0);
-        let lit = [
-            red * lamp[0].max(0.75),
-            green * lamp[1].max(0.75),
-            blue * lamp[2].max(0.75),
-            1.0,
-        ];
-        self.front_quad(
-            center + Vec3::Y * (ORB_LIFT + ORB_SIZE * 0.25),
-            right,
-            up,
-            (ORB_SIZE / 2.0, ORB_SIZE / 2.0),
-            origin,
-            rect,
-            lit,
-            [1.0, 0.0],
-        );
-    }
-
     pub fn block_cube(
         &mut self,
         base: Vec3,
@@ -512,34 +182,6 @@ impl EntityMesh {
         self.held_lit(m, held, lamp, -flash);
     }
 
-    pub fn item_entity(
-        &mut self,
-        base: Vec3,
-        spin: f32,
-        bob: f32,
-        count: u8,
-        held: &HeldItem<'_>,
-        lamp: [f32; 3],
-    ) {
-        let flat = !held.model.block;
-        let size = if flat {
-            FLAT_ITEM_SIZE
-        } else {
-            BLOCK_ITEM_SIZE
-        };
-        let copies = stack_copies(count);
-        let offsets = copy_offsets(copies, flat);
-        let turned = Mat4::from_translation(base + Vec3::Y * (ITEM_LIFT + bob))
-            * Mat4::from_rotation_y(spin);
-        for offset in offsets.iter().take(copies) {
-            let m = turned
-                * Mat4::from_translation(Vec3::from(*offset))
-                * Mat4::from_scale(Vec3::splat(size))
-                * Mat4::from_translation(Vec3::splat(-0.5));
-            self.held_lit(m, held, lamp, 0.0);
-        }
-    }
-
     pub fn item_entity_facing(
         &mut self,
         base: Vec3,
@@ -548,7 +190,7 @@ impl EntityMesh {
         basis: (Vec3, Vec3, Vec3),
         lamp: [f32; 3],
     ) {
-        let center = base + Vec3::Y * (ITEM_LIFT + bob);
+        let center = base + Vec3::Y * (crate::object_hung::ITEM_LIFT + bob);
         self.sprite(center, held, FLAT_ITEM_SIZE, basis, lamp);
     }
 
@@ -616,27 +258,6 @@ impl EntityMesh {
         );
     }
 
-    pub fn leash(&mut self, from: Vec3, to: Vec3, toward: Vec3, lamp: [f32; 3]) {
-        let points: Vec<Vec3> = leash_points(from, to, LEASH_SEGMENTS).collect();
-        for (i, pair) in points.windows(2).enumerate() {
-            let shade = if i % 2 == 0 { 1.0 } else { 0.7 };
-            let color = [
-                0.5 * shade * lamp[0],
-                0.4 * shade * lamp[1],
-                0.3 * shade * lamp[2],
-                1.0,
-            ];
-            self.ribbon(pair[0], pair[1], 0.012, toward, color);
-        }
-    }
-
-    pub fn fishing_line(&mut self, from: Vec3, to: Vec3, toward: Vec3) {
-        let points: Vec<Vec3> = leash_points(from, to, LINE_SEGMENTS).collect();
-        for pair in points.windows(2) {
-            self.ribbon(pair[0], pair[1], 0.006, toward, [0.0, 0.0, 0.0, 1.0]);
-        }
-    }
-
     pub fn guardian_beam(&mut self, from: Vec3, to: Vec3, progress: f32, time: f32) {
         let axis = to - from;
         let length = axis.length();
@@ -696,65 +317,6 @@ impl EntityMesh {
         }
     }
 
-    pub fn leash_knot(&mut self, center: Vec3, lamp: [f32; 3]) {
-        let origin = texture_origin(MobTexture::LeashKnot);
-        let m = Mat4::from_translation(center + Vec3::Y * 0.25)
-            * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        let cube = crate::mob_parts::c([0.0, 0.0], [-3.0, -8.0, -3.0], [6.0, 8.0, 6.0]);
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        self.skin_box(
-            &cube_box(&cube),
-            m,
-            Mat3::IDENTITY,
-            origin,
-            color,
-            [1.0, 0.0],
-        );
-    }
-
-    pub fn arrow(&mut self, center: Vec3, direction: Vec3, lamp: [f32; 3]) {
-        let f = direction.normalize_or_zero();
-        if f == Vec3::ZERO {
-            return;
-        }
-        let seed = if f.y.abs() > 0.99 { Vec3::X } else { Vec3::Y };
-        let side = f.cross(seed).normalize_or_zero();
-        let up = side.cross(f).normalize_or_zero();
-        let origin = texture_origin(MobTexture::Arrow);
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        let half = ARROW_SCALE * 8.0;
-        let thick = ARROW_SCALE * 2.0;
-        for (r, u) in [(f, up), (f, side)] {
-            for flip in [1.0, -1.0] {
-                self.front_quad(
-                    center,
-                    r * flip,
-                    u,
-                    (half, thick),
-                    origin,
-                    [0.0, 0.0, 16.0, 5.0],
-                    color,
-                    [1.0, 0.0],
-                );
-            }
-        }
-        let cap = ARROW_SCALE * 2.5;
-        for dir in [f, -f] {
-            for (r, u) in [(up, side), (side, up)] {
-                self.front_quad(
-                    center + dir * half,
-                    r * dir.dot(f),
-                    u,
-                    (cap, cap),
-                    origin,
-                    [0.0, 5.0, 5.0, 10.0],
-                    color,
-                    [1.0, 0.0],
-                );
-            }
-        }
-    }
-
     pub fn sprite(
         &mut self,
         center: Vec3,
@@ -772,179 +334,6 @@ impl EntityMesh {
         ) * Mat4::from_scale(Vec3::splat(size))
             * Mat4::from_translation(Vec3::splat(-0.5));
         self.held_lit(m, held, lamp, 0.0);
-    }
-
-    pub fn wither_skull(&mut self, center: Vec3, yaw: f32, pitch: f32, blue: bool, lamp: [f32; 3]) {
-        let texture = if blue {
-            MobTexture::WitherInvulnerable
-        } else {
-            MobTexture::WitherSkeleton
-        };
-        let origin = texture_origin(texture);
-        let m = Mat4::from_translation(center)
-            * Mat4::from_rotation_y((180.0 - yaw).to_radians())
-            * Mat4::from_rotation_x(pitch.to_radians())
-            * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        let cube = crate::mob_parts::c([0.0, 0.0], [-4.0, -4.0, -4.0], [8.0, 8.0, 8.0]);
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        self.skin_box(
-            &cube_box(&cube),
-            m,
-            Mat3::IDENTITY,
-            origin,
-            color,
-            [1.0, 0.0],
-        );
-    }
-
-    pub fn bobber(&mut self, center: Vec3, right: Vec3, up: Vec3, lamp: [f32; 3]) {
-        let size = 0.1;
-        let red = [0.85 * lamp[0], 0.1 * lamp[1], 0.1 * lamp[2], 1.0];
-        let white = [lamp[0], lamp[1], lamp[2], 1.0];
-        for (offset, color) in [(up * size * 0.5, red), (-up * size * 0.5, white)] {
-            let c = center + offset;
-            let corners = [
-                c + right * size - up * size * 0.5,
-                c - right * size - up * size * 0.5,
-                c - right * size + up * size * 0.5,
-                c + right * size + up * size * 0.5,
-            ];
-            self.quad(Layer::Model, corners, [[0.0; 2]; 4], color, [0.0, 0.0]);
-        }
-    }
-
-    pub fn boat(&mut self, position: Vec3, yaw: f32, wobble: f32, lamp: [f32; 3], hurt: bool) {
-        let root = Mat4::from_translation(position + Vec3::Y * 0.25)
-            * Mat4::from_rotation_y((180.0 - yaw).to_radians())
-            * Mat4::from_rotation_x(wobble.to_radians())
-            * Mat4::from_scale(Vec3::new(-0.75, -0.75, 0.75));
-        self.cart_parts(&BOAT, root, MobTexture::Boat, lamp, hurt);
-    }
-
-    pub fn minecart(
-        &mut self,
-        position: Vec3,
-        tilt: CartTilt,
-        content: Option<&HeldItem<'_>>,
-        lamp: [f32; 3],
-        hurt: bool,
-    ) {
-        let CartTilt { yaw, pitch, wobble } = tilt;
-        let lean =
-            Mat4::from_rotation_z(-pitch.to_radians()) * Mat4::from_rotation_x(wobble.to_radians());
-        let root = Mat4::from_translation(position + Vec3::Y * 0.375)
-            * Mat4::from_rotation_y((180.0 - yaw).to_radians())
-            * lean
-            * Mat4::from_scale(Vec3::new(-1.0, -1.0, 1.0));
-        self.cart_parts(&MINECART, root, MobTexture::Minecart, lamp, hurt);
-        if let Some(held) = content {
-            let m = Mat4::from_translation(position + Vec3::Y * 0.375)
-                * Mat4::from_rotation_y((180.0 - yaw).to_radians())
-                * lean
-                * Mat4::from_translation(Vec3::Y * 0.125)
-                * Mat4::from_scale(Vec3::splat(0.75))
-                * Mat4::from_translation(Vec3::splat(-0.5));
-            self.held_lit(m, held, lamp, 0.0);
-        }
-    }
-
-    fn cart_parts(
-        &mut self,
-        parts: &[Part],
-        root: Mat4,
-        texture: MobTexture,
-        lamp: [f32; 3],
-        hurt: bool,
-    ) {
-        let origin = texture_origin(texture);
-        let extra = [1.0, if hurt { HURT_TINT } else { 0.0 }];
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        for part in parts {
-            let joint = Joint {
-                pivot: Vec3::from(part.pivot),
-                angles: Vec3::from(part.angles),
-            };
-            let m = root * joint.matrix();
-            for cube in part.cubes {
-                self.skin_box(&cube_box(cube), m, Mat3::IDENTITY, origin, color, extra);
-            }
-        }
-    }
-
-    pub fn armor_stand(
-        &mut self,
-        stand: &StandInstance,
-        held: Option<&HeldItem<'_>>,
-        crown: Option<&HeadItem<'_>>,
-        lamp: [f32; 3],
-    ) {
-        let scale = if stand.small { 0.5 } else { 1.0 };
-        let base = root_matrix(stand.position, stand.yaw, false);
-        let root = Mat4::from_translation(stand.position)
-            * Mat4::from_scale(Vec3::splat(scale))
-            * Mat4::from_translation(-stand.position)
-            * base;
-        let angles = stand.pose.map(radians);
-        let mut joints = [Joint {
-            pivot: Vec3::ZERO,
-            angles: Vec3::ZERO,
-        }; 10];
-        for (joint, part) in joints.iter_mut().zip(&ARMOR_STAND) {
-            joint.pivot = Vec3::from(part.pivot);
-        }
-        joints[0].angles = angles[0];
-        joints[1].angles = angles[1];
-        joints[2].angles = angles[3];
-        joints[3].angles = angles[2];
-        joints[4].angles = angles[5];
-        joints[5].angles = angles[4];
-        for joint in &mut joints[6..9] {
-            joint.angles = angles[1];
-        }
-        let origin = texture_origin(MobTexture::ArmorStand);
-        let extra = [1.0, if stand.hurt { HURT_TINT } else { 0.0 }];
-        let color = [lamp[0], lamp[1], lamp[2], 1.0];
-        for (i, (part, joint)) in ARMOR_STAND.iter().zip(&joints).enumerate() {
-            if !stand.visible || (i == 9 && !stand.base) || ((i == 2 || i == 3) && !stand.arms) {
-                continue;
-            }
-            let m = root * joint.matrix();
-            for cube in part.cubes {
-                self.skin_box(&cube_box(cube), m, Mat3::IDENTITY, origin, color, extra);
-            }
-        }
-        let mut skeleton = PlayerPose::default().skeleton(SkinModel::Classic);
-        let order = [0usize, 1, 3, 2, 5, 4];
-        for (slot, joint) in skeleton.joints.iter_mut().enumerate() {
-            joint.angles = angles[order[slot]];
-        }
-        self.set_lamp(lamp);
-        self.armour_set(
-            &stand.armour,
-            |part| skeleton.joint(part).matrix(),
-            root,
-            Mat3::IDENTITY,
-            extra[1],
-        );
-        if let Some(held) = held {
-            let hand = hand_matrix(root, &skeleton);
-            self.held_item(
-                hand * display_matrix(&held.model.third_person),
-                held,
-                Mat3::IDENTITY,
-                extra[1],
-            );
-        }
-        if let Some(crown) = crown {
-            let head = root * skeleton.joint(PartKind::Head).matrix();
-            self.held_item(
-                head * head_item_matrix(crown.skull),
-                &crown.held,
-                Mat3::IDENTITY,
-                extra[1],
-            );
-        }
-        self.set_lamp([1.0; 3]);
     }
 
     pub fn fire(
@@ -999,7 +388,11 @@ impl EntityMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::entities::{MapCard, MapCardIcon};
+    use crate::StandInstance;
+    use crate::entities::HeadItem;
+    use crate::entities::{FrameContent, MapCard, MapCardIcon};
+    use crate::object_draw::Gaze;
+    use crate::player_model::ARMOUR_SLOTS;
 
     #[test]
     fn xp_icons_follow_the_value_steps() {
@@ -1011,8 +404,14 @@ mod tests {
         assert_eq!(xp_icon(32000), 10);
     }
 
+    const GAZE: Gaze = Gaze {
+        yaw: 0.0,
+        pitch: 0.0,
+    };
+
     fn unit_model(block: bool) -> mako_assets::HeldModel {
         let face = |z: f32| mako_assets::HeldQuad {
+            atlas: None,
             corners: [[0.0, 1.0, z], [1.0, 1.0, z], [1.0, 0.0, z], [0.0, 0.0, z]],
             uv: [[0.0, 0.0]; 4],
             normal: [0.0, 0.0, 1.0],
@@ -1025,7 +424,7 @@ mod tests {
                 vec![face(0.5), face(0.5)]
             },
             block,
-            frame_turned: false,
+            builtin: mako_assets::Builtin::None,
             third_person: Default::default(),
             first_person: Default::default(),
             head: Default::default(),
@@ -1150,7 +549,7 @@ mod tests {
         assert_eq!(flat.quad_count(), 10);
         let (low, high) = extent(&flat);
         assert!(
-            (high.z - low.z - 4.0 * 0.0234375).abs() < 1e-5,
+            (high.z - low.z - 4.0 * 0.046875).abs() < 1e-5,
             "{}",
             high.z - low.z
         );
@@ -1163,7 +562,7 @@ mod tests {
     fn the_orb_keeps_one_size_for_every_value() {
         let draw = |count: i16, age: f32| {
             let mut mesh = EntityMesh::default();
-            mesh.xp_orb(Vec3::ZERO, count, age, Vec3::X, Vec3::Y, [1.0; 3]);
+            mesh.xp_orb(Vec3::ZERO, count, age, GAZE, [1.0; 3]);
             mesh
         };
         let (low, high) = extent(&draw(1, 0.0));
@@ -1175,11 +574,9 @@ mod tests {
 
     #[test]
     fn tnt_swells_late_and_flashes_every_other_five_ticks() {
-        assert!(tnt_swell(80.0) < 1.001);
+        assert_eq!(tnt_swell(10.0), 1.0);
         assert!(tnt_swell(0.0) > 1.25);
-        assert!(tnt_flash(80.0) < 0.2);
-        assert!(tnt_flash(9.0) == 0.0);
-        assert!(tnt_flash(4.0) > 0.7);
+        assert_eq!([80.0, 9.0, 4.0].map(tnt_flash), [1.0, 0.0, 1.0]);
     }
 
     #[test]
@@ -1214,29 +611,11 @@ mod tests {
     }
 
     #[test]
-    fn arrows_point_where_yaw_and_pitch_say() {
-        let ahead = arrow_direction(0.0, 0.0);
-        assert!((ahead - Vec3::Z).length() < 1e-6);
-        let east = arrow_direction(90.0, 0.0);
-        assert!((east - Vec3::X).length() < 1e-6);
-        let up = arrow_direction(0.0, 90.0);
-        assert!((up - Vec3::Y).length() < 1e-6);
-    }
-
-    #[test]
-    fn leashes_sag_between_their_ends() {
+    fn a_fishing_line_has_two_sides() {
         let a = Vec3::new(0.0, 2.0, 0.0);
         let b = Vec3::new(6.0, 2.0, 0.0);
-        let points: Vec<_> = leash_points(a, b, 24).collect();
-        assert_eq!(points.len(), 25);
-        assert_eq!(points[0], a);
-        assert_eq!(points[24], b);
-        assert!(points[12].y < 2.0 - 0.2);
-        let mut mesh = EntityMesh::default();
-        mesh.leash(a, b, Vec3::Z, [1.0; 3]);
-        assert_eq!(mesh.quad_count(), 48);
         let mut line = EntityMesh::default();
-        line.fishing_line(a, b, Vec3::Z);
+        line.fishing_line(a, b, Vec3::ZERO, 0.001);
         assert_eq!(line.quad_count(), 32);
     }
 
@@ -1244,14 +623,12 @@ mod tests {
     fn projectiles_and_knots_draw_quads() {
         let lamp = [1.0; 3];
         let mut mesh = EntityMesh::default();
-        mesh.arrow(Vec3::ZERO, Vec3::X, lamp);
-        assert_eq!(mesh.quad_count(), 8);
-        mesh.arrow(Vec3::ZERO, Vec3::ZERO, lamp);
-        assert_eq!(mesh.quad_count(), 8);
+        mesh.arrow(Vec3::ZERO, 90.0, 20.0, 3.0, lamp);
+        assert_eq!(mesh.quad_count(), 6);
         mesh.leash_knot(Vec3::ZERO, lamp);
         mesh.wither_skull(Vec3::ZERO, 0.0, 0.0, true, lamp);
-        mesh.bobber(Vec3::ZERO, Vec3::X, Vec3::Y, lamp);
-        assert_eq!(mesh.quad_count(), 8 + 6 + 6 + 2);
+        mesh.bobber(Vec3::ZERO, GAZE, lamp);
+        assert_eq!(mesh.quad_count(), 6 + 6 + 6 + 1);
     }
 
     #[test]
@@ -1269,30 +646,12 @@ mod tests {
             slot: 0,
             icons: &[],
         };
-        let f = facing(2);
-        let bounds = |content| {
-            let mut mesh = EntityMesh::default();
-            mesh.item_frame(Vec3::new(0.0, 64.0, 0.0), 2, content, 0, [1.0; 3]);
-            let vertices = &mesh.batches[Layer::Model as usize].vertices;
-            assert!(!vertices.is_empty());
-            let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
-            let (mut back, mut front) = (f32::MAX, f32::MIN);
-            for v in vertices {
-                let pos = Vec3::from(v.pos);
-                low = low.min(pos);
-                high = high.max(pos);
-                back = back.min(pos.dot(f));
-                front = front.max(pos.dot(f));
-            }
-            (high - low, back, front)
-        };
-        let (size, _, map_front) = bounds(FrameContent::Map(Some(&card)));
-        assert!((size.x - 1.0).abs() < 1e-3, "{size}");
-        assert!((size.y - 1.0).abs() < 1e-3, "{size}");
-        let (frame_size, frame_back, frame_front) = bounds(FrameContent::Map(None));
-        assert!((frame_size.x - 1.0).abs() < 1e-3, "{frame_size}");
-        assert!(map_front > frame_front, "the map is in front of the frame");
-        assert!(frame_front - frame_back <= 1.0 / 16.0 + 1e-4);
+        let mut mesh = EntityMesh::default();
+        let content = FrameContent::Map(Some(&card));
+        mesh.item_frame(Vec3::ZERO, 2, None, content, 0, [1.0; 3]);
+        let (low, high) = extent(&mesh);
+        assert!((low - Vec3::new(0.0, 0.0, 0.92)).length() < 0.02, "{low}");
+        assert!((high - Vec3::new(1.0, 1.0, 0.94)).length() < 0.02, "{high}");
     }
 
     #[test]
@@ -1307,7 +666,8 @@ mod tests {
         let quads = |icons| {
             let card = MapCard { slot: 0, icons };
             let mut mesh = EntityMesh::default();
-            mesh.item_frame(Vec3::ZERO, 2, FrameContent::Map(Some(&card)), 0, [1.0; 3]);
+            let content = FrameContent::Map(Some(&card));
+            mesh.item_frame(Vec3::ZERO, 2, None, content, 0, [1.0; 3]);
             mesh.quad_count()
         };
         assert_eq!(quads(&icons), quads(&[]) + 1);
@@ -1336,13 +696,10 @@ mod tests {
     fn paintings_frames_orbs_and_carts_draw_quads() {
         let lamp = [1.0; 3];
         let mut mesh = EntityMesh::default();
-        mesh.painting(Vec3::new(1.0, 2.0, 3.0), 7, 1, lamp);
-        assert_eq!(mesh.quad_count(), 7);
-        mesh.painting(Vec3::ZERO, 99, 0, lamp);
-        assert_eq!(mesh.quad_count(), 7);
-        let mut mesh = EntityMesh::default();
-        mesh.item_frame(Vec3::ZERO, 2, FrameContent::Empty, 3, lamp);
-        assert!(mesh.quad_count() > 10);
+        mesh.painting(Vec3::new(1.0, 2.0, 3.0), 7, 1, |_| lamp);
+        assert_eq!(mesh.quad_count(), 2 * 6);
+        mesh.painting(Vec3::ZERO, 99, 0, |_| lamp);
+        assert_eq!(mesh.quad_count(), 2 * 6);
         let mut mesh = EntityMesh::default();
         mesh.guardian_beam(Vec3::ZERO, Vec3::new(0.0, 0.0, 3.0), 0.5, 7.0);
         assert!(mesh.quad_count() >= 8);
@@ -1350,12 +707,12 @@ mod tests {
         empty.guardian_beam(Vec3::ONE, Vec3::ONE, 0.5, 7.0);
         assert_eq!(empty.quad_count(), 0);
         let mut mesh = EntityMesh::default();
-        mesh.xp_orb(Vec3::ZERO, 5, 3.0, Vec3::X, Vec3::Y, lamp);
+        mesh.xp_orb(Vec3::ZERO, 5, 3.0, GAZE, lamp);
         assert_eq!(mesh.quad_count(), 1);
         let mut mesh = EntityMesh::default();
-        mesh.boat(Vec3::ZERO, 30.0, 4.0, lamp, false);
-        mesh.minecart(Vec3::ZERO, CartTilt::default(), None, lamp, true);
-        assert!(mesh.quad_count() >= 60);
+        mesh.boat(Vec3::ZERO, 30.0, 4.0, lamp);
+        mesh.minecart(1, Vec3::ZERO, CartTilt::default(), None, (lamp, 1.0));
+        assert!(mesh.quad_count() == 66);
     }
 
     #[test]
@@ -1370,6 +727,7 @@ mod tests {
             visible: true,
             armour: [None; ARMOUR_SLOTS],
             hurt: false,
+            age: 0.0,
         };
         let mut full = EntityMesh::default();
         full.armor_stand(&stand(true, true), None, None, [1.0; 3]);
@@ -1390,6 +748,7 @@ mod tests {
             visible: false,
             armour: [None; ARMOUR_SLOTS],
             hurt: false,
+            age: 0.0,
         };
         let mut mesh = EntityMesh::default();
         mesh.armor_stand(&stand, None, None, [1.0; 3]);
@@ -1411,6 +770,7 @@ mod tests {
             visible: false,
             armour: [None; ARMOUR_SLOTS],
             hurt: false,
+            age: 0.0,
         };
         let model = unit_model(true);
         let crown = HeadItem {

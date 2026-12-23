@@ -4,6 +4,8 @@ use crate::blocks::render_tables;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dynamic {
     Static,
+    /// One of four quarter turns, picked by the position.
+    Turned,
     Stairs,
     Fence,
     Pane,
@@ -16,7 +18,10 @@ pub enum Dynamic {
     Stem,
     Fire,
     Repeater,
+    Hook,
     Pot,
+    /// A piston head with its long arm, or with the short one that it only has while it moves.
+    PistonHead,
 }
 
 pub const STAIRS_STRAIGHT: u8 = 0;
@@ -29,6 +34,7 @@ pub const FIRE_UPPER: u8 = 16;
 pub const FIRE_ALT: u8 = 64;
 pub const FIRE_FLIP: u8 = 128;
 pub const WIRE_NONE: u8 = 0;
+pub const SHORT_HEAD: u8 = 1;
 pub const WIRE_SIDE: u8 = 1;
 pub const WIRE_UP: u8 = 2;
 
@@ -162,6 +168,9 @@ const POT_CONTENTS: [&str; 21] = [
 ];
 const TRAPDOOR_FACINGS: [&str; 4] = ["north", "south", "west", "east"];
 const DOOR_FACINGS: [&str; 4] = ["east", "south", "west", "north"];
+/// Half doors show the last state registered for their metadata: closed, facing east, hinge right.
+const LONE_UPPER_DOOR: u8 = 0;
+const LONE_LOWER_DOOR: u8 = 1;
 
 fn lookup(table: &[(u16, &'static str)], id: u16) -> Option<&'static str> {
     table.iter().find(|(i, _)| *i == id).map(|(_, f)| *f)
@@ -193,11 +202,15 @@ pub fn dynamic(id: u16) -> Option<Dynamic> {
         104 | 105 => Dynamic::Stem,
         51 => Dynamic::Fire,
         93 | 94 => Dynamic::Repeater,
+        131 => Dynamic::Hook,
+        111 => Dynamic::Turned,
         140 => Dynamic::Pot,
-        26 | 27 | 28 | 29 | 33 | 34 | 44 | 50 | 59 | 60 | 65 | 66 | 69 | 70 | 72 | 75 | 76 | 77
-        | 90 | 78 | 81 | 92 | 96 | 111 | 115 | 116 | 117 | 118 | 120 | 122 | 126 | 127 | 131
-        | 141 | 142 | 143 | 145 | 147 | 148 | 149 | 150 | 151 | 154 | 157 | 167 | 171 | 178
-        | 182 => Dynamic::Static,
+        34 => Dynamic::PistonHead,
+        26 | 27 | 28 | 29 | 33 | 44 | 50 | 59 | 60 | 65 | 66 | 69 | 70 | 72 | 75 | 76 | 77 | 90
+        | 78 | 81 | 92 | 96 | 115 | 116 | 117 | 118 | 120 | 122 | 126 | 127 | 138 | 141 | 142
+        | 143 | 145 | 147 | 148 | 149 | 150 | 151 | 154 | 157 | 165 | 167 | 171 | 178 | 182 => {
+            Dynamic::Static
+        }
         _ => return None,
     })
 }
@@ -205,10 +218,13 @@ pub fn dynamic(id: u16) -> Option<Dynamic> {
 pub fn code_count(kind: Dynamic) -> usize {
     match kind {
         Dynamic::Static => 1,
+        Dynamic::Turned => 4,
         Dynamic::Stairs => 5,
         Dynamic::Fence | Dynamic::Pane => 16,
         Dynamic::Wall => 32,
-        Dynamic::Gate | Dynamic::Vine | Dynamic::Repeater => 2,
+        Dynamic::Gate | Dynamic::Vine | Dynamic::Repeater | Dynamic::Hook | Dynamic::PistonHead => {
+            2
+        }
         Dynamic::Door => 8,
         Dynamic::Wire | Dynamic::Fire => 256,
         Dynamic::Pot => POT_CONTENTS.len() + 1,
@@ -217,16 +233,12 @@ pub fn code_count(kind: Dynamic) -> usize {
     }
 }
 
-pub fn is_translucent_model(id: u16) -> bool {
-    matches!(id, 90 | 160)
-}
-
 pub fn model_tint(id: u16) -> u8 {
     match id {
-        106 => crate::blocks::tint::FOLIAGE,
+        106 => crate::blocks::tint::OWN_FOLIAGE,
         111 => crate::blocks::tint::LILY,
         55 | 104 | 105 => crate::blocks::tint::DYNAMIC,
-        140 => crate::blocks::tint::GRASS,
+        140 => crate::blocks::tint::OWN_GRASS,
         _ => crate::blocks::tint::NONE,
     }
 }
@@ -436,6 +448,8 @@ pub fn model_state(state: BlockState, code: u8) -> Option<(String, String)> {
         142 => own("potatoes", format!("age={}", m & 7)),
         115 => own("nether_wart", format!("age={}", m & 3)),
         81 => own("cactus", "normal".to_string()),
+        138 => own("beacon", "normal".to_string()),
+        165 => own("slime", "normal".to_string()),
         92 => own("cake", format!("bites={}", m.min(6))),
         60 => own("farmland", format!("moisture={}", m & 7)),
         118 => own("cauldron", format!("level={}", m & 3)),
@@ -502,7 +516,7 @@ pub fn model_state(state: BlockState, code: u8) -> Option<(String, String)> {
                     "facing={},mode={},powered={}",
                     HORIZONTAL[m & 3],
                     if meta & 4 != 0 { "subtract" } else { "compare" },
-                    flag(id == 150)
+                    flag(meta & 8 != 0)
                 ),
             )
         }
@@ -528,8 +542,9 @@ pub fn model_state(state: BlockState, code: u8) -> Option<(String, String)> {
         34 => own(
             "piston_head",
             format!(
-                "facing={},short=false,type={}",
+                "facing={},short={},type={}",
                 PISTON_FACINGS.get(m & 7)?,
+                flag(code == SHORT_HEAD),
                 if meta & 8 != 0 { "sticky" } else { "normal" }
             ),
         ),
@@ -540,10 +555,11 @@ pub fn model_state(state: BlockState, code: u8) -> Option<(String, String)> {
         131 => own(
             "tripwire_hook",
             format!(
-                "attached={},facing={},powered={},suspended=false",
+                "attached={},facing={},powered={},suspended={}",
                 flag(meta & 4 != 0),
                 HORIZONTAL[m & 3],
-                flag(meta & 8 != 0)
+                flag(meta & 8 != 0),
+                flag(code & 1 != 0)
             ),
         ),
         111 => own("waterlily", "normal".to_string()),
@@ -603,10 +619,10 @@ pub fn model_state(state: BlockState, code: u8) -> Option<(String, String)> {
         }
         51 => {
             let on = |side: u8| flag(code & (1 << side) != 0);
-            let upper = if code & FIRE_UPPER == 0 {
-                0
-            } else {
-                1 + u8::from((code & FIRE_ALT != 0) != (code & FIRE_FLIP != 0))
+            let upper = match (code & FIRE_UPPER != 0, code & FIRE_ALT != 0) {
+                (false, _) => 0,
+                (true, true) => 1,
+                (true, false) => 2,
             };
             own(
                 "fire",
@@ -653,6 +669,28 @@ fn full_block(state: BlockState) -> bool {
     render_tables().state(state).occludes
 }
 
+/// Full cubes of an opaque material, see through or not. The material of TNT is not opaque.
+fn firm(state: BlockState) -> bool {
+    (full_block(state) && state.id() != 46) || matches!(state.id(), 52 | 120 | 165)
+}
+
+/// Full cubes of any material things collide with.
+fn cube(state: BlockState) -> bool {
+    firm(state) || matches!(state.id(), 18 | 46 | 79 | 161 | 166)
+}
+
+/// Whether the block has a solid top that fire and tripwire hooks rest on.
+pub fn holds_up(state: BlockState) -> bool {
+    let (id, meta) = (state.id(), state.meta());
+    match id {
+        44 | 126 | 182 => meta & 8 != 0,
+        78 => meta & 7 == 6,
+        154 | 166 => true,
+        _ if lookup(&STAIRS, id).is_some() => meta & 4 != 0,
+        _ => firm(state),
+    }
+}
+
 fn stair_facing(state: BlockState) -> Option<(usize, bool)> {
     lookup(&STAIRS, state.id())?;
     let meta = state.meta();
@@ -674,7 +712,8 @@ fn stairs_shape<F: Fn(i32, i32, i32) -> BlockState>(state: BlockState, at: &F) -
         && front % 2 != facing % 2
         && !same_stair((front + 2) % 4)
     {
-        return if front == left {
+        // Upside down stairs swap the names of the sides.
+        return if (front == left) != top {
             STAIRS_OUTER_LEFT
         } else {
             STAIRS_OUTER_RIGHT
@@ -685,7 +724,7 @@ fn stairs_shape<F: Fn(i32, i32, i32) -> BlockState>(state: BlockState, at: &F) -
         && back % 2 != facing % 2
         && !same_stair(back)
     {
-        return if back == left {
+        return if (back == left) != top {
             STAIRS_INNER_LEFT
         } else {
             STAIRS_INNER_RIGHT
@@ -709,7 +748,7 @@ fn connections<F: Fn(i32, i32, i32) -> BlockState>(
 
 pub fn code<F: Fn(i32, i32, i32) -> BlockState>(kind: Dynamic, state: BlockState, at: F) -> u8 {
     match kind {
-        Dynamic::Static => 0,
+        Dynamic::Static | Dynamic::Turned | Dynamic::PistonHead => 0,
         Dynamic::Stairs => stairs_shape(state, &at),
         Dynamic::Fence => {
             let nether = state.id() == 113;
@@ -717,15 +756,15 @@ pub fn code<F: Fn(i32, i32, i32) -> BlockState>(kind: Dynamic, state: BlockState
                 let id = n.id();
                 (lookup(&FENCES, id).is_some() && (id == 113) == nether)
                     || is_gate(id)
-                    || (full_block(n) && !is_gourd(id))
+                    || (firm(n) && !is_gourd(id))
             })
         }
         Dynamic::Pane => connections(&at, |n| {
-            matches!(n.id(), 101 | 102 | 160 | 20 | 95) || full_block(n)
+            matches!(n.id(), 18 | 20 | 95 | 101 | 102 | 160 | 161) || full_block(n)
         }),
         Dynamic::Wall => {
             let bits = connections(&at, |n| {
-                n.id() == 139 || is_gate(n.id()) || (full_block(n) && !is_gourd(n.id()))
+                n.id() == 139 || is_gate(n.id()) || (firm(n) && !is_gourd(n.id()))
             });
             let straight = bits == 0b0101 || bits == 0b1010;
             if straight && at(0, 1, 0).is_air() {
@@ -747,15 +786,20 @@ pub fn code<F: Fn(i32, i32, i32) -> BlockState>(kind: Dynamic, state: BlockState
             u8::from(in_wall)
         }
         Dynamic::Door => {
-            if state.meta() & 8 == 0 {
-                u8::from(at(0, 1, 0).meta() & 1 != 0)
-            } else {
-                at(0, -1, 0).meta() & 7
+            let lower = state.meta() & 8 == 0;
+            let other = at(0, if lower { 1 } else { -1 }, 0);
+            let pair = other.id() == state.id() && (other.meta() & 8 == 0) != lower;
+            match (lower, pair) {
+                (true, true) => other.meta() & 1,
+                (true, false) => LONE_LOWER_DOOR,
+                (false, true) => other.meta() & 7,
+                (false, false) => LONE_UPPER_DOOR,
             }
         }
-        Dynamic::Vine => u8::from(full_block(at(0, 1, 0))),
+        Dynamic::Vine => u8::from(cube(at(0, 1, 0))),
+        Dynamic::Hook => u8::from(!holds_up(at(0, -1, 0))),
         Dynamic::Wire => wire_connections(&at),
-        Dynamic::Tripwire => tripwire_joins(&at),
+        Dynamic::Tripwire => tripwire_joins(state, &at),
         Dynamic::Stem => {
             let gourd = if state.id() == 104 { 86 } else { 103 };
             SIDES
@@ -764,8 +808,7 @@ pub fn code<F: Fn(i32, i32, i32) -> BlockState>(kind: Dynamic, state: BlockState
                 .map_or(0, |side| side as u8 + 1)
         }
         Dynamic::Fire => {
-            let below = at(0, -1, 0);
-            if full_block(below) || flammable(below.id()) {
+            if !fire_exposed(&at) {
                 return 0;
             }
             let bits = connections(&at, |n| flammable(n.id()));
@@ -788,7 +831,7 @@ pub fn pot_contents(item: u16, data: i32) -> u8 {
         (6, 0..=5) => data + 11,
         (40, _) => 17,
         (39, _) => 18,
-        (32, _) => 19,
+        (32, _) | (31, 0) => 19,
         (31, 2) => 20,
         (81, _) => 21,
         _ => 0,
@@ -797,16 +840,16 @@ pub fn pot_contents(item: u16, data: i32) -> u8 {
 
 pub fn fire_variant(x: i32, y: i32, z: i32) -> u8 {
     let alt = (x + y + z).rem_euclid(2) != 0;
-    let flip = (x.div_euclid(2) + y.div_euclid(2) + z.div_euclid(2)).rem_euclid(2) != 0;
+    let flip = (x / 2 + y / 2 + z / 2).rem_euclid(2) != 0;
     (u8::from(alt) * FIRE_ALT) | (u8::from(flip) * FIRE_FLIP)
 }
 
 pub fn fire_exposed<F: Fn(i32, i32, i32) -> BlockState>(at: &F) -> bool {
     let below = at(0, -1, 0);
-    !(full_block(below) || flammable(below.id()))
+    !(holds_up(below) || flammable(below.id()))
 }
 
-fn flammable(id: u16) -> bool {
+pub fn flammable(id: u16) -> bool {
     matches!(
         id,
         5 | 17
@@ -814,6 +857,8 @@ fn flammable(id: u16) -> bool {
             | 31
             | 32
             | 35
+            | 37
+            | 38
             | 46
             | 47
             | 53
@@ -823,7 +868,8 @@ fn flammable(id: u16) -> bool {
             | 125
             | 126
             | 134..=136
-            | 161..=164
+            | 161
+            | 162
             | 170
             | 171
             | 173
@@ -840,20 +886,20 @@ fn wire_joins(state: BlockState, side: usize) -> bool {
             let (dx, dz) = SIDES[side];
             fx.abs() == dx.abs() && fz.abs() == dz.abs()
         }
-        27 | 28 | 69 | 70 | 72 | 75 | 76 | 77 | 131 | 143 | 146 | 147 | 148 | 149 | 150 | 151
-        | 152 | 178 => true,
+        28 | 69 | 70 | 72 | 75 | 76 | 77 | 131 | 143 | 146 | 147 | 148 | 149 | 150 | 151 | 152
+        | 178 => true,
         _ => false,
     }
 }
 
 fn wire_connections<F: Fn(i32, i32, i32) -> BlockState>(at: &F) -> u8 {
-    let covered = full_block(at(0, 1, 0));
+    let covered = cube(at(0, 1, 0));
     let mut bits = 0;
     for (side, (dx, dz)) in SIDES.iter().enumerate() {
         let near = at(*dx, 0, *dz);
-        let part = if wire_joins(near, side) || (!full_block(near) && at(*dx, -1, *dz).id() == 55) {
+        let part = if wire_joins(near, side) || (!cube(near) && at(*dx, -1, *dz).id() == 55) {
             WIRE_SIDE
-        } else if !covered && full_block(near) && at(*dx, 1, *dz).id() == 55 {
+        } else if !covered && cube(near) && at(*dx, 1, *dz).id() == 55 {
             WIRE_UP
         } else {
             WIRE_NONE
@@ -863,13 +909,14 @@ fn wire_connections<F: Fn(i32, i32, i32) -> BlockState>(at: &F) -> u8 {
     bits
 }
 
-fn tripwire_joins<F: Fn(i32, i32, i32) -> BlockState>(at: &F) -> u8 {
+fn tripwire_joins<F: Fn(i32, i32, i32) -> BlockState>(state: BlockState, at: &F) -> u8 {
     let mut bits = 0;
     for (side, (dx, dz)) in SIDES.iter().enumerate() {
         let near = at(*dx, 0, *dz);
         let hook_towards_us =
             near.id() == 131 && HORIZONTAL_VECTORS[usize::from(near.meta() & 3)] == (-dx, -dz);
-        if near.id() == 132 || hook_towards_us {
+        let same_height = near.id() == 132 && (near.meta() ^ state.meta()) & 2 == 0;
+        if same_height || hook_towards_us {
             bits |= 1 << side;
         }
     }
@@ -880,8 +927,8 @@ fn repeater_locked<F: Fn(i32, i32, i32) -> BlockState>(state: BlockState, at: &F
     let (fx, fz) = HORIZONTAL_VECTORS[usize::from(state.meta() & 3)];
     [(fz, fx), (-fz, -fx)].into_iter().any(|(dx, dz)| {
         let near = at(dx, 0, dz);
-        matches!(near.id(), 94 | 150)
-            && HORIZONTAL_VECTORS[usize::from(near.meta() & 3)] == (dx, dz)
+        // A client never learns a comparator's output, so comparators do not lock for it.
+        near.id() == 94 && HORIZONTAL_VECTORS[usize::from(near.meta() & 3)] == (dx, dz)
     })
 }
 
@@ -1252,11 +1299,11 @@ mod tests {
         assert_eq!(code(Dynamic::Fire, fire, bare), 0);
         assert_eq!(
             key(fire, 0b0010 | FIRE_UPPER),
-            "fire:alt=false,east=true,flip=false,north=false,south=false,upper=1,west=false"
+            "fire:alt=false,east=true,flip=false,north=false,south=false,upper=2,west=false"
         );
         assert_eq!(
             key(fire, 0b0001 | FIRE_UPPER | FIRE_ALT),
-            "fire:alt=true,east=false,flip=false,north=true,south=false,upper=2,west=false"
+            "fire:alt=true,east=false,flip=false,north=true,south=false,upper=1,west=false"
         );
     }
 
@@ -1266,7 +1313,7 @@ mod tests {
         assert_eq!(fire_variant(1, 0, 0), FIRE_ALT);
         assert_eq!(fire_variant(2, 0, 0), FIRE_FLIP);
         assert_eq!(fire_variant(3, 0, 0), FIRE_ALT | FIRE_FLIP);
-        assert_eq!(fire_variant(-1, 0, 0), FIRE_ALT | FIRE_FLIP);
+        assert_eq!(fire_variant(-1, 0, 0), FIRE_ALT);
     }
 
     #[test]
@@ -1285,7 +1332,7 @@ mod tests {
         let behind = grid(&[((0, 0, 1), BlockState::new(94, 2))]);
         assert_eq!(code(Dynamic::Repeater, repeater, behind), 0);
         let comparator = grid(&[((-1, 0, 0), BlockState::new(150, 1))]);
-        assert_eq!(code(Dynamic::Repeater, repeater, comparator), 1);
+        assert_eq!(code(Dynamic::Repeater, repeater, comparator), 0);
     }
 
     #[test]
@@ -1298,6 +1345,7 @@ mod tests {
         assert_eq!(pot_contents(6, 6), 0);
         assert_eq!(pot_contents(31, 2), 20);
         assert_eq!(pot_contents(31, 1), 0);
+        assert_eq!(pot_contents(31, 0), 19);
         assert_eq!(pot_contents(81, 0), 21);
         assert_eq!(pot_contents(1, 0), 0);
         let pot = BlockState::new(140, 0);
@@ -1340,6 +1388,8 @@ mod tests {
         assert_eq!(code(Dynamic::Stairs, stairs(0), at), STAIRS_OUTER_LEFT);
         let at = grid(&[((1, 0, 0), stairs(2))]);
         assert_eq!(code(Dynamic::Stairs, stairs(0), at), STAIRS_OUTER_RIGHT);
+        let at = grid(&[((1, 0, 0), stairs(2 | 4))]);
+        assert_eq!(code(Dynamic::Stairs, stairs(4), at), STAIRS_OUTER_LEFT);
         let continued = grid(&[((1, 0, 0), stairs(3)), ((0, 0, 1), stairs(0))]);
         assert_eq!(code(Dynamic::Stairs, stairs(0), continued), STAIRS_STRAIGHT);
         let other_half = grid(&[((1, 0, 0), stairs(3 | 4))]);

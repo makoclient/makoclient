@@ -4943,8 +4943,7 @@ impl Game {
                 } else {
                     mako_world::Medium::Air
                 },
-                modern_water_fog: true,
-                modern_sky: true,
+                modern: true,
                 biome_sky,
                 biome_fog,
                 ..SkyState::default()
@@ -9954,6 +9953,7 @@ fn held_shape(
                 uv: order.map(|i| [quad.uvs[i][0] * scale[0], quad.uvs[i][1] * scale[1]]),
                 normal: normals[usize::from(quad.direction).min(5)],
                 tint: u8::MAX,
+                atlas: None,
             }
         })
         .collect();
@@ -9961,7 +9961,7 @@ fn held_shape(
         model: mako_assets::HeldModel {
             quads,
             block: true,
-            frame_turned: false,
+            builtin: mako_assets::Builtin::None,
             third_person: Default::default(),
             first_person: Default::default(),
             head: Default::default(),

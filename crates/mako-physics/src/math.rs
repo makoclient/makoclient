@@ -62,31 +62,6 @@ pub fn atan2(y: f64, x: f64) -> f64 {
     angle
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct JavaRandom(i64);
-
-impl JavaRandom {
-    const MULTIPLIER: i64 = 0x5DEECE66D;
-    const MASK: i64 = (1 << 48) - 1;
-
-    pub(crate) fn new(seed: i64) -> Self {
-        Self((seed ^ Self::MULTIPLIER) & Self::MASK)
-    }
-
-    pub(crate) fn from_state(state: i64) -> Self {
-        Self(state & Self::MASK)
-    }
-
-    fn next(&mut self, bits: u32) -> i32 {
-        self.0 = (self.0.wrapping_mul(Self::MULTIPLIER).wrapping_add(0xB)) & Self::MASK;
-        (self.0 >> (48 - bits)) as i32
-    }
-
-    pub(crate) fn next_float(&mut self) -> f32 {
-        self.next(24) as f32 / (1 << 24) as f32
-    }
-}
-
 pub fn skylight_subtracted(world_time: u64) -> u8 {
     let ticks = (world_time % 24_000) as f32;
     let mut fraction = (ticks + 1.0) / 24_000.0 - 0.25;
@@ -175,16 +150,6 @@ mod tests {
         assert_eq!(atan2(0.0, 0.0), 0.0);
         assert_eq!(atan2(-0.0, -0.0), 0.0);
         assert!(atan2(f64::NAN, 1.0).is_nan());
-    }
-
-    #[test]
-    fn java_random_matches_known_java_floats() {
-        let mut random = JavaRandom::new(0);
-        assert_eq!(random.next_float(), 0.730_967_76);
-        assert_eq!(
-            JavaRandom::from_state(JavaRandom::new(0).0),
-            JavaRandom::new(0)
-        );
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mako_assets::{Image, MAX_TEXTURE_BYTES, player_cape, player_skin};
+use mako_assets::{Image, MAX_TEXTURE_BYTES, player_cape, player_skin_189};
 use mako_auth::{Auth, Endpoints, texture_hash};
 use mako_protocol::play::players::parse_textures;
 use mako_render::{Renderer, SKIN_SLOTS};
@@ -229,7 +229,7 @@ pub fn cache_dir() -> Option<PathBuf> {
 
 fn decode(kind: Kind, bytes: &[u8]) -> Option<Image> {
     let image = match kind {
-        Kind::Skin => player_skin(bytes),
+        Kind::Skin => player_skin_189(bytes),
         Kind::Cape => player_cape(bytes),
     };
     image.ok()

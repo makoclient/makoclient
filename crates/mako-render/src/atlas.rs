@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
-use mako_assets::{BlockAtlas, Image, UvRect};
+use mako_assets::{BlockAtlas, Image, MipFilter, UvRect};
 use mako_world::blocks::render_tables;
+
+use crate::gamma_mips;
 
 const TILE: u32 = 16;
 const CELL: u32 = 4;
@@ -149,6 +151,14 @@ pub fn checker_atlas() -> BlockAtlas {
             rgba,
         },
         tiles,
+        mips: MipFilter::AlphaWeighted,
+    }
+}
+
+pub fn atlas_mips(atlas: &BlockAtlas, levels: u8) -> Vec<Image> {
+    match atlas.mips {
+        MipFilter::AlphaWeighted => mip_chain(&atlas.image, levels),
+        MipFilter::Gamma => gamma_mips::chain(atlas, levels),
     }
 }
 
@@ -216,9 +226,35 @@ fn downsample_into(src: &[u8], src_width: u32, src_height: u32, rgba: &mut [u8])
 #[derive(Default)]
 pub struct TileMips {
     buf: Vec<u8>,
+    next: Vec<u8>,
 }
 
 impl TileMips {
+    /// Hands over every level of an animated tile below the first.
+    pub fn for_each(
+        &mut self,
+        filter: MipFilter,
+        (base, size, levels): (&[u8], u32, u32),
+        mut each: impl FnMut(u32, u32, &[u8]),
+    ) {
+        if filter == MipFilter::AlphaWeighted {
+            return self.for_each_level(base, size, levels, each);
+        }
+        let clear = gamma_mips::has_clear_texels(base, levels as usize);
+        self.buf.clear();
+        self.buf.extend_from_slice(base);
+        for level in 1..levels {
+            gamma_mips::halve(
+                &self.buf,
+                (size >> (level - 1)) as usize,
+                clear,
+                &mut self.next,
+            );
+            std::mem::swap(&mut self.buf, &mut self.next);
+            each(level, size >> level, &self.buf);
+        }
+    }
+
     pub fn for_each_level(
         &mut self,
         base: &[u8],

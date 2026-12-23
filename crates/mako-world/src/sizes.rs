@@ -189,17 +189,11 @@ impl crate::Entity {
             crate::EntityKind::Player { .. } => (0.6, 1.8, PLAYER_RENDER_WEIGHT),
             crate::EntityKind::Object { kind, .. } => {
                 let (width, height, weight) = object_render_box(kind)?;
-                if kind != OBJECT_ARMOR_STAND {
-                    (width, height, weight)
+                if kind == OBJECT_ARMOR_STAND {
+                    let tall = self.stand_height()?;
+                    (width * tall / height, tall, weight)
                 } else {
-                    let flags = self.meta_int(ARMOR_STAND_FLAGS_META);
-                    if flags & ARMOR_STAND_MARKER != 0 {
-                        return None;
-                    } else if flags & ARMOR_STAND_SMALL != 0 {
-                        (0.25, 0.9875, weight)
-                    } else {
-                        (width, height, weight)
-                    }
+                    (width, height, weight)
                 }
             }
         };
@@ -207,7 +201,19 @@ impl crate::Entity {
         Some(average_edge * ENTITY_RENDER_RANGE * weight)
     }
 
-    fn mob_box(&self, kind: u8) -> Option<EntitySize> {
+    /// None for a marker, which has no size.
+    pub(crate) fn stand_height(&self) -> Option<f32> {
+        let flags = self.meta_int(ARMOR_STAND_FLAGS_META);
+        if flags & ARMOR_STAND_MARKER != 0 {
+            None
+        } else if flags & ARMOR_STAND_SMALL != 0 {
+            Some(0.9875)
+        } else {
+            Some(1.975)
+        }
+    }
+
+    pub(crate) fn mob_box(&self, kind: u8) -> Option<EntitySize> {
         let base = mob_size(kind)?;
         let size = match kind {
             MOB_SLIME | MOB_MAGMA_CUBE => {

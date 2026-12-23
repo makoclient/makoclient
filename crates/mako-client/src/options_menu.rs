@@ -15,6 +15,7 @@ const HOVER: u32 = 0xffffa0;
 const RED: u32 = 0xff5555;
 const YELLOW: u32 = 0xffff55;
 const VIDEO_ROW: f32 = 25.0;
+const KEY_LABEL_MARGIN: f32 = 4.0;
 const KEY_ROW: f32 = 20.0;
 const RESERVED_HINT: &str = "RSHIFT is reserved for Mako";
 
@@ -213,6 +214,11 @@ fn difficulty_name(difficulty: u8) -> &'static str {
         2 => "Normal",
         _ => "Hard",
     }
+}
+
+/// The real client lets long key names run off the left edge of narrow screens.
+fn key_label_x(cx: f32, widest: f32) -> f32 {
+    (cx - 34.0 - widest).max(KEY_LABEL_MARGIN)
 }
 
 fn key_entries() -> Vec<Entry> {
@@ -1002,7 +1008,7 @@ impl OptionsMenu {
                 Entry::Header(_) => None,
             })
             .fold(0.0, f32::max);
-        let x = cx - 124.0;
+        let x = key_label_x(cx, label_w);
         for (row, entry) in self.entries.iter().enumerate() {
             let y = list.row_y(row, self.scroll);
             if y + KEY_ROW < list.top - 4.0 || y > list.bottom {
@@ -1021,7 +1027,7 @@ impl OptionsMenu {
                     );
                 }
                 Entry::Key(action) => {
-                    font.draw_flat(ui, x + 90.0 - label_w, y + 4.0, &action.label(), rgb(WHITE));
+                    font.draw_flat(ui, x, y + 4.0, &action.label(), rgb(WHITE));
                 }
             }
         }
@@ -1386,6 +1392,12 @@ mod tests {
         menu.key(KeyCode::KeyJ, &mut options);
         assert_eq!(options.keys.get(Action::Drop), Bind::Key(KeyCode::KeyJ));
         assert!(!menu.reserved_hint);
+    }
+
+    #[test]
+    fn key_names_stay_on_narrow_screens() {
+        assert_eq!(key_label_x(320.0, 155.0), 131.0);
+        assert_eq!(key_label_x(180.0, 155.0), KEY_LABEL_MARGIN);
     }
 
     #[test]

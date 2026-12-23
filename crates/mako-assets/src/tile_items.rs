@@ -2,17 +2,18 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use crate::client_atlas::ClientAtlas;
 use crate::items::{
-    GuiQuad, HeldModel, HeldQuad, ItemDisplay, ItemModel, ItemModels, bake_element,
+    Builtin, HeldModel, HeldQuad, ItemDisplay, ItemModel, ItemModels, bake_element,
     bake_held_element,
 };
+use crate::paint_order::back_to_front;
 use crate::{GUI_ATLAS_HEIGHT, GUI_ATLAS_SIZE, Image, VersionJar, decode_png};
 
 const TEXTURES: &str = "assets/minecraft/textures/";
 const SPAN: f32 = 64.0;
 const COPY_ROWS: u32 = 32;
 const SKULL_SCALE: f32 = 2.0;
-const SKULL_GUI_SCALE: f32 = 0.75;
 const BANNER_SCALE: f32 = 2.0 / 3.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -111,6 +112,9 @@ fn paste(rgba: &mut [u8], image: &Image, slot: Slot) -> bool {
     true
 }
 
+/// Degrees that the cloth of a banner leans when no wind blows.
+const CLOTH_LEAN: f32 = 0.45;
+
 struct Part {
     texture: &'static str,
     origin: [f32; 3],
@@ -120,6 +124,8 @@ struct Part {
     tinted: bool,
     scale: f32,
     turned: bool,
+    hangs: bool,
+    latched: bool,
 }
 
 fn element(part: &Part) -> Value {
@@ -165,14 +171,14 @@ fn element(part: &Part) -> Value {
         sides.swap(2, 3);
     }
     let [south, north, east, west] = sides;
-    let cap = |x: f32, y: f32| {
-        let mut spec = face(rect(x, y, dx, dz));
+    let cap = |uv: Value| {
+        let mut spec = face(uv);
         if part.turned {
             spec["rotation"] = json!(180);
         }
         spec
     };
-    json!({
+    let mut element = json!({
         "from": from,
         "to": to,
         "faces": {
@@ -180,10 +186,20 @@ fn element(part: &Part) -> Value {
             "north": face(north),
             "east": face(east),
             "west": face(west),
-            "up": cap(tu + dz, tv),
-            "down": cap(tu + dz + dx, tv),
+            "up": cap(rect(tu + dz, tv, dx, dz)),
+            // The client draws the bottom of a box upside down.
+            "down": cap(rect(tu + dz + dx, tv + dz, dx, -dz)),
         }
-    })
+    });
+    if part.hangs {
+        // The cloth of a banner leans on its upper edge.
+        element["rotation"] = json!({
+            "origin": [8.0, grow(16.0 - oy), 8.0],
+            "axis": "x",
+            "angle": CLOTH_LEAN,
+        });
+    }
+    element
 }
 
 fn chest_parts(texture: &'static str) -> Vec<Part> {
@@ -196,50 +212,58 @@ fn chest_parts(texture: &'static str) -> Vec<Part> {
         tinted: false,
         scale: 1.0,
         turned: false,
+        hangs: false,
+        latched: true,
     };
     vec![
-        part([1.0, 6.0, 1.0], [14.0, 10.0, 14.0], [0.0, 19.0]),
         part([1.0, 2.0, 1.0], [14.0, 5.0, 14.0], [0.0, 0.0]),
         part([7.0, 5.0, 0.0], [2.0, 4.0, 1.0], [0.0, 0.0]),
+        part([1.0, 6.0, 1.0], [14.0, 10.0, 14.0], [0.0, 19.0]),
     ]
 }
 
 fn skull_parts(texture: &'static str, hat: bool) -> Vec<Part> {
     let mut parts = vec![Part {
         texture,
-        origin: [4.0, 0.0, 4.0],
+        origin: [4.0, 4.0, 4.0],
         size: [8.0, 8.0, 8.0],
         offset: [0.0, 0.0],
         grow: 0.0,
         tinted: false,
         scale: SKULL_SCALE,
         turned: false,
+        hangs: false,
+        latched: false,
     }];
     if hat {
         parts.push(Part {
             texture,
-            origin: [4.0, 0.0, 4.0],
+            origin: [4.0, 4.0, 4.0],
             size: [8.0, 8.0, 8.0],
             offset: [32.0, 0.0],
             grow: 0.25,
             tinted: false,
             scale: SKULL_SCALE,
             turned: false,
+            hangs: false,
+            latched: false,
         });
     }
     parts
 }
 
 fn banner_parts() -> Vec<Part> {
-    let part = |origin, size, offset, tinted| Part {
+    let part = |origin, size, offset, cloth| Part {
         texture: "tile_banner",
         origin,
         size,
         offset,
         grow: 0.0,
-        tinted,
+        tinted: cloth,
         scale: BANNER_SCALE,
         turned: true,
+        hangs: cloth,
+        latched: false,
     };
     vec![
         part([-2.0, -24.0, 6.0], [20.0, 40.0, 1.0], [0.0, 0.0], true),
@@ -260,7 +284,7 @@ fn merged_display(models: &[Value]) -> Value {
     }
     display
         .entry("thirdperson")
-        .or_insert_with(|| json!({"rotation": [10, -45, 170], "translation": [0, 1.5, -2.75], "scale": [0.375, 0.375, 0.375]}));
+        .or_insert_with(|| json!({"rotation": [-13.99545, -133.21918, 165.56724], "translation": [0, 1.5, -2.5], "scale": [0.375, 0.375, 0.375]}));
     display.entry("firstperson").or_insert_with(
         || json!({"rotation": [0, -135, 25], "translation": [0, 4, 2], "scale": [0.4, 0.4, 0.4]}),
     );
@@ -268,30 +292,57 @@ fn merged_display(models: &[Value]) -> Value {
 }
 
 fn bake(
+    name: &str,
     parts: &[Part],
     display: &Value,
     icons: &HashMap<String, [f32; 3]>,
 ) -> Option<(ItemModel, HeldModel)> {
+    let skull = name.starts_with("skull_");
     let transform = ItemDisplay::from_json(display.get("gui"));
-    let mut gui: Vec<(GuiQuad, f32)> = Vec::new();
+    let mut gui = Vec::new();
     let mut held: Vec<HeldQuad> = Vec::new();
     for part in parts {
         let textures = HashMap::from([("t".to_string(), part.texture.to_string())]);
         let element = element(part);
-        bake_element(&element, &textures, icons, &transform, SPAN, &mut gui);
-        bake_held_element(&element, &textures, icons, SPAN, &mut held);
+        // The client turns what it draws with code around, unlike the models of hands here.
+        let shown = if part.latched {
+            self::element(&Part {
+                turned: true,
+                ..*part
+            })
+        } else {
+            element.clone()
+        };
+        bake_element(&shown, &textures, icons, &transform, None, &mut gui);
+        bake_held_element(
+            &element,
+            &textures,
+            icons,
+            &ClientAtlas::default(),
+            &mut held,
+        );
     }
     if gui.is_empty() || held.is_empty() {
         return None;
     }
-    let frame_turned = parts.iter().any(|part| part.turned);
-    gui.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let builtin = if skull {
+        Builtin::Skull
+    } else if parts.iter().any(|part| part.turned) {
+        Builtin::Banner
+    } else {
+        Builtin::Chest
+    };
+    if skull {
+        // The client draws both sides of the faces of a skull, lit the same.
+        let insides: Vec<_> = held.iter().map(HeldQuad::flipped).collect();
+        held.extend(insides);
+    }
     Some((
-        ItemModel::Block(gui.into_iter().map(|(q, _)| q).collect()),
+        ItemModel::Block(back_to_front(&gui)),
         HeldModel {
             quads: held,
             block: true,
-            frame_turned,
+            builtin,
             third_person: ItemDisplay::from_json(display.get("thirdperson")),
             first_person: ItemDisplay::from_json(display.get("firstperson")),
             head: ItemDisplay::from_json(display.get("head")),
@@ -321,13 +372,7 @@ impl VersionJar {
                 _ => break,
             }
         }
-        let mut display = merged_display(&models);
-        if name.starts_with("skull_") && display.get("gui").is_some() {
-            let scale = SKULL_GUI_SCALE;
-            display["gui"]["scale"] = json!([scale, scale, scale]);
-            display["gui"]["translation"] = json!([0.0, -4.0 * scale, 0.0]);
-        }
-        display
+        merged_display(&models)
     }
 
     pub fn tile_item_models(&mut self, atlas: &mut [u8], models: &mut ItemModels) -> usize {
@@ -361,7 +406,7 @@ impl VersionJar {
         let mut added = 0;
         for (name, parts) in items {
             let display = self.item_display(name);
-            if let Some((model, held)) = bake(&parts, &display, &icons) {
+            if let Some((model, held)) = bake(name, &parts, &display, &icons) {
                 models.insert(name, model, held);
                 added += 1;
             }
@@ -398,8 +443,13 @@ mod tests {
 
     #[test]
     fn chest_bakes_for_gui_and_hand_with_uvs_inside_its_slot() {
-        let (model, held) =
-            bake(&chest_parts("tile_chest"), &merged_display(&[]), &icons()).unwrap();
+        let (model, held) = bake(
+            "chest",
+            &chest_parts("tile_chest"),
+            &merged_display(&[]),
+            &icons(),
+        )
+        .unwrap();
         let ItemModel::Block(quads) = model else {
             panic!("expected a block model");
         };
@@ -410,7 +460,7 @@ mod tests {
             }
         }
         assert_eq!(held.quads.len(), 18);
-        assert!(held.block && !held.frame_turned);
+        assert!(held.block && held.builtin == Builtin::Chest);
     }
 
     #[test]
@@ -428,41 +478,44 @@ mod tests {
 
     #[test]
     fn banner_flag_is_tinted_and_bar_is_not() {
-        let (_, held) = bake(&banner_parts(), &merged_display(&[]), &icons()).unwrap();
+        let (_, held) = bake("banner", &banner_parts(), &merged_display(&[]), &icons()).unwrap();
         assert_eq!(held.quads.iter().filter(|q| q.tint != 255).count(), 6);
         assert_eq!(held.quads.len(), 18);
-        assert!(held.frame_turned);
+        assert_eq!(held.builtin, Builtin::Banner);
     }
 
     #[test]
     fn banner_item_stands_on_its_pole_with_the_cloth_in_front() {
-        let (model, held) = bake(&banner_parts(), &merged_display(&[]), &icons()).unwrap();
+        let (model, held) =
+            bake("banner", &banner_parts(), &merged_display(&[]), &icons()).unwrap();
         let corners = || held.quads.iter().flat_map(|q| q.corners);
         let low = corners().map(|c| c[1]).fold(f32::INFINITY, f32::min);
         let high = corners().map(|c| c[1]).fold(f32::NEG_INFINITY, f32::max);
         assert!(low.abs() < 1e-4, "{low}");
-        assert!((high - 11.0 / 6.0).abs() < 1e-4, "{high}");
+        assert!((high - 11.0 / 6.0).abs() < 1e-3, "{high}");
         let front = corners().map(|c| c[2]).fold(f32::INFINITY, f32::min);
-        assert!((front - 5.0 / 12.0).abs() < 1e-4, "{front}");
+        assert!((front - 5.0 / 12.0).abs() < 0.02, "{front}");
         assert!(matches!(model, ItemModel::Block(_)));
     }
 
     #[test]
     fn human_skull_has_a_hat_layer() {
         let plain = bake(
+            "skull_skeleton",
             &skull_parts("tile_skeleton", false),
             &merged_display(&[]),
             &icons(),
         )
         .unwrap();
         let human = bake(
+            "skull_char",
             &skull_parts("tile_char", true),
             &merged_display(&[]),
             &icons(),
         )
         .unwrap();
-        assert_eq!(plain.1.quads.len(), 6);
-        assert_eq!(human.1.quads.len(), 12);
+        assert_eq!(plain.1.quads.len(), 6 * 2);
+        assert_eq!(human.1.quads.len(), 12 * 2);
     }
 
     #[test]

@@ -1,15 +1,19 @@
-use glam::Vec3;
-use mako_physics::Player;
+use glam::{DVec3, Vec3};
+use mako_physics::{Player, Point};
 use mako_render::Camera;
 use mako_world::entities::FLAG_SNEAKING;
 use mako_world::{Entities, Entity, EntityKind, FixedPos};
 
-use crate::animation::{Animator, Sample};
+use crate::animation::{Animator, Motion, Sample};
+use crate::creature::Surroundings;
 use crate::net::EntityEvent;
+use crate::sim::camera_yaw;
 
-pub const THIRD_PERSON_DISTANCE: f32 = 4.0;
+pub const THIRD_PERSON_DISTANCE: f64 = 4.0;
 pub const FIRST_PERSON_OFFSET: f32 = 0.1;
-const CLIP_OFFSET: f32 = 0.1;
+const CLIP_OFFSET: f64 = 0.1_f32 as f64;
+/// A sleeper sees from higher than their eyes are.
+pub const SLEEPING_EYE_HEIGHT: f64 = 0.9;
 const SELF_ID: i32 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -34,22 +38,21 @@ impl Perspective {
     }
 }
 
-pub fn clipped_distance(
-    eye: Vec3,
-    direction: Vec3,
-    trace: &mut impl FnMut(Vec3, Vec3) -> Option<Vec3>,
-) -> f32 {
+/// Goes from the eye along `direction` until a block is in the way.
+/// `trace` gives where a line between two points first meets a block.
+fn clipped_distance(
+    eye: DVec3,
+    direction: DVec3,
+    trace: &mut impl FnMut(Point, Point) -> Option<Point>,
+) -> f64 {
     let mut distance = THIRD_PERSON_DISTANCE;
-    for corner in 0..8u32 {
-        let offset = Vec3::new(
-            ((corner & 1) as f32 * 2.0 - 1.0) * CLIP_OFFSET,
-            ((corner >> 1 & 1) as f32 * 2.0 - 1.0) * CLIP_OFFSET,
-            ((corner >> 2 & 1) as f32 * 2.0 - 1.0) * CLIP_OFFSET,
-        );
-        let start = eye + offset;
-        let end = start + direction * THIRD_PERSON_DISTANCE;
-        if let Some(hit) = trace(start, end) {
-            distance = distance.min((hit - eye).length());
+    for corner in 0..8 {
+        let side = |bit: i32| f64::from((corner >> bit & 1) * 2 - 1) * CLIP_OFFSET;
+        let offset = DVec3::new(side(0), side(1), side(2));
+        // The client moves the far end sideways by the last offset too.
+        let end = eye + direction * THIRD_PERSON_DISTANCE + offset + DVec3::X * offset.z;
+        if let Some(hit) = trace((eye + offset).to_array(), end.to_array()) {
+            distance = distance.min(DVec3::from(hit).distance(eye));
         }
     }
     distance
@@ -58,28 +61,31 @@ pub fn clipped_distance(
 pub fn render_camera(
     first: &Camera,
     perspective: Perspective,
-    mut trace: impl FnMut(Vec3, Vec3) -> Option<Vec3>,
+    mut trace: impl FnMut(Point, Point) -> Option<Point>,
 ) -> Camera {
     let look = first.forward();
+    let mut pulled = |direction: Vec3| {
+        let distance = clipped_distance(first.eye(), direction.as_dvec3(), &mut trace);
+        first.shifted(direction * distance as f32)
+    };
     match perspective {
         Perspective::First => first.shifted(-look * FIRST_PERSON_OFFSET),
-        Perspective::Back => {
-            let distance = clipped_distance(first.position, -look, &mut trace);
-            first.shifted(-look * distance)
-        }
-        Perspective::Front => {
-            let distance = clipped_distance(first.position, look, &mut trace);
-            Camera {
-                yaw: first.yaw + std::f32::consts::PI,
-                pitch: -first.pitch,
-                ..first.shifted(look * distance)
-            }
-        }
+        Perspective::Back => pulled(-look),
+        Perspective::Front => Camera {
+            yaw: first.yaw + std::f32::consts::PI,
+            pitch: -first.pitch,
+            ..pulled(look)
+        },
     }
 }
 
-fn angle_byte(degrees: f32) -> i8 {
-    ((degrees * 256.0 / 360.0).floor() as i64 & 0xff) as u8 as i8
+/// The view of somebody with their feet at `feet` in a bed whose head points to `head` on x and z.
+pub fn sleeping_camera(first: &Camera, feet: DVec3, head: [f32; 2]) -> Camera {
+    let mut camera = *first;
+    camera.set_eye(feet + DVec3::Y * SLEEPING_EYE_HEIGHT);
+    camera.yaw = camera_yaw(head[0].atan2(-head[1]).to_degrees());
+    camera.pitch = 0.0;
+    camera
 }
 
 #[derive(Debug, Default)]
@@ -94,26 +100,39 @@ impl SelfModel {
         self.animator.clear();
     }
 
-    pub fn update(&mut self, dt: f32, player: &Player) {
-        let pos = FixedPos {
-            x: (player.x * 32.0).round() as i32,
-            y: (player.y * 32.0).round() as i32,
-            z: (player.z * 32.0).round() as i32,
-        };
-        let (yaw, pitch) = (angle_byte(player.yaw), angle_byte(player.pitch));
-        if self.entities.get(SELF_ID).is_none() {
-            let entity = Entity::new(EntityKind::Player { uuid: 0 }, pos, yaw, pitch);
-            self.entities.spawn(SELF_ID, entity);
-        } else {
-            self.entities
-                .teleport(SELF_ID, pos, yaw, pitch, player.on_ground);
-        }
-        self.entities
-            .head_look(SELF_ID, angle_byte(player.head_yaw));
+    /// One tick of the player, on the living thing `mount`.
+    pub fn tick(&mut self, player: &Player, mount: Option<&Motion>) {
+        self.spawn(player);
+        let at = [player.x, player.y, player.z];
+        self.entities.place(SELF_ID, at, player.yaw, player.pitch);
         self.entities
             .set_flags(SELF_ID, if player.sneaking { FLAG_SNEAKING } else { 0 });
+        self.animator
+            .tick(&self.entities, None, |_, _| Surroundings::default());
+        if let Some(motion) = self.animator.get_mut(SELF_ID) {
+            motion.look(player.head_yaw);
+            if let Some(mount) = mount {
+                motion.sit(mount);
+            }
+        }
+    }
+
+    /// Shows the share `alpha` of the tick.
+    pub fn show(&mut self, player: &Player, alpha: f64) {
+        self.spawn(player);
+        self.animator.follow(alpha);
+    }
+
+    fn spawn(&mut self, player: &Player) {
+        if self.entities.get(SELF_ID).is_some() {
+            return;
+        }
+        let zero = FixedPos { x: 0, y: 0, z: 0 };
+        let entity = Entity::new(EntityKind::Player { uuid: 0 }, zero, 0, 0);
+        self.entities.spawn(SELF_ID, entity);
+        let at = [player.x, player.y, player.z];
+        self.entities.place(SELF_ID, at, player.yaw, player.pitch);
         self.animator.track(&self.entities);
-        self.animator.advance(dt, &self.entities);
     }
 
     pub fn swing(&mut self) {
@@ -148,16 +167,8 @@ mod tests {
     fn world_trace<'a>(
         world: &'a World,
         scratch: &'a mut Vec<Aabb>,
-    ) -> impl FnMut(Vec3, Vec3) -> Option<Vec3> + 'a {
-        move |from, to| {
-            trace_any_block_point(
-                world,
-                from.as_dvec3().to_array(),
-                to.as_dvec3().to_array(),
-                scratch,
-            )
-            .map(|hit| glam::DVec3::from_array(hit).as_vec3())
-        }
+    ) -> impl FnMut(Point, Point) -> Option<Point> + 'a {
+        move |from, to| trace_any_block_point(world, from, to, scratch)
     }
 
     fn back_distance(world: &World, eye: Vec3, yaw: f32, pitch: f32) -> f32 {
@@ -204,7 +215,7 @@ mod tests {
     #[test]
     fn first_person_steps_back_by_the_vanilla_offset() {
         let first = camera();
-        let view = render_camera(&first, Perspective::First, |_, _| Some(Vec3::ZERO));
+        let view = render_camera(&first, Perspective::First, |_, _| Some([0.0; 3]));
         assert!(
             ((first.eye() - view.eye()) - (first.forward() * FIRST_PERSON_OFFSET).as_dvec3())
                 .length()
@@ -220,7 +231,9 @@ mod tests {
     fn back_view_sits_four_blocks_behind_the_eye_in_open_air() {
         let first = camera();
         let back = render_camera(&first, Perspective::Back, |_, _| None);
-        assert!((back.position.distance(first.position) - THIRD_PERSON_DISTANCE).abs() < 1e-4);
+        assert!(
+            (back.position.distance(first.position) - THIRD_PERSON_DISTANCE as f32).abs() < 1e-4
+        );
         assert!(back.forward().dot(first.forward()) > 0.999);
         assert!(back.position.z > first.position.z);
     }
@@ -230,17 +243,26 @@ mod tests {
         let mut first = camera();
         first.pitch = 0.3;
         let front = render_camera(&first, Perspective::Front, |_, _| None);
-        assert!((front.position.distance(first.position) - THIRD_PERSON_DISTANCE).abs() < 1e-4);
+        assert!(
+            (front.position.distance(first.position) - THIRD_PERSON_DISTANCE as f32).abs() < 1e-4
+        );
         let to_player = (first.position - front.position).normalize();
         assert!(front.forward().dot(to_player) > 0.999);
     }
 
     #[test]
-    fn solid_walls_pull_the_camera_in() {
-        let mut world = flat_world();
-        fill(&mut world, [-1, 60, 3], [1, 80, 3], 1, 0);
-        let gap = back_distance(&world, Vec3::new(0.5, 70.0, 0.5), 0.0, 0.0);
-        assert!((gap - 2.5).abs() < 0.2, "{gap}");
+    fn walls_pull_the_camera_in() {
+        let first = camera();
+        let wall = |from: Point, to: Point| {
+            let share = (3.0 - from[2]) / (to[2] - from[2]);
+            let along = |i: usize| from[i] + (to[i] - from[i]) * share;
+            Some([along(0), along(1), 3.0])
+        };
+        let back = render_camera(&first, Perspective::Back, wall);
+        let gap = back.position.distance(first.position);
+        assert!((gap - 2.5).abs() < 0.1, "{gap}");
+        let inside = render_camera(&first, Perspective::Back, |from, _| Some(from));
+        assert!(inside.position.distance(first.position) <= 0.2);
     }
 
     #[test]
@@ -249,7 +271,10 @@ mod tests {
         for id in [8u16, 9, 10, 11] {
             fill(&mut world, [-1, 60, 0], [1, 80, 6], id, 0);
             let gap = back_distance(&world, Vec3::new(0.5, 70.0, 0.5), 0.0, 0.0);
-            assert!((gap - THIRD_PERSON_DISTANCE).abs() < 1e-4, "{id} {gap}");
+            assert!(
+                (gap - THIRD_PERSON_DISTANCE as f32).abs() < 1e-4,
+                "{id} {gap}"
+            );
         }
     }
 
@@ -357,26 +382,19 @@ mod tests {
         let mut model = SelfModel::default();
         assert!(model.sample().is_none());
         let mut player = Player::new(0.0, 64.0, 0.0, 0.0, 0.0);
-        model.update(0.0, &player);
+        model.show(&player, 0.0);
         for _ in 0..30 {
             player.x += 0.2;
-            model.update(0.05, &player);
+            model.tick(&player, None);
         }
+        model.show(&player, 0.5);
         let sample = model.sample().unwrap();
         assert!(sample.limb_amount > 0.2);
         model.swing();
-        model.update(0.05, &player);
-        model.update(0.05, &player);
+        model.tick(&player, None);
+        model.tick(&player, None);
         assert!(model.sample().unwrap().swing > 0.0);
         model.clear();
         assert!(model.sample().is_none());
-    }
-
-    #[test]
-    fn angles_wrap_into_bytes() {
-        assert_eq!(angle_byte(0.0), 0);
-        assert_eq!(angle_byte(90.0), 64);
-        assert_eq!(angle_byte(-90.0), -64);
-        assert_eq!(angle_byte(360.0 + 90.0), 64);
     }
 }

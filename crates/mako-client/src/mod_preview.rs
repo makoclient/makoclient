@@ -4,7 +4,7 @@ use mako_render::hearts::HeartColor;
 use mako_render::objects::{tnt_flash, tnt_swell};
 use mako_render::{
     ARMOUR_SLOTS, CAPE_SEGMENTS, Cape, CapeSwing, Color, EntityMesh, HealthLabel, MobInstance,
-    MobKind, MobLook, PlayerInstance, PlayerPose, Ui, rgb, rgba,
+    MobKind, MobLook, PlayerExtras, PlayerInstance, PlayerPose, Ui, rgb, rgba,
 };
 use mako_world::{Enchantment, ItemStack, SKIN_PARTS_ALL, SkinModel};
 
@@ -264,6 +264,7 @@ impl HealthPreview {
             layers: SKIN_PARTS_ALL,
             local: true,
             armour: [None; ARMOUR_SLOTS],
+            extras: PlayerExtras::default(),
         };
         let mob = MobInstance::new(MobKind::Zombie, MobLook::default(), Vec3::ZERO);
         let at = |x, y| {
@@ -365,6 +366,7 @@ impl LockerPreview {
             layers: SKIN_PARTS_ALL,
             local: true,
             armour: [None; ARMOUR_SLOTS],
+            extras: PlayerExtras::default(),
         };
         mesh.showcase_player(&player, self.anchor, self.yaw, self.scale);
     }

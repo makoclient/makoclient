@@ -17,6 +17,8 @@ const PAD: usize = SECTION_SIZE + 2;
 const PAD_LAYER: usize = PAD * PAD;
 const PAD_VOLUME: usize = PAD * PAD * PAD;
 const MODEL_UNITS: u32 = 128;
+/// A tenth of occlusion in the 1/40 steps of the packed model vertex.
+const AO_TENTH: u32 = 4;
 
 const WHITE_TINT: u32 = 0xFF_FFFF;
 const GRASS_TINT: u32 = 0x7C_BD6B;
@@ -330,10 +332,10 @@ fn blend(lights: &[VertexLight; 4], face: usize, corner: &[u16; 3]) -> VertexLig
     }
 }
 
-/// The occluding share of a corner in the tenths a model vertex carries. It has three bits, so
-/// the fourth occluder's 0.8 travels as 7 (the shader reads it back).
+/// The occluding share of a corner in the steps a model vertex carries. It has five bits, so
+/// the fourth occluder's 32 steps travel as 31 (the shader reads them back).
 fn packed_occlusion(tenths: u32) -> u32 {
-    tenths.min(7)
+    (tenths * AO_TENTH).min(31)
 }
 
 /// Whether every corner of a quad lies on the side `face` of its cell.
@@ -931,7 +933,7 @@ impl MesherV774 {
                 ..SectionMesh::default()
             };
         };
-        let tints = self.tinter.palette;
+        let tints = self.tinter.palette[..self.tinter.len].to_vec();
         SectionMesh {
             bounds: vertex_bounds(&vertices),
             vertices,
@@ -1061,7 +1063,7 @@ fn emit_fluid(
             shade,
             sky: light.sky,
             block: light.block,
-            ao: light.ao,
+            ao: packed_occlusion(light.ao),
         }));
     };
 
@@ -1553,12 +1555,12 @@ mod tests {
     #[test]
     fn floor_corners_darken_beside_walls_in_fifths() {
         let corners = floor_corners(1, &[[4, -62, 5]]);
-        assert_eq!(corners[&(false, false)], 2);
-        assert_eq!(corners[&(false, true)], 2);
+        assert_eq!(corners[&(false, false)], 2 * AO_TENTH);
+        assert_eq!(corners[&(false, true)], 2 * AO_TENTH);
         assert_eq!(corners[&(true, false)], 0);
         assert_eq!(
             floor_corners(1, &[[4, -62, 5], [4, -62, 4]])[&(false, false)],
-            4
+            4 * AO_TENTH
         );
     }
 
@@ -1566,13 +1568,13 @@ mod tests {
     fn a_diagonal_is_dropped_only_behind_walls_that_go_on_upwards() {
         // Two low walls: the open diagonal is still sampled.
         let low = [[4, -62, 5], [5, -62, 4]];
-        assert_eq!(floor_corners(1, &low)[&(false, false)], 4);
+        assert_eq!(floor_corners(1, &low)[&(false, false)], 4 * AO_TENTH);
         // Walls two high hide it, and the east cell of the face stands in: open here.
         let tall = [[4, -62, 5], [5, -62, 4], [4, -61, 5], [5, -61, 4]];
-        assert_eq!(floor_corners(1, &tall)[&(false, false)], 4);
+        assert_eq!(floor_corners(1, &tall)[&(false, false)], 4 * AO_TENTH);
         // With the east wall as one of the two, the stand-in is that wall.
         let east = [[6, -62, 5], [5, -62, 4], [6, -61, 5], [5, -61, 4]];
-        assert_eq!(floor_corners(1, &east)[&(true, false)], 6);
+        assert_eq!(floor_corners(1, &east)[&(true, false)], 6 * AO_TENTH);
     }
 
     #[test]

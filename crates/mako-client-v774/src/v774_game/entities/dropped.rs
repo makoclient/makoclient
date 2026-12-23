@@ -605,6 +605,7 @@ mod tests {
         HeldSprite {
             model: HeldModel {
                 quads: vec![HeldQuad {
+                    atlas: None,
                     corners: [
                         [0.0, 1.0, 0.5],
                         [1.0, 1.0, 0.5],
@@ -616,7 +617,7 @@ mod tests {
                     tint: 255,
                 }],
                 block,
-                frame_turned: false,
+                builtin: mako_assets::Builtin::None,
                 third_person: ItemDisplay::default(),
                 first_person: ItemDisplay::default(),
                 head: ItemDisplay::default(),

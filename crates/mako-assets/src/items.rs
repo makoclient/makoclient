@@ -1,3 +1,5 @@
+use crate::client_atlas::ClientAtlas;
+use crate::paint_order::{Face, back_to_front};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -27,6 +29,8 @@ pub fn frame_key(stem: &str, frame: usize) -> String {
     format!("items/{stem}#{frame}")
 }
 
+/// Sides of a block that a menu shows.
+const BLOCK_SIDES_SEEN: usize = 3;
 const AMBIENT: f32 = 0.4;
 const DIFFUSE: f32 = 0.6;
 const LIGHTS: [[f32; 3]; 2] = [[0.2, 1.0, -0.7], [-0.2, 1.0, 0.7]];
@@ -35,14 +39,19 @@ const LIGHTS: [[f32; 3]; 2] = [[0.2, 1.0, -0.7], [-0.2, 1.0, 0.7]];
 pub struct Layer {
     pub icon: [f32; 3],
     pub tint: u8,
+    /// What to add to a place in `icon` for the one in the atlas of the 1.8.9 client.
+    pub atlas: [f32; 2],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GuiQuad {
     pub pos: [[f32; 2]; 4],
     pub uv: [[f32; 2]; 4],
+    /// More than 1 where both lights of the menu fall; the client cuts it off after the tint.
     pub shade: f32,
     pub tinted: bool,
+    /// Like that of `Layer`; none for items that the client draws with code.
+    pub atlas: Option<[f32; 2]>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,6 +65,9 @@ const THICKNESS: f32 = 1.0 / 16.0;
 const SLAB_BACK: f32 = 0.5 - THICKNESS / 2.0;
 const SLAB_FRONT: f32 = 0.5 + THICKNESS / 2.0;
 const OPAQUE_ALPHA: u8 = 25;
+/// Block models of item frames, kept with the models of items under these names.
+pub const FRAME_MODEL: &str = "block/item_frame";
+pub const MAP_FRAME_MODEL: &str = "block/item_frame_map";
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct HeldQuad {
@@ -63,13 +75,46 @@ pub struct HeldQuad {
     pub uv: [[f32; 2]; 4],
     pub normal: Vec3,
     pub tint: u8,
+    /// What to add to `uv` for the place of the texture in the atlas of the 1.8.9 client.
+    pub atlas: Option<[f32; 2]>,
+}
+
+impl HeldQuad {
+    /// The same quad, seen from behind.
+    pub fn flipped(&self) -> Self {
+        let mut quad = *self;
+        quad.corners.reverse();
+        quad.uv.reverse();
+        quad
+    }
+}
+
+/// Items that the client draws with code instead of a model. Their models here face the way that
+/// suits a hand; `half_turned` says where the client turns them around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Builtin {
+    #[default]
+    None,
+    Chest,
+    Skull,
+    Banner,
+}
+
+impl Builtin {
+    pub fn half_turned(self, framed: bool) -> bool {
+        match self {
+            Self::None | Self::Banner => false,
+            Self::Chest => true,
+            Self::Skull => framed,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HeldModel {
     pub quads: Vec<HeldQuad>,
     pub block: bool,
-    pub frame_turned: bool,
+    pub builtin: Builtin,
     pub third_person: ItemDisplay,
     pub first_person: ItemDisplay,
     /// The `head` display: how the item sits on a head (a helmet slot).
@@ -337,17 +382,26 @@ impl VersionJar {
             .filter(|n| !n.contains('/'))
             .map(str::to_string)
             .collect();
+        let places = ClientAtlas::new(self.entry_names(), icons);
         let mut models = HashMap::new();
         let mut held = HashMap::new();
         let mut json_cache: FxHashMap<String, Arc<Value>> = FxHashMap::default();
         for name in names {
-            match self.bake_item(&name, icons, atlas, atlas_size, &mut json_cache) {
+            let path = format!("item/{name}");
+            match self.bake_model(&path, icons, atlas, atlas_size, &places, &mut json_cache) {
                 Ok(Some((model, hand))) => {
                     held.insert(name.clone(), hand);
                     models.insert(name, model);
                 }
                 Ok(None) => {}
                 Err(e) => log::warn!("skipping item model {name}: {e}"),
+            }
+        }
+        for path in [FRAME_MODEL, MAP_FRAME_MODEL] {
+            if let Ok(Some((_, model))) =
+                self.bake_model(path, icons, atlas, atlas_size, &places, &mut json_cache)
+            {
+                held.insert(path.to_string(), model);
             }
         }
         ItemModels { models, held }
@@ -370,15 +424,16 @@ impl VersionJar {
         Ok(parsed)
     }
 
-    fn bake_item(
+    fn bake_model(
         &mut self,
-        name: &str,
+        path: &str,
         icons: &HashMap<String, [f32; 3]>,
         atlas: &[u8],
         atlas_size: u32,
+        places: &ClientAtlas,
         json_cache: &mut FxHashMap<String, Arc<Value>>,
     ) -> Result<Option<(ItemModel, HeldModel)>> {
-        let mut chain = vec![self.model_json_cached(&format!("item/{name}"), json_cache)?];
+        let mut chain = vec![self.model_json_cached(path, json_cache)?];
         let mut generated = false;
         while chain.len() < MAX_PARENTS {
             let Some(parent) = chain
@@ -407,9 +462,11 @@ impl VersionJar {
             let layers: Vec<Layer> = (0..5u8)
                 .map_while(|i| {
                     let texture = resolve(&textures, &format!("layer{i}"))?;
+                    let icon = *icons.get(texture)?;
                     Some(Layer {
-                        icon: *icons.get(texture)?,
+                        icon,
                         tint: i,
+                        atlas: places.shift(icon).unwrap_or_default(),
                     })
                 })
                 .collect();
@@ -418,12 +475,17 @@ impl VersionJar {
             }
             let mut quads = Vec::new();
             for layer in &layers {
+                let first = quads.len();
                 extrude_icon(atlas, atlas_size, layer.icon, layer.tint, &mut quads);
+                let shift = places.shift(layer.icon);
+                quads[first..]
+                    .iter_mut()
+                    .for_each(|quad| quad.atlas = shift);
             }
             let held = HeldModel {
                 quads,
                 block: false,
-                frame_turned: false,
+                builtin: Builtin::None,
                 third_person,
                 first_person,
                 head: display("head"),
@@ -445,24 +507,25 @@ impl VersionJar {
                 &textures,
                 icons,
                 &transform,
-                ICON as f32,
+                Some(places),
                 &mut quads,
             );
-            bake_held_element(element, &textures, icons, ICON as f32, &mut held_quads);
+            bake_held_element(element, &textures, icons, places, &mut held_quads);
         }
-        quads.sort_by(|a, b| a.1.total_cmp(&b.1));
+        // The outside of slime is drawn first and keeps the inside out of the depth buffer.
+        let clear = |face: &Face| see_through(atlas, atlas_size, face.quad.uv);
+        if fills_block(&elements[0]) && quads.first().is_some_and(clear) {
+            quads.truncate(BLOCK_SIDES_SEEN);
+        }
         let held = HeldModel {
             quads: held_quads,
             block: true,
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person,
             first_person,
             head: display("head"),
         };
-        Ok(Some((
-            ItemModel::Block(quads.into_iter().map(|(q, _)| q).collect()),
-            held,
-        )))
+        Ok(Some((ItemModel::Block(back_to_front(&quads)), held)))
     }
 }
 
@@ -592,7 +655,7 @@ fn brightness(normal: Vec3) -> f32 {
         .iter()
         .map(|l| DIFFUSE * dot(normal, *l).max(0.0))
         .sum();
-    (AMBIENT + lit).min(1.0)
+    AMBIENT + lit
 }
 
 const FACES: [(&str, Vec3); 6] = [
@@ -673,13 +736,29 @@ fn element_rotation(element: &Value, p: Vec3) -> Vec3 {
     [r[0] + origin[0], r[1] + origin[1], r[2] + origin[2]]
 }
 
+fn fills_block(element: &Value) -> bool {
+    vec3(element.get("from")) == Some([0.0; 3]) && vec3(element.get("to")) == Some([16.0; 3])
+}
+
+/// Whether the part of the picture in `uv` has texels that let something shine through.
+fn see_through(rgba: &[u8], width: u32, uv: [[f32; 2]; 4]) -> bool {
+    let low = |axis: usize| uv.iter().map(|at| at[axis] as usize).min().unwrap_or(0);
+    let high = |axis: usize| uv.iter().map(|at| at[axis] as usize).max().unwrap_or(0);
+    (low(1)..high(1)).any(|y| {
+        (low(0)..high(0)).any(|x| {
+            let alpha = rgba.get((y * width as usize + x) * 4 + 3);
+            alpha.is_some_and(|alpha| (26..255).contains(alpha))
+        })
+    })
+}
+
 pub(crate) fn bake_element(
     element: &Value,
     textures: &HashMap<String, String>,
     icons: &HashMap<String, [f32; 3]>,
     transform: &ItemDisplay,
-    _span: f32,
-    out: &mut Vec<(GuiQuad, f32)>,
+    places: Option<&ClientAtlas>,
+    out: &mut Vec<Face>,
 ) {
     let (Some(from), Some(to)) = (vec3(element.get("from")), vec3(element.get("to"))) else {
         return;
@@ -724,12 +803,12 @@ pub(crate) fn bake_element(
         let corners = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
         let mut pos = [[0.0; 2]; 4];
         let mut tex = [[0.0; 2]; 4];
-        let mut depth = 0.0;
+        let mut near = [0.0; 4];
         for (i, &(s, t)) in corners.iter().enumerate() {
             let p = element_rotation(element, face_point(face, from, to, s, t));
             let q = transform.point([p[0] / 16.0, p[1] / 16.0, p[2] / 16.0]);
             pos[i] = [q[0], q[1]];
-            depth += q[2];
+            near[i] = q[2];
             let (su, tv) = match turns.rem_euclid(4) {
                 1 => (t, 1.0 - s),
                 2 => (1.0 - s, 1.0 - t),
@@ -740,15 +819,16 @@ pub(crate) fn bake_element(
             let v = lerp(uv[1], uv[3], tv).clamp(0.0, 16.0) / 16.0 * icon[2];
             tex[i] = [icon[0] + u, icon[1] + v];
         }
-        out.push((
-            GuiQuad {
+        out.push(Face {
+            quad: GuiQuad {
                 pos,
                 uv: tex,
                 shade: brightness(n),
                 tinted: spec.get("tintindex").is_some(),
+                atlas: places.map(|places| places.shift(*icon).unwrap_or_default()),
             },
-            depth / 4.0,
-        ));
+            near,
+        });
     }
 }
 
@@ -756,7 +836,7 @@ pub(crate) fn bake_held_element(
     element: &Value,
     textures: &HashMap<String, String>,
     icons: &HashMap<String, [f32; 3]>,
-    _span: f32,
+    atlas: &ClientAtlas,
     out: &mut Vec<HeldQuad>,
 ) {
     let (Some(from), Some(to)) = (vec3(element.get("from")), vec3(element.get("to"))) else {
@@ -819,6 +899,7 @@ pub(crate) fn bake_held_element(
             } else {
                 TINT_NONE
             },
+            atlas: atlas.shift(*icon),
         });
     }
 }
@@ -851,6 +932,7 @@ fn extrude_icon(atlas: &[u8], size: u32, icon: [f32; 3], tint: u8, out: &mut Vec
         ],
         normal: [0.0, 0.0, 1.0],
         tint,
+        atlas: None,
     });
     out.push(HeldQuad {
         corners: [
@@ -867,6 +949,7 @@ fn extrude_icon(atlas: &[u8], size: u32, icon: [f32; 3], tint: u8, out: &mut Vec
         ],
         normal: [0.0, 0.0, -1.0],
         tint,
+        atlas: None,
     });
     let (b, f) = (SLAB_BACK, SLAB_FRONT);
     for py in 0..n {
@@ -886,6 +969,7 @@ fn extrude_icon(atlas: &[u8], size: u32, icon: [f32; 3], tint: u8, out: &mut Vec
                         uv: [center; 4],
                         normal,
                         tint,
+                        atlas: None,
                     });
                 }
             };
@@ -1126,7 +1210,7 @@ fn bake_held_trident(
         model: HeldModel {
             quads: Vec::new(),
             block: false,
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person: display("thirdperson_righthand"),
             first_person: display("firstperson_righthand"),
             head: display("head"),
@@ -1198,7 +1282,7 @@ fn bake_special_head(
         model: HeldModel {
             quads: Vec::new(),
             block: true,
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person: display(&["thirdperson_righthand", "thirdperson"]),
             first_person: display(&["firstperson_righthand", "firstperson"]),
             head: display(&["head"]),
@@ -1319,7 +1403,13 @@ fn bake_model_v774(
     match elements {
         Some(elements) => {
             for element in elements {
-                bake_held_element(element, &textures, &icons, ICON as f32, &mut quads);
+                bake_held_element(
+                    element,
+                    &textures,
+                    &icons,
+                    &ClientAtlas::default(),
+                    &mut quads,
+                );
             }
         }
         None => {
@@ -1353,7 +1443,7 @@ fn bake_model_v774(
         model: HeldModel {
             quads,
             block: elements.is_some(),
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person: display(["thirdperson_righthand", "thirdperson"]),
             first_person: display(["firstperson_righthand", "firstperson"]),
             head: display(["head", "head"]),
@@ -1436,6 +1526,7 @@ fn bake_state_v774(
                 }),
                 normal: d,
                 tint: TINT_NONE,
+                atlas: None,
             })
         })
         .collect();
@@ -1446,7 +1537,7 @@ fn bake_state_v774(
         model: HeldModel {
             quads,
             block: true,
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person: ItemDisplay::default(),
             first_person: ItemDisplay::default(),
             head: ItemDisplay::default(),
@@ -1534,7 +1625,7 @@ fn bake_shield(
         model: HeldModel {
             quads,
             block: true,
-            frame_turned: false,
+            builtin: Builtin::None,
             third_person: ItemDisplay::from_json(display("thirdperson_righthand")),
             first_person: ItemDisplay::from_json(display("firstperson_righthand")),
             head: ItemDisplay::default(),
@@ -1602,6 +1693,7 @@ fn push_box(origin: Vec3, size: Vec3, uv: [f32; 2], out: &mut Vec<HeldQuad>) {
             uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
             normal: [normal[0], -normal[1], -normal[2]],
             tint: TINT_NONE,
+            atlas: None,
         });
     }
 }
@@ -1758,7 +1850,13 @@ mod tests {
     fn held_cubes_keep_all_six_faces_inside_the_unit_block() {
         let (textures, icons) = cube_textures();
         let mut quads = Vec::new();
-        bake_held_element(&cube(), &textures, &icons, ICON as f32, &mut quads);
+        bake_held_element(
+            &cube(),
+            &textures,
+            &icons,
+            &ClientAtlas::default(),
+            &mut quads,
+        );
         assert_eq!(quads.len(), 6);
         for q in &quads {
             assert_eq!(q.tint, TINT_NONE);
@@ -1821,12 +1919,12 @@ mod tests {
             &textures,
             &icons,
             &ItemDisplay::from_json(None),
-            ICON as f32,
+            None,
             &mut quads,
         );
         assert_eq!(quads.len(), 3);
         let (mut min, mut max) = ([f32::MAX; 2], [f32::MIN; 2]);
-        for (q, _) in &quads {
+        for Face { quad: q, .. } in &quads {
             for p in q.pos {
                 for i in 0..2 {
                     min[i] = min[i].min(p[i]);
@@ -1844,11 +1942,11 @@ mod tests {
         assert!((min[0] + max[0] - 16.0).abs() < 0.01);
         let top = quads
             .iter()
-            .map(|(q, _)| q)
+            .map(|face| face.quad)
             .max_by(|a, b| a.shade.total_cmp(&b.shade))
             .unwrap();
-        assert_eq!(top.shade, 1.0);
-        let mut shades: Vec<f32> = quads.iter().map(|(q, _)| q.shade).collect();
+        assert!(top.shade > 1.0);
+        let mut shades: Vec<f32> = quads.iter().map(|face| face.quad.shade).collect();
         shades.sort_by(f32::total_cmp);
         assert!(shades[0] < shades[1] && shades[1] < shades[2]);
     }
@@ -1864,7 +1962,7 @@ mod tests {
             &textures,
             &icons,
             &ItemDisplay::from_json(None),
-            ICON as f32,
+            None,
             &mut plain,
         );
         let turned = serde_json::json!({ "rotation": [0, 90, 0] });
@@ -1874,20 +1972,20 @@ mod tests {
             &textures,
             &icons,
             &ItemDisplay::from_json(Some(&turned)),
-            ICON as f32,
+            None,
             &mut quads,
         );
         assert_eq!(quads.len(), 3);
-        let brightest = |q: &[(GuiQuad, f32)]| {
+        let brightest = |q: &[Face]| {
             q.iter()
-                .max_by(|a, b| a.0.shade.total_cmp(&b.0.shade))
-                .map(|(q, _)| q.pos.iter().map(|p| p[0]).sum::<f32>() / 4.0)
+                .max_by(|a, b| a.quad.shade.total_cmp(&b.quad.shade))
+                .map(|face| face.quad.pos.iter().map(|p| p[0]).sum::<f32>() / 4.0)
                 .unwrap_or(0.0)
         };
-        let side = |q: &[(GuiQuad, f32)]| {
+        let side = |q: &[Face]| {
             q.iter()
-                .min_by(|a, b| a.0.shade.total_cmp(&b.0.shade))
-                .map(|(q, _)| q.pos.iter().map(|p| p[0]).sum::<f32>() / 4.0)
+                .min_by(|a, b| a.quad.shade.total_cmp(&b.quad.shade))
+                .map(|face| face.quad.pos.iter().map(|p| p[0]).sum::<f32>() / 4.0)
                 .unwrap_or(0.0)
         };
         assert!((brightest(&plain) - brightest(&quads)).abs() < 0.01);

@@ -94,7 +94,7 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
         return vec4<f32>(glint_item_color(v), 0.0);
     }
     if (v.shape.y > 5.5 && v.shape.y < 6.5) {
-        // Either picture of a two-layer item.
+        // Every layer of an item shines over all of them.
         let mask = max(
             textureSampleLevel(gui, glyph_sampler, v.uv, 0.0).a,
             textureSampleLevel(gui, glyph_sampler, v.half_size, 0.0).a,

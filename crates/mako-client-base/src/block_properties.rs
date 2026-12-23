@@ -1,5 +1,4 @@
 use mako_world::BlockState;
-use mako_world::blocks::render_tables;
 use mako_world::model_state::{self, FIRE_UPPER, WALL_UP};
 
 pub type Property = (&'static str, String);
@@ -456,10 +455,7 @@ pub fn properties<F: Fn(i32, i32, i32) -> BlockState>(
             push("attached", flag(meta & 4 != 0));
             push("facing", name(&HORIZONTAL, m & 3));
             push("powered", flag(meta & 8 != 0));
-            push(
-                "suspended",
-                flag(!render_tables().state(at(0, -1, 0)).occludes),
-            );
+            push("suspended", flag(!model_state::holds_up(at(0, -1, 0))));
         }
         132 => {
             push("attached", flag(meta & 4 != 0));

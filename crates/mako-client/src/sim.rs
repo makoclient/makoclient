@@ -46,6 +46,12 @@ pub fn camera_pitch(mc_pitch_degrees: f32) -> f32 {
     -mc_pitch_degrees.to_radians()
 }
 
+impl Default for Sim {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Sim {
     pub fn new() -> Self {
         Self {
