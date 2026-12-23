@@ -17,6 +17,7 @@ pub mod custom_sky;
 pub mod daylight;
 mod deferred;
 pub mod entities;
+mod entity_boxes;
 pub mod first_person;
 pub mod frame_arena;
 pub mod frame_uniforms;
