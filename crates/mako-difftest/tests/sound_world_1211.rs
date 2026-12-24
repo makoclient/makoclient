@@ -14,6 +14,7 @@ use std::fs;
 use std::path::Path;
 
 use mako_audio::{Catalog, Spatial};
+use mako_client_v774::v774_elder::{curse_sound, is_curse};
 use mako_client_v774::v774_level_events::{
     Pitch, delay_ticks, global_position, global_sound, sound,
 };
@@ -21,6 +22,7 @@ use mako_client_v774::v774_sounds::sound_request;
 use mako_particles::Rng;
 use mako_protocol::packet::Packet;
 use mako_protocol::v774::hud::clientbound::{LevelEvent, Sound};
+use mako_protocol::v774::play::clientbound::GameEvent;
 use mako_world_v774::SoundEventRegistry;
 use serde_json::Value;
 
@@ -209,6 +211,36 @@ fn server_sound_packets_play_as_in_vanilla_1_21_11() -> Result<()> {
     }
     assert!(checked >= 60, "only {checked} sound packets");
     assert_eq!(categories.len(), 10, "{categories:?}");
+    Ok(())
+}
+
+/// The curse of an elder guardian (game event 10) is heard at the player's feet, that of a silent
+/// one not at all.
+#[test]
+fn an_elder_guardians_curse_is_heard_at_the_feet() -> Result<()> {
+    for (name, sounds) in [("elder_curse", 1), ("elder_curse_silent", 0)] {
+        let trace = read(name)?;
+        let vanilla = heard(&trace)?;
+        assert_eq!(vanilla.len(), sounds, "{name}");
+        let curses: Vec<(usize, GameEvent)> = received(&trace, "minecraft:game_event")?
+            .into_iter()
+            .filter(|(_, event)| is_curse(event))
+            .collect();
+        let [(arrived, event)] = curses.as_slice() else {
+            return Err(format!("{name}: {} curses", curses.len()).into());
+        };
+        // The scene's player stands at its start.
+        let ours = curse_sound(event, [0.5, 4.0, 0.5]);
+        assert_eq!(ours.is_some(), sounds == 1, "{name}");
+        for (request, real) in ours.iter().zip(&vanilla) {
+            assert!((arrived + 1..=arrived + 3).contains(&real.tick), "{name}");
+            assert_eq!(request.event, format!("minecraft:{}", real.event));
+            assert_eq!(request.category, Some(mako_audio::Category::Hostile));
+            assert_eq!(real.source, "hostile");
+            assert_eq!((request.volume, request.pitch), (real.volume, real.pitch));
+            assert_eq!(request.at, Some(real.at));
+        }
+    }
     Ok(())
 }
 

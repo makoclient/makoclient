@@ -1,0 +1,168 @@
+{
+ "name": "07_twice",
+ "harness_tick_clock": true,
+ "harness_gamma": 0.5,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -6
+   ],
+   "to": [
+    14,
+    3,
+    6
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    6
+   ],
+   "to": [
+    14,
+    16,
+    6
+   ],
+   "state": "minecraft:white_concrete"
+  }
+ ],
+ "events": [
+  {
+   "tick": 2,
+   "ui": {
+    "open": "hide_gui"
+   }
+  },
+  {
+   "tick": 80,
+   "commands": [
+    "particle minecraft:elder_guardian 0.5 5.6 0.5 0 0 0 0 1 force"
+   ]
+  },
+  {
+   "tick": 92,
+   "commands": [
+    "particle minecraft:elder_guardian 0.5 5.6 0.5 0 0 0 0 1 force"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 79,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "bg"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t04"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t08"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t12"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t16"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t20"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t24"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t28"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t32"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t36"
+  },
+  {
+   "ticks": 3,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "t40"
+  },
+  {
+   "ticks": 20,
+   "keys": ""
+  }
+ ],
+ "cleanup": [
+  "fill -14 4 6 14 16 6 minecraft:air"
+ ]
+}

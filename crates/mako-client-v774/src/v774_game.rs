@@ -78,6 +78,7 @@ use crate::v774_displays::{DisplayScene, Displays};
 use crate::v774_edit::Mods;
 use crate::v774_effect_list::EffectList;
 use crate::v774_effects::{self, Effects};
+use crate::v774_elder;
 use crate::v774_entity_events::{self, Body};
 use crate::v774_event_particles::{self, BoneMeal, EventBlock};
 use crate::v774_hand::{self, Hand, HandItem, HandScene};
@@ -982,6 +983,7 @@ pub struct Game {
     debug: DebugScreen,
     hand: Hand,
     effects: Effects,
+    elder: v774_elder::Curse,
     effect_list: EffectList,
     ambient: v774_ambient::Ambient,
     particles: BlockParticles,
@@ -1309,6 +1311,7 @@ impl Game {
             debug: DebugScreen::default(),
             hand: Hand::default(),
             effects: Effects::new(particle_seed()),
+            elder: Default::default(),
             effect_list: EffectList::default(),
             ambient: Default::default(),
             particles: BlockParticles::new(particle_seed()),
@@ -3495,6 +3498,12 @@ impl Game {
                     self.loading.chunks_coming(Instant::now());
                 }
                 self.weather.on_game_event(event.reason, event.value);
+                if v774_elder::is_curse(&event) {
+                    self.effects.start_curse();
+                }
+                if let Some(sound) = v774_elder::curse_sound(&event, self.local.feet()) {
+                    self.sounds.play(sound);
+                }
             }
             PlayEvent::SpawnEntity(spawn) => {
                 if Weather::is_lightning(self.world.entity_kind_name(spawn.kind)) {
@@ -5436,6 +5445,17 @@ impl Game {
                 .set_scale_attribute(self.local.scale_attribute_id());
             self.entities.light_falling(&scene, looks);
             self.entities.fill(&scene, gfx.renderer.entities_v774_mut());
+            let partial = (self.particle_clock / PARTICLE_TICK).clamp(0.0, 1.0);
+            let view = glam::Mat3::from_rotation_y(self.view_cam.yaw)
+                * glam::Mat3::from_rotation_x(self.view_cam.pitch);
+            for age in self.effects.curse_ages(partial) {
+                self.elder.draw(
+                    age,
+                    self.view_cam.eye(),
+                    view,
+                    gfx.renderer.entities_v774_mut(),
+                );
+            }
             let game_ticks = self.shot_game_time.unwrap_or_else(|| {
                 self.game_ticks + f64::from(self.particle_clock / PARTICLE_TICK).clamp(0.0, 1.0)
             });

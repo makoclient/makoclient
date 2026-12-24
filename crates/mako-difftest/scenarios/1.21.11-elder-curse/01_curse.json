@@ -1,0 +1,108 @@
+{
+ "name": "01_curse",
+ "received_wire": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -4,
+    3,
+    -4
+   ],
+   "to": [
+    4,
+    3,
+    4
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -4,
+    3,
+    20
+   ],
+   "to": [
+    4,
+    11,
+    28
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -3,
+    4,
+    21
+   ],
+   "to": [
+    3,
+    10,
+    27
+   ],
+   "state": "minecraft:water[level=0]"
+  }
+ ],
+ "events": [
+  {
+   "tick": 10,
+   "commands": [
+    "effect clear @a minecraft:mining_fatigue",
+    "summon minecraft:elder_guardian 0.5 6 24.5 {PersistenceRequired:1b}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 1209,
+   "keys": "",
+   "screenshot": "before"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c1"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c2"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c3"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c4"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c5"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "c6"
+  },
+  {
+   "ticks": 60,
+   "keys": ""
+  }
+ ],
+ "cleanup": [
+  "tp @e[type=!minecraft:player] 0 -200 0",
+  "kill @e[type=!minecraft:player]",
+  "effect clear @a minecraft:mining_fatigue",
+  "fill -4 3 20 4 11 28 minecraft:air"
+ ]
+}

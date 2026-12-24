@@ -11,6 +11,7 @@ pub mod hanging;
 pub mod mesher;
 pub mod mob_models;
 pub mod models;
+pub mod passing_elder;
 pub mod passive_models;
 mod passive_more;
 pub mod primed;

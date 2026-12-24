@@ -73,7 +73,10 @@ const FORCED: [i32; 28] = [
 const MAX_PER_PACKET: i32 = 1000;
 const MAX_DEBRIS: i32 = 512;
 const MAX_STARS: usize = 64;
+/// A server that sends more elder guardians at once than anyone could tell apart gets this many.
+const MAX_CURSES: usize = 16;
 const ID_FLASH: i32 = 42;
+const ID_ELDER_GUARDIAN: i32 = 17;
 const MAX_DEBRIS_RADIUS: f64 = 64.0;
 const MAX_EMITTERS: usize = 64;
 /// How much of the player's motion a sprint piece takes (fitted to the real client).
@@ -239,6 +242,8 @@ pub struct Effects {
     /// The camera, for the 32 block limit of particles the client makes itself.
     viewer: Option<[f64; 3]>,
     requests: Vec<mako_particles::SpawnRequest>,
+    /// The ages in ticks of the elder guardians passing before the camera.
+    curses: Vec<u32>,
 }
 
 fn frames(pos: [f64; 3], first: usize, count: i32, max_age: i32) -> Particle {
@@ -270,6 +275,7 @@ impl Effects {
             world: World::new(),
             emitters: Vec::new(),
             requests: Vec::with_capacity(64),
+            curses: Vec::with_capacity(MAX_CURSES),
             block_spawns: 0,
             viewer: None,
             debris: 0,
@@ -281,6 +287,19 @@ impl Effects {
         self.system.clear();
         self.emitters.clear();
         self.stars.clear();
+        self.curses.clear();
+    }
+
+    /// Sends an elder guardian past the camera, besides any that are already passing.
+    pub fn start_curse(&mut self) {
+        if self.curses.len() < MAX_CURSES {
+            self.curses.push(0);
+        }
+    }
+
+    /// The ages of the passing elder guardians, `partial` of a tick after the last one.
+    pub fn curse_ages(&self, partial: f32) -> impl Iterator<Item = f32> + '_ {
+        self.curses.iter().map(move |&age| age as f32 + partial)
     }
 
     pub fn set_setting(&mut self, setting: Setting) {
@@ -416,6 +435,12 @@ impl Effects {
         block: impl Fn(i32) -> Option<Texture>,
         item: Option<ItemTexture>,
     ) {
+        if packet.particle.id == ID_ELDER_GUARDIAN {
+            for _ in 0..packet.count.clamp(1, MAX_CURSES as i32) {
+                self.start_curse();
+            }
+            return;
+        }
         let Some(kind) = kind(packet.particle.id) else {
             return;
         };
@@ -1173,6 +1198,10 @@ impl Effects {
     /// light at a block position.
     pub fn tick(&mut self, light: impl Fn(i32, i32, i32) -> [u8; 2]) {
         self.debris = 0;
+        self.curses.retain_mut(|age| {
+            *age += 1;
+            *age <= crate::v774_elder::TICKS
+        });
         self.tick_stars();
         self.tick_emitters();
         self.system.tick_with_light(&self.world, light);

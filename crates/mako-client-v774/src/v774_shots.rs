@@ -3434,6 +3434,13 @@ impl Shots {
                     total: self.experience_level,
                 }));
             }
+            // The server's particle of the passing elder guardian does what game event 10 does.
+            ("particle", "minecraft:elder_guardian") => {
+                out.push(PlayEvent::GameEvent(play_cb::GameEvent {
+                    reason: 10,
+                    value: 0.0,
+                }));
+            }
             ("effect", "clear") => {
                 let ids: Vec<i32> = self.names.effects.values().copied().collect();
                 out.extend(ids.into_iter().map(|effect_id| {

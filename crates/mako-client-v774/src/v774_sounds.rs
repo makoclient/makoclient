@@ -210,7 +210,7 @@ impl Sounds {
         }
     }
 
-    fn play(&self, request: PlayRequest) {
+    pub(crate) fn play(&self, request: PlayRequest) {
         self.hear(&request);
         self.audio.play_request(request);
     }
