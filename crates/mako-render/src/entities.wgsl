@@ -43,15 +43,19 @@ fn fog_factor(distance: f32) -> f32 {
     );
 }
 
+fn placed(pos: vec3<f32>, uv: vec2<f32>, color: vec4<f32>, extra: vec2<f32>) -> VertexOut {
+    var out: VertexOut;
+    out.clip = frame.view_proj * vec4<f32>(pos - frame.origin.xyz, 1.0);
+    out.uv = uv;
+    out.color = color;
+    out.extra = extra;
+    out.rel = pos - frame.origin.xyz - fog.eye_start.xyz;
+    return out;
+}
+
 @vertex
 fn vs_main(v: VertexIn) -> VertexOut {
-    var out: VertexOut;
-    out.clip = frame.view_proj * vec4<f32>(v.pos - frame.origin.xyz, 1.0);
-    out.uv = v.uv;
-    out.color = v.color;
-    out.extra = v.extra;
-    out.rel = v.pos - frame.origin.xyz - fog.eye_start.xyz;
-    return out;
+    return placed(v.pos, v.uv, v.color, v.extra);
 }
 
 @fragment

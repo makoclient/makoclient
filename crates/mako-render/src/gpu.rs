@@ -1099,7 +1099,7 @@ impl Renderer {
             motion_blur: None,
             boxes: Boxes::default(),
             box_renderer,
-            entities: EntityMesh::default(),
+            entities: EntityMesh::with_box_instances(),
             entities_v774: crate::v774::EntityMeshV774::default(),
             hand_v774: crate::v774::EntityMeshV774::default(),
             gui_v774: crate::v774::EntityMeshV774::default(),

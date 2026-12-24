@@ -54,6 +54,16 @@ impl MobDraw<'_> {
     }
 
     fn draw(&self, mesh: &mut EntityMesh) {
+        let holds = self.held.is_some()
+            || self.rose.is_some()
+            || self.mushrooms.is_some()
+            || self.crown.is_some()
+            || self.carried.is_some()
+            || self.beam.is_some();
+        mesh.between_quads(holds, |mesh| self.draw_parts(mesh));
+    }
+
+    fn draw_parts(&self, mesh: &mut EntityMesh) {
         let p = &self.mob;
         if self.body {
             mesh.mob(p);
@@ -328,10 +338,9 @@ mod tests {
         );
     }
 
+    /// The bytes of a layer's vertices, with boxes turned into vertices as the shader does it.
     fn layer_bytes(mesh: &EntityMesh, layer: usize) -> Vec<u8> {
-        mesh.runs(layer)
-            .flat_map(|run| bytemuck::cast_slice::<_, u8>(run).iter().copied())
-            .collect()
+        bytemuck::cast_slice(&mesh.flattened(layer)).to_vec()
     }
 
     fn assert_same(expected: &EntityMesh, actual: &EntityMesh) {
@@ -355,9 +364,13 @@ mod tests {
         };
         let mobs = crowd(held);
         assert!(mobs.len() >= PARALLEL_FROM);
-        for threads in [1, 4] {
+        for (threads, boxes) in [(1, false), (4, false), (1, true), (4, true)] {
             let mut plain = EntityMesh::reference();
-            let mut fast = EntityMesh::default();
+            let mut fast = if boxes {
+                EntityMesh::with_box_instances()
+            } else {
+                EntityMesh::default()
+            };
             let mut builder = MobCrowd::with_threads(threads);
             // Twice, so scratch meshes left over from the last frame show up.
             for _ in 0..2 {
@@ -385,6 +398,13 @@ mod tests {
                     mob.draw(&mut plain);
                 }
                 builder.draw(&mut fast, &mobs[..100]);
+                // Mobs that hold nothing make runs long enough to stay records.
+                let bare: Vec<MobDraw> = mobs.iter().map(|m| MobDraw::new(m.mob)).collect();
+                for mob in &bare {
+                    mob.draw(&mut plain);
+                }
+                builder.draw(&mut fast, &bare);
+                assert_eq!(fast.holds_boxes(), boxes);
                 assert_same(&plain, &fast);
                 assert_eq!(plain.quad_count(), fast.quad_count());
                 assert!(plain.quad_count() > 10_000);

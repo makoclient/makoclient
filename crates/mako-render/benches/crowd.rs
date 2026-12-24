@@ -56,7 +56,7 @@ fn player(i: usize) -> PlayerInstance {
 #[divan::bench(args = [10, 100, 1000])]
 fn sheep_one_thread(bencher: Bencher, count: usize) {
     let flock: Vec<MobInstance> = (0..count).map(sheep).collect();
-    let mut mesh = EntityMesh::default();
+    let mut mesh = EntityMesh::with_box_instances();
     bencher.bench_local(|| {
         mesh.clear();
         for p in black_box(&flock) {
@@ -70,7 +70,7 @@ fn sheep_one_thread(bencher: Bencher, count: usize) {
 #[divan::bench(args = [10, 100, 1000])]
 fn sheep_as_in_game(bencher: Bencher, count: usize) {
     let flock: Vec<MobDraw> = (0..count).map(|i| MobDraw::new(sheep(i))).collect();
-    let mut mesh = EntityMesh::default();
+    let mut mesh = EntityMesh::with_box_instances();
     let mut crowd = MobCrowd::default();
     bencher.bench_local(|| {
         mesh.clear();
@@ -82,7 +82,7 @@ fn sheep_as_in_game(bencher: Bencher, count: usize) {
 #[divan::bench]
 fn armoured_players_200(bencher: Bencher) {
     let crowd: Vec<PlayerInstance> = (0..200).map(player).collect();
-    let mut mesh = EntityMesh::default();
+    let mut mesh = EntityMesh::with_box_instances();
     bencher.bench_local(|| {
         mesh.clear();
         for p in black_box(&crowd) {
