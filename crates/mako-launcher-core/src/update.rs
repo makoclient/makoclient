@@ -448,7 +448,7 @@ impl Updates {
         let phase = self
             .inner
             .lock()
-            .map_or_else(|_| Phase::Idle, |inner| inner.phase.clone());
+            .map_or(Phase::Idle, |inner| inner.phase.clone());
         self.view_with(phase)
     }
 

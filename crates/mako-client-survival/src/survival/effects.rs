@@ -170,7 +170,7 @@ pub fn splash_potency(body: &Aabb, at: [f64; 3]) -> Option<f64> {
         .map(|axis| (at[axis] - nearest[axis]).powi(2))
         .sum::<f64>()
         .sqrt();
-    (distance < SPLASH_RADIUS).then(|| 1.0 - distance / SPLASH_RADIUS)
+    (distance < SPLASH_RADIUS).then_some(1.0 - distance / SPLASH_RADIUS)
 }
 
 fn levels(effect: Effect) -> i32 {

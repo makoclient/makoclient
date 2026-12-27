@@ -28,32 +28,6 @@ const NEAR_SQUARED: f64 = 256.0;
 const FOOTPRINT_UV: [f32; 4] = [0.0, 1.0, 1.0, 0.0];
 const FAR_SQUARED: f64 = 65536.0;
 
-#[cfg(test)]
-mod fill_tests {
-    use super::*;
-
-    #[test]
-    fn footprints_go_flat_into_their_own_layer_and_fade_out() {
-        let mut system = ParticleSystem::new(1);
-        let mut rng = Rng::new(1);
-        let p = make(spawn::FOOTSTEP, [0.0; 3], [0.0; 3], None, &mut rng).unwrap();
-        system.push(p);
-        let mut batch = ParticleBatch::default();
-        system.fill(&mut batch, 0.0);
-        assert_eq!(batch.footprints.len(), 1);
-        let step = batch.footprints[0];
-        assert_eq!(step.light[3], 255);
-        assert!((step.half_size - 0.125).abs() < 1e-6);
-        assert_eq!(step.color[3], (0.2f32 * 255.0) as u8);
-        let mut old = p;
-        old.behaviour = Behaviour::Fixed {
-            frame: 190,
-            frames: 200,
-        };
-        assert!(footprint_alpha(&old, 0.0) < 0.2 * 0.2);
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Particle {
     /// A particle this one wants made at the end of its tick (see `ParticleSystem::take_requests`).
@@ -547,5 +521,31 @@ fn move_by(p: &mut Particle, world: &World, boxes: &mut Vec<Aabb>) {
     }
     if oz != dz {
         p.vel[2] = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    #[test]
+    fn footprints_go_flat_into_their_own_layer_and_fade_out() {
+        let mut system = ParticleSystem::new(1);
+        let mut rng = Rng::new(1);
+        let p = make(spawn::FOOTSTEP, [0.0; 3], [0.0; 3], None, &mut rng).unwrap();
+        system.push(p);
+        let mut batch = ParticleBatch::default();
+        system.fill(&mut batch, 0.0);
+        assert_eq!(batch.footprints.len(), 1);
+        let step = batch.footprints[0];
+        assert_eq!(step.light[3], 255);
+        assert!((step.half_size - 0.125).abs() < 1e-6);
+        assert_eq!(step.color[3], (0.2f32 * 255.0) as u8);
+        let mut old = p;
+        old.behaviour = Behaviour::Fixed {
+            frame: 190,
+            frames: 200,
+        };
+        assert!(footprint_alpha(&old, 0.0) < 0.2 * 0.2);
     }
 }

@@ -1374,7 +1374,7 @@ fn load_wallpaper(
     let picture = crate::wallpaper::decode_wanted(crate::wallpaper::Wanted { key, blurred })?;
     renderer
         .set_theme_image(picture.size, &picture.rgba)
-        .then(|| (picture.size.0 as f32 / picture.size.1 as f32, 1.0))
+        .then_some((picture.size.0 as f32 / picture.size.1 as f32, 1.0))
 }
 
 const OUTLINE_LOOK: (f32, f32) = (-20.0, 35.0);

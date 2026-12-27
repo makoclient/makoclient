@@ -103,7 +103,7 @@ fn time_at(path: &[[f64; 3]], y: f64) -> Option<f64> {
     path.windows(2).enumerate().find_map(|(n, pair)| {
         let [from, to] = [pair[0][1], pair[1][1]];
         (from > to && (to - 1e-6..=from + 1e-6).contains(&y))
-            .then(|| n as f64 + (from - y) / (from - to))
+            .then_some(n as f64 + (from - y) / (from - to))
     })
 }
 
