@@ -5495,7 +5495,7 @@ mod tests {
         for every in [1, 2, 12, usize::MAX] {
             let mut crowd = mobs(1000, 0.0);
             for mob in crowd.iter_mut().step_by(every) {
-                mob.held = Some(held);
+                mob.held = Some((held, crate::mob_model::Grip::Block));
             }
             let mut mesh = EntityMesh::with_box_instances();
             crate::MobCrowd::with_threads(4).draw(&mut mesh, &crowd);
