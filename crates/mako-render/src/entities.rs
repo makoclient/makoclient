@@ -25,9 +25,9 @@ use crate::player_draw::PlayerExtras;
 use crate::player_model::{
     ARMOUR_SLOTS, ArmPose, CAPE_BOX, CAPE_SEGMENTS, CapeShape, DRAW_ORDER, FACE_POINTS,
     INVENTORY_DEPTH, InventoryLook, MODEL_LIFT, MODEL_SCALE, PARTS, PIXEL, PartKind, PlayerPose,
-    Skeleton, SkinBox, box_faces, box_points, box_uvs, corpse_root_matrix, entity_light,
-    entity_lights, entity_shade, inventory_light, inventory_matrix, render_feet, root_matrix,
-    skin_boxes, sleep_root_matrix,
+    Skeleton, SkinBox, box_faces, box_points, box_uvs, corpse_root_matrix, display_matrix,
+    entity_light, entity_lights, entity_shade, inventory_light, inventory_matrix, render_feet,
+    root_matrix, skin_boxes, sleep_root_matrix,
 };
 use crate::quad_indices::{ENTITY_QUAD_WINDING, QuadIndices};
 use crate::queue_gate::GatedQueue;
