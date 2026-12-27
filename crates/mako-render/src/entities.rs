@@ -5470,6 +5470,17 @@ mod tests {
     }
 
     #[test]
+    fn a_colour_takes_more_than_full_light_and_white_does_not() {
+        let (top, _) = entity_lights(Vec3::Y);
+        assert!((top - 1.37).abs() < 0.005, "{top}");
+        let colour = tinted([0.5, 0.6, 0.9, 0.5], top);
+        assert!((colour[0] - 0.5 * top).abs() < 1e-6, "{colour:?}");
+        assert!((colour[1] - 0.6 * top).abs() < 1e-6, "{colour:?}");
+        assert_eq!(colour[2..], [1.0, 0.5]);
+        assert_eq!(tinted([1.0; 4], top), [1.0; 4]);
+    }
+
+    #[test]
     fn a_crowd_that_holds_things_costs_few_draws() {
         let (device, queue) = noop_device();
         let mut arena = FrameArena::new(&device);
