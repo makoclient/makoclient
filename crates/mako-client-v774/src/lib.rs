@@ -17,7 +17,6 @@ pub use mako_client_base::{
 
 pub mod ride_ready;
 pub mod v774_advancements;
-pub mod v774_adventure;
 pub mod v774_ambient;
 pub mod v774_bob;
 pub mod v774_book;
@@ -47,6 +46,7 @@ pub mod v774_effects;
 pub mod v774_elder;
 pub mod v774_entity_events;
 pub mod v774_event_particles;
+mod v774_focus;
 pub mod v774_game;
 pub mod v774_glint_sprites;
 pub mod v774_gui_stand;

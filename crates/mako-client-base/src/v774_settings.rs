@@ -869,7 +869,7 @@ pub fn shared_lang(code: &str) -> String {
     }
 }
 
-/// The 1.21.11 render distance: the shared value is clamped to the vanilla
+/// The 1.21.11 render distance, clamped to the vanilla
 /// 1.21.11 slider range.
 pub fn render_distance(options: &GameOptions) -> u8 {
     options.render_distance.clamp(2, MAX_DISTANCE)

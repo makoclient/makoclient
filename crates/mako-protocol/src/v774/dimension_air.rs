@@ -48,6 +48,12 @@ impl DimensionAir {
         }
     }
 
+    /// Whether the End's textured sky is drawn, on which its flashes glow. A player with Blindness or
+    /// Darkness sees the flat fog instead.
+    pub fn has_end_sky(&self, blind: bool) -> bool {
+        self.skybox == Skybox::End && !blind
+    }
+
     /// The air of the dimension type a player is sent to; `types` are the ones of the server.
     pub fn of(types: Option<&Registry>, spawn: &SpawnInfo) -> Self {
         types
@@ -168,6 +174,9 @@ mod tests {
             DimensionAir::default(),
             "an overworld that is called the Nether"
         );
+        assert!(air_of("minecraft:end_resource", 2).has_end_sky(false));
+        assert!(!air_of("minecraft:end_resource", 2).has_end_sky(true));
+        assert!(!air_of("minecraft:the_end", 0).has_end_sky(false));
     }
 
     #[test]

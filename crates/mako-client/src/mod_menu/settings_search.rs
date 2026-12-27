@@ -1,7 +1,7 @@
 use super::{
     BUILTIN, Hit, Item, ModMenu, ROW_H, Rect, SECTIONS, TEXT, Ui, Weight, centered_text,
-    chevron_right, contains_query, fit, outline, query_offset, rgb, search_query, section_rows,
-    split_line,
+    chevron_right, contains_query, fit, limited_rows, outline, query_offset, rgb, search_query,
+    section_rows, split_line,
 };
 use mako_inventory::text_edit::TextEdit;
 use mako_render::Color;
@@ -26,6 +26,7 @@ pub(super) struct Search {
     pub(super) text: String,
     query: String,
     entries: Vec<Entry>,
+    only: Option<fn(&str) -> bool>,
 }
 
 impl Search {
@@ -35,7 +36,12 @@ impl Search {
             text: String::new(),
             query: String::new(),
             entries: Vec::new(),
+            only: None,
         }
+    }
+
+    pub(super) fn limit_to(&mut self, has: fn(&str) -> bool) {
+        self.only = Some(has);
     }
 
     pub(super) fn active(&self) -> bool {
@@ -55,8 +61,15 @@ impl Search {
             return;
         }
         for (index, (section, name, description, _)) in SECTIONS.into_iter().enumerate() {
+            let rows = match self.only {
+                Some(_) => limited_rows(section),
+                None => section_rows(section),
+            };
+            if self.only.is_some() && rows.is_empty() {
+                continue;
+            }
             self.add(Target::Section(index), name, description, "Settings");
-            for (slot, row) in section_rows(section).iter().enumerate() {
+            for (slot, row) in rows.iter().enumerate() {
                 let (label, hint) = row.text();
                 let help = row.help();
                 let description = if contains_query(hint, &self.query) {
@@ -68,6 +81,9 @@ impl Search {
             }
         }
         for (index, info) in BUILTIN.iter().enumerate() {
+            if self.only.is_some_and(|has| !has(info.id)) {
+                continue;
+            }
             self.add(
                 Target::Mod(index, None),
                 info.name,

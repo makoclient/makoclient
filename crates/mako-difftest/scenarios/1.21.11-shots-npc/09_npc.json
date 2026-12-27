@@ -1,0 +1,75 @@
+{
+ "name": "09_npc",
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "harness_view_distance": 16,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 12.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    20
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    14
+   ],
+   "to": [
+    14,
+    14,
+    14
+   ],
+   "state": "minecraft:light_blue_concrete"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]",
+    "time set 6000",
+    "clear @p"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "summon minecraft:mannequin -4 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f]}",
+    "summon minecraft:mannequin -2 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],CustomName:\"Guide\",CustomNameVisible:1b}",
+    "summon minecraft:mannequin 0.5 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],CustomName:\"Guide\"}",
+    "summon minecraft:mannequin 3 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],description:{text:\"Shop\",color:\"red\"}}",
+    "summon minecraft:mannequin 5 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],CustomName:{text:\"Boss\",color:\"gold\"},CustomNameVisible:1b,description:{text:\"long description line\"}}",
+    "summon minecraft:mannequin -3 4 11 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f]}",
+    "summon minecraft:mannequin 2 4 11 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],hide_description:1b,CustomName:\"Hidden\",CustomNameVisible:1b}",
+    "summon minecraft:mannequin 5.5 4 11 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[180f,0f],CustomName:\"Far\",CustomNameVisible:1b,pose:\"crouching\"}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ]
+}

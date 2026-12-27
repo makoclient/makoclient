@@ -4,7 +4,9 @@ use mako_render::Ui;
 
 use crate::clipboard::SystemClipboard;
 use crate::hud_mods::{DollSpot, HudFrame};
-use crate::mod_menu::{Handled, Held, ModMenu, Page, Viewport};
+use mako_inventory::text_edit::Clipboard;
+
+use crate::mod_menu::{ClipboardRequest, Handled, Held, ModMenu, Page, Viewport};
 use crate::mods::Mods;
 use crate::v774_mod_menu::{MenuInput, MenuReply, MenuScreen, ModMenuHost};
 use crate::widgets::Rect;
@@ -38,6 +40,10 @@ impl ModMenuHost for Host {
         self.menu.is_open()
     }
 
+    fn server_joined(&mut self, address: &str, mods: &mut Mods) -> Option<String> {
+        self.menu.profile_server_joined(address, mods)
+    }
+
     fn shows_hud(&self) -> bool {
         self.menu.shows_hud()
     }
@@ -62,10 +68,18 @@ impl ModMenuHost for Host {
         frame: &HudFrame,
     ) -> MenuReply {
         let held = Held { shift, ctrl };
-        match self
+        let handled = self
             .menu
-            .handle(input, view(screen), mods, frame, held, &mut self.clipboard)
-        {
+            .handle(input, view(screen), mods, frame, held, &mut self.clipboard);
+        match self.menu.take_clipboard_request() {
+            Some(ClipboardRequest::Copy(text)) => self.clipboard.set(&text),
+            Some(ClipboardRequest::Paste) => {
+                let text = self.clipboard.get().unwrap_or_default();
+                self.menu.paste_profile_code(&text, mods);
+            }
+            Some(ClipboardRequest::PasteTheme) | None => {}
+        }
+        match handled {
             Handled::Outcome(outcome) => MenuReply {
                 click: outcome.click,
                 closed: outcome.closed,
@@ -95,6 +109,11 @@ impl ModMenuHost for Host {
         match page {
             "editor" => {}
             "mods" => self.menu.show(Page::Mods),
+            "settings" => self.menu.show(Page::Settings),
+            "settings_hud" => {
+                self.menu.show(Page::Settings);
+                self.menu.show_section("HUD");
+            }
             id => {
                 if let Some(index) = mako_mods::BUILTIN.iter().position(|info| info.id == id) {
                     self.menu.show(Page::Mod(index));

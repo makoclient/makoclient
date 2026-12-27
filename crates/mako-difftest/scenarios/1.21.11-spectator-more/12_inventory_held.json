@@ -1,0 +1,25 @@
+{
+ "name": "inventory_held",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "settle": 20,
+ "blocks": [
+  {"from": [-8, 3, -8], "to": [8, 3, 40], "state": "minecraft:stone"},
+  {"from": [-1, 4, 2], "to": [1, 6, 2], "state": "minecraft:stone"}
+ ],
+ "events": [
+  {"tick": 12, "ui": {"open": "inventory"}},
+  {"tick": 24, "ui": {"close": "escape"}}
+ ],
+ "cleanup": ["kill @e[type=!minecraft:player]", "fill -8 4 -8 8 12 40 minecraft:air"],
+ "steps": [
+  {"ticks": 6, "keys": ""},
+  {"ticks": 60, "keys": "L"},
+  {"ticks": 6, "keys": ""}
+ ]
+}

@@ -920,6 +920,11 @@ impl SkyRenderer {
             .clone()
     }
 
+    #[cfg(test)]
+    pub fn custom_look(&self) -> Option<CustomSkyLook> {
+        self.look
+    }
+
     pub fn has_preview(&self) -> bool {
         self.preview.is_some()
     }

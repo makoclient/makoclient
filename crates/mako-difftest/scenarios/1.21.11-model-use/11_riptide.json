@@ -1,0 +1,84 @@
+{
+ "name": "11_riptide",
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": -20.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    16
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    -6,
+    4,
+    -6
+   ],
+   "to": [
+    6,
+    9,
+    14
+   ],
+   "state": "minecraft:water"
+  }
+ ],
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:trident",
+   "ench": [
+    {
+     "id": "minecraft:riptide",
+     "level": 1
+    }
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 20,
+   "keys": "",
+   "f5": 1
+  },
+  {
+   "ticks": 16,
+   "keys": "U",
+   "screenshot": "full"
+  },
+  {
+   "ticks": 3,
+   "keys": "",
+   "screenshot": "spin1"
+  },
+  {
+   "ticks": 3,
+   "keys": "",
+   "screenshot": "spin2"
+  },
+  {
+   "ticks": 20,
+   "keys": ""
+  }
+ ],
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "camera_pos": true,
+ "cleanup": [
+  "clear @p",
+  "fill -8 4 -8 8 12 16 minecraft:air"
+ ]
+}

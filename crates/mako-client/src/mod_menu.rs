@@ -705,6 +705,15 @@ fn section_rows(section: Section) -> &'static [Row] {
     }
 }
 
+/// What a limited menu shows of a section: the options 1.21.11's widgets, menu and editor read.
+fn limited_rows(section: Section) -> &'static [Row] {
+    match section {
+        Section::General => &[Row::Accent, Row::Blur],
+        Section::Hud => &[Row::Guides, Row::Snap, Row::ResetLayout],
+        _ => &[],
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Hit {
     Backdrop,
@@ -2264,7 +2273,7 @@ impl ModMenu {
             self.pending_save = true;
         }
         if let Some(text) = live.options {
-            self.game = GameOptions::parse(&text);
+            self.game = self.game.imported(&text);
             self.game_changed = true;
             self.pending_save = true;
         }
@@ -2553,10 +2562,23 @@ impl ModMenu {
         self.open && mods.config.hud_editor.blur
     }
 
-    /// Offers only the mods `has` names, their settings and the HUD editor: no store,
-    /// locker, general settings, theme, profile or import pages.
+    /// Offers only the mods `has` names, their settings, the profiles, the HUD editor and the
+    /// general options these read: no store, locker, theme or import pages.
     pub fn limit_to(&mut self, has: fn(&str) -> bool) {
         self.only = Some(has);
+        self.settings_search.limit_to(has);
+    }
+
+    fn rows_of(&self, section: Section) -> &'static [Row] {
+        if self.only.is_some() {
+            limited_rows(section)
+        } else {
+            section_rows(section)
+        }
+    }
+
+    fn offers_section(&self, index: usize) -> bool {
+        self.only.is_none() || !limited_rows(SECTIONS[index].0).is_empty()
     }
 
     fn offers(&self, id: &str) -> bool {
@@ -4214,7 +4236,7 @@ impl ModMenu {
                 1.0,
             ),
         ] {
-            if (self.only.is_some() && hit != Hit::TabMods)
+            if (self.only.is_some() && !matches!(hit, Hit::TabMods | Hit::TabSettings))
                 || (self.themes_only && hit != Hit::TabSettings)
                 || (self.shop_frame() && !matches!(hit, Hit::TabLocker | Hit::TabStore))
                 || (!self.shop_frame() && hit == Hit::TabLocker)
@@ -4602,6 +4624,9 @@ impl ModMenu {
             _ => FILTERS.len(),
         };
         for i in 0..items {
+            if self.page == Page::Settings && !self.offers_section(i) {
+                continue;
+            }
             let (hit, label, glyph, active, count) = match self.page {
                 Page::Settings => {
                     let (_, label, _, glyph) = SECTIONS[i];
@@ -4757,12 +4782,7 @@ impl ModMenu {
     }
 
     fn draw_mods(&mut self, ui: &mut Ui, body: Rect, mods: &Mods) {
-        let bar = if self.only.is_some() {
-            0.0
-        } else {
-            profiles::BAR_W + GAP
-        };
-        let search = Rect::new(body.x, body.y, body.w - bar, SEARCH_H);
+        let search = Rect::new(body.x, body.y, body.w - profiles::BAR_W - GAP, SEARCH_H);
         self.set_clip(ui, Some(search));
         self.draw_search(ui, search);
         self.set_clip(ui, None);
@@ -4772,9 +4792,7 @@ impl ModMenu {
             profiles::BAR_W,
             SEARCH_H,
         );
-        if self.only.is_none() {
-            self.draw_profile_chip(ui, chip, mods);
-        }
+        self.draw_profile_chip(ui, chip, mods);
 
         let chips_y = body.y + SEARCH_H + 5.0;
         let mut chip_x = body.x;
@@ -5374,7 +5392,7 @@ impl ModMenu {
                 .collect();
             (&themes_rows[..], Rect::new(x, body.y, w, body.h))
         } else {
-            (section_rows(section), body)
+            (self.rows_of(section), body)
         };
         let title_w = ui.text(
             column.x,
@@ -7069,9 +7087,10 @@ mod tests {
         click(&mut menu, &mut mods, &fixture, Hit::EditorMods);
         draw(&mut menu, &mods, &fixture);
         assert!(has(&menu, Hit::TabMods));
-        for hit in [Hit::TabSettings, Hit::TabStore, Hit::TabPeakstone] {
+        for hit in [Hit::TabStore, Hit::TabPeakstone] {
             assert!(!has(&menu, hit), "{hit:?}");
         }
+        assert!(has(&menu, Hit::Profile(profiles::ProfileHit::Chip)));
         assert!(
             menu.visible
                 .iter()
@@ -7084,6 +7103,37 @@ mod tests {
                 .filter(|info| crate::v774_mod_menu::has(info.id))
                 .count()
         );
+        click(&mut menu, &mut mods, &fixture, Hit::TabSettings);
+        draw(&mut menu, &mods, &fixture);
+        let sections: Vec<&str> = menu
+            .hits
+            .iter()
+            .filter_map(|&(_, hit)| match hit {
+                Hit::Section(i) => Some(SECTIONS[i].1),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sections, ["General", "HUD"]);
+        assert!(has(&menu, Hit::EditorBlur) && !has(&menu, Hit::EditTheme));
+        for query in ["guides", "vsync", "keystrokes", "motion blur"] {
+            menu.settings_search.edit.set(query);
+            menu.settings_search.refresh();
+            draw(&mut menu, &mods, &fixture);
+            for &(_, hit) in &menu.hits {
+                let Hit::SearchResult(target) = hit else {
+                    continue;
+                };
+                match target {
+                    settings_search::Target::Section(i) => assert!(menu.offers_section(i)),
+                    settings_search::Target::Row(i, slot) => {
+                        assert!(slot < limited_rows(SECTIONS[i].0).len());
+                    }
+                    settings_search::Target::Mod(i, _) => assert!(menu.offers(BUILTIN[i].id)),
+                }
+            }
+        }
+        menu.settings_search.clear();
+        assert!(!menu.key(KeyCode::Escape, None, false, &mut mods).closed);
         assert!(menu.key(KeyCode::Escape, None, false, &mut mods).closed);
         assert!(!menu.is_open());
     }

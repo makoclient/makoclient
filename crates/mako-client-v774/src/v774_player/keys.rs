@@ -13,6 +13,9 @@ const ACTION_DROP_STACK: i32 = 3;
 const ACTION_DROP_ITEM: i32 = 4;
 const ACTION_SWAP_HANDS: i32 = 6;
 const OFF_HAND_MENU_SLOT: usize = 45;
+/// A miss delay that does not run down: a key held while a screen closes does nothing until it is
+/// released (`close_held_long`, 390 ticks).
+const UNTIL_RELEASED: u8 = u8::MAX;
 
 /// A key that acts once per press.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,7 +169,7 @@ impl LocalPlayer {
             Screen::None => {}
             Screen::OpenedByKey => self.screen = Screen::Open,
             Screen::Open => {
-                self.miss_delay = u8::MAX;
+                self.miss_delay = UNTIL_RELEASED;
                 self.refresh_hands(world);
                 return;
             }
@@ -190,7 +193,9 @@ impl LocalPlayer {
             }
         }
         self.item_user.tick_delay();
-        self.miss_delay = self.miss_delay.saturating_sub(1);
+        if self.miss_delay != UNTIL_RELEASED {
+            self.miss_delay = self.miss_delay.saturating_sub(1);
+        }
         let clicked = clicks.attack > 0 || clicks.use_item > 0 || clicks.pick > 0;
         let aim = if clicked || self.attack_held || self.use_down {
             self.aim(world)

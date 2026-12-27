@@ -1,0 +1,26 @@
+{
+ "name": "switch_water_swim",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "settle": 20,
+ "blocks": [
+  {"from": [-8, 3, -8], "to": [8, 3, 40], "state": "minecraft:stone"},
+  {"from": [-4, 4, -4], "to": [4, 9, 21], "state": "minecraft:stone"},
+  {"from": [-3, 4, -3], "to": [3, 9, 20], "state": "minecraft:water"}
+ ],
+ "events": [
+  {"tick": 14, "commands": ["gamemode spectator @p"]},
+  {"tick": 30, "commands": ["gamemode survival @p"]}
+ ],
+ "cleanup": ["gamemode survival @p", "kill @e[type=!minecraft:player]", "fill -8 4 -8 8 12 40 minecraft:air", "tp @p 0.5 4 0.5"],
+ "steps": [
+  {"ticks": 4, "keys": ""},
+  {"ticks": 16, "keys": "WR"},
+  {"ticks": 20, "keys": ""}
+ ]
+}

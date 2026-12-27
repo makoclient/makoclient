@@ -68,7 +68,9 @@ pub fn wolf(rig: &mut Rig<'_>, pose: &MobPose, look: &Look) {
     let stride = pose.limb_swing * LIMB_FREQUENCY;
     rig.with("tail", |tail| {
         if look.tame {
-            tail.angles.x = 1.7279;
+            // Seven tame wolves with 1 to 8 of 8 health (`1.21.11-shots-wolf-armour/17_wolf_tail`,
+            // oracle run 52146212719).
+            tail.angles.x = (0.55 - 0.4 * look.wounds) * PI;
         }
         if !look.angry {
             tail.angles.y = stride.cos() * 1.4 * pose.limb_amount;
@@ -717,5 +719,32 @@ pub fn strider(rig: &mut Rig<'_>, pose: &MobPose, _: &Look) {
         ("bottom_bristle", -0.05 * fast, 1.3),
     ] {
         rig.pair(name, |j, _| j.angles.z += sway - bounce * hop);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::v774::{MAX_PARTS, passive_model};
+
+    #[test]
+    fn a_tame_wolf_lowers_its_tail_with_its_health() {
+        let model = passive_model("minecraft:wolf").unwrap();
+        for (wounds, recorded) in [(0.0, 1.7279), (0.375, 1.2566), (0.875, 0.6283)] {
+            let look = Look {
+                tame: true,
+                wounds,
+                ..Look::default()
+            };
+            let pose = MobPose {
+                body_yaw: 180.0,
+                ..MobPose::default()
+            };
+            let mut mats = [Mat4::IDENTITY; MAX_PARTS];
+            model.pose_parts(&pose, &look, &mut mats);
+            let down = mats[model.part_index("tail").unwrap()].transform_vector3(Vec3::Y);
+            let angle = down.z.atan2(-down.y);
+            assert!((angle - recorded).abs() < 1e-3, "{wounds}: {angle}");
+        }
     }
 }

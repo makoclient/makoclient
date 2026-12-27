@@ -113,6 +113,7 @@ const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 const SKY_NEAR: f32 = 0.1;
 const SKY_FAR: f32 = 4000.0;
 const MIB: u64 = 1024 * 1024;
+const VANILLA_HIT_COLOUR: [f32; 3] = [1.0, 0.0, 0.0];
 
 #[derive(Debug, thiserror::Error)]
 pub enum RenderError {
@@ -1111,7 +1112,7 @@ impl Renderer {
         };
         let mut lod = LodRenderer::new(config.format, DEPTH_FORMAT, multi_draw);
         lod.set_palette(Some(Arc::new(LodPalette::from_atlas(atlas))));
-        let glow_outline = crate::v774::GlowOutline::new(&device, format);
+        let glow_outline = crate::v774::GlowOutline::new(format, DEPTH_FORMAT);
         let depth_view = create_depth_view(&device, config.width, config.height);
         world.set_depth(&depth_view, config.width, config.height);
         log::info!("renderer ready, format {:?}", config.format);
@@ -1200,7 +1201,7 @@ impl Renderer {
             present_modes: Vec::new(),
             last_timings: RenderTimings::default(),
             last_fog: None,
-            hit_colour: ([1.0, 0.0, 0.0], VANILLA_HURT_FLASH),
+            hit_colour: (VANILLA_HIT_COLOUR, VANILLA_HURT_FLASH),
             frame_uniforms,
             frame_arena,
             gpu_timer,
@@ -2481,12 +2482,15 @@ impl Renderer {
                 * hand_bob_correction(self.view_bobbing, self.view_bob)),
             &self.hand_entities,
         );
-        let glowing = self.entities_v774_renderer.has_glowing();
-        if glowing {
-            self.glow_outline.prepare(&self.device, scene_size);
+        let glowing = if self.entities_v774_renderer.has_glowing() {
+            let saved = self.capture_requested || self.surface.is_none();
+            let entities = &self.entities_v774_renderer;
+            self.glow_outline
+                .prepare(&self.device, entities, scene_size, saved)
         } else {
             self.glow_outline.rest();
-        }
+            false
+        };
         let gui_layer = self.entity_renderer.has_gui()
             || self.entities_v774_renderer.has_gui()
             || self.sky.has_preview();

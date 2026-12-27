@@ -38,7 +38,7 @@ use mako_render::v774::biome_tint;
 use mako_render::v774::end_flash::{self, EndFlash};
 use mako_render::v774::fog::{END_COLOR, FogMedium, Sight, rain_range};
 use mako_render::v774::sky_light::{DimensionLight, sky_darkening};
-use mako_render::v774::{GlintClock, ModelSetV774, TintKind, tint_rgb};
+use mako_render::v774::{GlintClock, MesherV774, ModelSetV774, TintKind, tint_rgb};
 use mako_render::{
     Camera, CloudSettings, DayClock, EarlyGpu, Renderer, SkyState, TerrainSettings, WeatherView,
 };
@@ -162,11 +162,11 @@ mod bundle;
 mod conduits;
 mod dirty;
 pub(crate) mod entities;
+mod handover;
 mod lids;
 pub(crate) mod maps;
 mod signs;
 mod skulls;
-mod terrain;
 use dirty::DirtyQueue;
 use entities::EntitiesV774Client;
 pub use entities::{default_skin_index, default_skin_model, default_skin_path, upside_down};
@@ -180,6 +180,7 @@ const OFF_HAND_SLOT: i32 = 40;
 const EYE_HEIGHT: f64 = 1.62;
 const FLY_SPEED: f32 = 10.0;
 const FAST_FLY_FACTOR: f32 = 4.0;
+const MESH_BUDGET: Duration = Duration::from_millis(4);
 const MAX_EVENTS_PER_FRAME: usize = 512;
 // A hair under 90: `90f32.to_radians()` is past a quarter turn, which would point the flat part of
 // `Camera::forward` backwards for everything that takes a right hand side from it.
@@ -959,8 +960,7 @@ pub struct Game {
     worlds: Option<WorldScreen>,
     assets: Assets,
     world: World,
-    mesher: terrain::TerrainMesher,
-    load_timer: terrain::LoadTimer,
+    mesher: MesherV774,
     biome_blend: u8,
     dirty: DirtyQueue,
     camera: Camera,
@@ -1219,6 +1219,7 @@ impl Game {
     /// Builds the game state for a start; the window and renderer come later
     /// in `resumed`.
     fn new(start: Start, freecam: bool, assets: Assets) -> Result<Self> {
+        GameOptions::take_over_video(crate::wheel::options_path().as_deref());
         #[allow(unused_mut)]
         let mut options = GameOptions::load_modern(crate::wheel::options_path().as_deref());
         #[cfg(feature = "dev")]
@@ -1313,8 +1314,9 @@ impl Game {
         let mut world = World::new(Dimension::OVERWORLD);
         world.track_block_entities(block_things::tracked_states(&assets.registry));
         world.track_light_changes();
+        let mut mesher = MesherV774::with_settings(terrain);
         let biome_blend = options.modern.int(Setting::BiomeBlend) as u8;
-        let mesher = terrain::TerrainMesher::new(terrain, biome_blend);
+        mesher.set_biome_blend(biome_blend);
         let mut game = Game {
             target_name,
             net,
@@ -1325,7 +1327,6 @@ impl Game {
             assets,
             world,
             mesher,
-            load_timer: Default::default(),
             biome_blend,
             dirty: DirtyQueue::default(),
             camera: Camera::new(Vec3::new(0.0, 100.0, 0.0), 0.0, 0.0),
@@ -1506,6 +1507,13 @@ impl Game {
         game.chat
             .set_look(crate::v774_chat::ChatLook::from_options(&game.options));
         game.sounds.set_volumes(&game.options);
+        if !game.singleplayer
+            && let Some(menu) = &mut game.mod_menu
+            && let Some(name) = menu.server_joined(&game.target_name, &mut game.mod_hud.mods)
+        {
+            let line = format!("Mako profile {name} for this server.");
+            game.chat.local_message(&line, Instant::now());
+        }
         Ok(game)
     }
 }
@@ -2848,8 +2856,20 @@ impl Game {
                 self.grabbed = true;
             }
         } else {
+            // The mouse starts in the middle of the window, as in the real client. Wayland moves
+            // it only while it is held, Windows only once it is free. A window in the background
+            // leaves it alone.
+            let middle = self.window_middle();
+            let was_held = self.grabbed && gfx.window.has_focus();
+            if was_held {
+                let _ = gfx.window.set_cursor_position(middle);
+            }
             let _ = gfx.window.set_cursor_grab(CursorGrabMode::None);
             gfx.window.set_cursor_visible(true);
+            if was_held {
+                let _ = gfx.window.set_cursor_position(middle);
+                self.cursor = (middle.x as f32, middle.y as f32);
+            }
             self.grabbed = false;
             self.server_hud.tab_held = false;
             self.highlights_players = false;
@@ -3333,6 +3353,13 @@ impl Game {
                     self.refresh_dialogs();
                     fill_entity_types(&mut self.world.registries);
                     fill_static_registries(&mut self.world.registries);
+                    let own_server = self.hosted.is_some() || self.in_harness();
+                    let registries = &mut self.world.registries;
+                    if own_server && registries.item_tag("planks").is_none() {
+                        for (tag, ids) in crate::v774_host::item_tags(&self.assets.items) {
+                            registries.set_tag("minecraft:item", &tag, &ids);
+                        }
+                    }
                     #[cfg(feature = "dev")]
                     if let Some(shots) = &self.shots {
                         self.world
@@ -3381,6 +3408,13 @@ impl Game {
                                 .registries
                                 .set_names("minecraft:enchantment", &names);
                         }
+                        // The hosted world sends no songs either; `harness_record` plays this one.
+                        self.world
+                            .registries
+                            .set_song(mako_world_v774::JukeboxSong {
+                                sound_event: "music_disc.cat".into(),
+                                description: Nbt::String("C418 - cat".into()),
+                            });
                     }
                     #[cfg(feature = "dev")]
                     if self.shots.is_some()
@@ -3619,7 +3653,6 @@ impl Game {
                 self.spectator_menu.close();
                 self.local.set_ultrawarm(self.ultrawarm);
                 self.loading.begin(Instant::now(), LoadingBackdrop::Plain);
-                self.load_timer.begin(Instant::now());
                 self.local.begin_loading();
                 self.dimension_name = login.spawn.dimension.clone();
                 self.flat_world = login.spawn.flat;
@@ -3649,10 +3682,7 @@ impl Game {
                 }
             }
             PlayEvent::Chunk(chunk) => match self.world.load_chunk(&chunk) {
-                Ok(()) => {
-                    self.load_timer.column();
-                    self.mark_column(chunk.x, chunk.z);
-                }
+                Ok(()) => self.mark_column(chunk.x, chunk.z),
                 Err(error) => log::warn!("bad chunk {} {}: {error}", chunk.x, chunk.z),
             },
             PlayEvent::ChunkBiomes(packet) => {
@@ -3764,7 +3794,6 @@ impl Game {
                 self.flat_world = respawn.spawn.flat;
                 let backdrop = LoadingBackdrop::for_change(Some(&left), &self.dimension_name);
                 self.loading.begin(Instant::now(), backdrop);
-                self.load_timer.begin(Instant::now());
                 self.local.begin_loading();
                 if let Some(container_id) = self.death.take_window() {
                     self.send(&CloseContainer { container_id }, "a container close");
@@ -4865,28 +4894,30 @@ impl Game {
 
     fn mesh_dirty(&mut self) {
         self.relight();
-        self.load_timer.frame(Instant::now(), self.dirty.is_empty());
         let Some(gfx) = &mut self.gfx else {
             return;
         };
         if self.dirty.is_empty() {
             return;
         }
+        let begun = Instant::now();
         let eye = self.camera.eye();
         self.dirty
             .set_center(((eye.x.floor() as i32) >> 4, (eye.z.floor() as i32) >> 4));
-        let source = terrain::Source {
-            world: &self.world,
-            registry: &self.assets.registry,
-            models: &self.assets.models,
-        };
-        // Empty meshes are uploaded too: that records their connectivity,
-        // so all-solid sections occlude like on the 1.8.9 path.
-        let budget = self.load_timer.budget();
-        self.mesher
-            .run(&mut self.dirty, source, budget, |pos, mesh| {
-                gfx.renderer.world_mut().upload_section(pos, mesh);
-            });
+        while let Some(pos) = self.dirty.pop() {
+            let mesh = self.mesher.mesh_section(
+                &self.world,
+                &self.assets.registry,
+                &self.assets.models,
+                pos,
+            );
+            // Empty meshes are uploaded too: that records their connectivity,
+            // so all-solid sections occlude like on the 1.8.9 path.
+            gfx.renderer.world_mut().upload_section(pos, &mesh);
+            if begun.elapsed() >= MESH_BUDGET {
+                break;
+            }
+        }
     }
 
     /// Rain falls on the player's feet or on the top of the player's box (a Riptide trident
@@ -4983,8 +5014,11 @@ impl Game {
         }
         self.local.set_watched(self.watched.clone());
         let own_inventory = self.inventory_open && self.world.inventory.open_container.is_none();
-        let by_key = own_inventory || self.chat.is_open() || self.advancements.is_open();
-        self.local.set_screen(self.screen_wants_mouse(), by_key);
+        // Our own menu takes the keys like a screen the player opened.
+        let mods = self.mod_menu_open();
+        let by_key = own_inventory || self.chat.is_open() || self.advancements.is_open() || mods;
+        self.local
+            .set_screen(self.screen_wants_mouse() || mods, by_key);
         self.local.gather_pushers(&self.world, &self.player.name);
         let raining = self.local.holds_riptide() && self.rain_on_player();
         self.local.set_in_rain(raining);
@@ -5472,13 +5506,7 @@ impl Game {
         let target = hit.map(|hit| hit.pos);
         self.tick_particles(dt, hit);
         self.tick_music(dt);
-        let outlined = hit.filter(|hit| {
-            !self.hud_hidden
-                && self
-                    .local
-                    .outline_shown(&self.world, &self.assets.registry, hit)
-        });
-        let outline = self.block_outline(outlined.map(|hit| hit.pos));
+        let outline = self.block_outline(target.filter(|_| !self.hud_hidden));
         let dig = self
             .local
             .dig_progress()
@@ -5531,6 +5559,7 @@ impl Game {
         let zoom_playing = self.playing();
         let toast_now = self.toast_clock(now);
         let bundle_hover = self.bundle_hovered();
+        let in_harness = self.in_harness();
         if let Some(gfx) = &mut self.gfx {
             // The sky's void darkening counts from the world floor (y 0 in
             // 1.8.9, the dimension's minimum here).
@@ -6279,7 +6308,7 @@ impl Game {
                 input.jump_bar = Some((scale, self.shot_jump_rest));
             }
             if input.attack_indicator == AttackIndicator::Crosshair
-                && input.grabbed
+                && (input.grabbed || in_harness)
                 && input.attack_strength >= 1.0
             {
                 let collider = WorldCollider::new(&self.world, &self.assets.registry)
@@ -6610,7 +6639,7 @@ impl Game {
                     items: &self.assets.items,
                     language: self.chat.lang(),
                 };
-                self.recipe_book.advance(dt * 20.0);
+                self.recipe_book.advance_to(self.local.screen_time());
                 self.recipe_book.prepare(screen, &ctx, &mut resolve);
                 self.containers.set_book_open(self.recipe_book.is_open());
             }
@@ -6735,7 +6764,7 @@ impl Game {
                 } else {
                     Screen::Inventory
                 };
-                self.recipe_book.advance(dt * 20.0);
+                self.recipe_book.advance_to(self.local.screen_time());
                 self.recipe_book.prepare(screen, &ctx, &mut resolve);
             }
             let held = self.world.inventory.hotbar_item(self.local.named_slot());
@@ -7578,7 +7607,7 @@ impl Game {
                 .iter()
                 .any(|effect| self.local.has_effect(effect));
             gfx.renderer
-                .set_end_sky(self.dimension_name == "minecraft:the_end" && !blind);
+                .set_end_sky(self.dimension_air.has_end_sky(blind));
             gfx.renderer.set_starfield_ticks(world_age);
             gfx.renderer.set_end_flash(flash);
             // The panorama blurs itself; the scene blur would draw the world over it.
@@ -7761,6 +7790,7 @@ impl Game {
             skin_parts,
             using: local.use_hand(),
             stuck: local.stuck(),
+            spinning: local.physics().spin_attack,
             equipment: [
                 held_stack(inventory, local),
                 inventory.offhand_item(),
@@ -8984,7 +9014,7 @@ impl Game {
             }
             if self.pause.is_open() && self.pack_screen.is_none() {
                 if !self.pause.typed(code, text.as_deref(), mods) {
-                    let action = self.pause.key(code, &mut self.options);
+                    let action = self.pause.key(code, mods, &mut self.options);
                     self.pause_action(action, event_loop);
                 }
                 continue;
@@ -9364,12 +9394,9 @@ impl Game {
         {
             log::warn!("the resource packs are not applied: {error:#}");
         }
-        // The 1.21.11 tile table first, so the atlas swap does not build
-        // (and warn about) a 1.8.9 table that is replaced right away.
-        renderer
-            .world_mut()
-            .set_tile_table(self.assets.tiles.clone());
-        if let Err(error) = renderer.set_block_atlas(&self.assets.atlas) {
+        if let Err(error) =
+            handover::take_over(&mut renderer, self.assets.tiles.clone(), &self.assets.atlas)
+        {
             return Err(Box::new((error.into(), renderer)));
         }
         self.install(&mut renderer);
@@ -10904,7 +10931,10 @@ impl ApplicationHandler for Game {
                         shift: self.shift,
                     };
                     if pressed && !self.pause.typed(code, event.text.as_deref(), mods) {
-                        let action = self.pause.key(code, &mut self.options);
+                        let action = self.pause.key(code, mods, &mut self.options);
+                        if self.pause.take_click() {
+                            self.sounds.play_button_click();
+                        }
                         self.pause_action(action, event_loop);
                     }
                     return;

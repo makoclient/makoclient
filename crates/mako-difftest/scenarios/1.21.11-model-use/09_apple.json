@@ -1,0 +1,121 @@
+{
+ "name": "09_apple",
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "harness_view_distance": 16,
+ "camera_pos": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 20.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -10,
+    3,
+    -10
+   ],
+   "to": [
+    10,
+    3,
+    24
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -10,
+    4,
+    24
+   ],
+   "to": [
+    10,
+    14,
+    24
+   ],
+   "state": "minecraft:light_blue_concrete"
+  }
+ ],
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:golden_apple",
+   "count": 8
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 8,
+   "keys": "W"
+  },
+  {
+   "ticks": 8,
+   "keys": "S"
+  },
+  {
+   "ticks": 8,
+   "keys": ""
+  },
+  {
+   "ticks": 10,
+   "keys": "",
+   "f5": 1
+  },
+  {
+   "ticks": 5,
+   "keys": "U",
+   "yaw": 0.0,
+   "pitch": 20.0,
+   "screenshot": "early"
+  },
+  {
+   "ticks": 14,
+   "keys": "U",
+   "yaw": 0.0,
+   "pitch": 20.0,
+   "screenshot": "full"
+  },
+  {
+   "ticks": 8,
+   "keys": "U",
+   "yaw": 50.0,
+   "pitch": -35.0,
+   "screenshot": "turned"
+  },
+  {
+   "ticks": 8,
+   "keys": "UW",
+   "yaw": 50.0,
+   "pitch": 30.0,
+   "screenshot": "walk"
+  },
+  {
+   "ticks": 6,
+   "keys": "U",
+   "f5": 1,
+   "yaw": 50.0,
+   "pitch": 30.0,
+   "screenshot": "front"
+  },
+  {
+   "ticks": 8,
+   "keys": "",
+   "yaw": 50.0,
+   "pitch": 0.0,
+   "screenshot": "after"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "f5": 1
+  }
+ ],
+ "cleanup": [
+  "clear @p",
+  "kill @e[type=!minecraft:player]"
+ ]
+}

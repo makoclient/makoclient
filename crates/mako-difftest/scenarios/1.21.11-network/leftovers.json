@@ -1,0 +1,843 @@
+[
+ {
+  "name": "warmup",
+  "stage": "play",
+  "track": true,
+  "end": 3000,
+  "end_ticks": 460,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "leftovers_reconfigure",
+  "stage": "play",
+  "track": true,
+  "end": 11000,
+  "end_ticks": 620,
+  "script": [
+   {
+    "at": 300,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "links",
+      "links": [
+       {
+        "label": "Old server page",
+        "url": "https://example.com/old"
+       }
+      ]
+     },
+     {
+      "kind": "raw",
+      "id": 74,
+      "hex": "0100000000000000"
+     },
+     {
+      "kind": "raw",
+      "id": 72,
+      "hex": "010700010201020202010003000001"
+     },
+     {
+      "kind": "raw",
+      "id": 23,
+      "hex": "0001057a7a6f6c64"
+     },
+     {
+      "kind": "raw",
+      "id": 128,
+      "hex": "01010c666978747572653a726f6f74000108000c4669787475726520726f6f7408001346726f6d20746865206f6c64207365727665720101000000000000032c6d696e6563726166743a6775692f616476616e63656d656e74732f6261636b67726f756e64732f73746f6e650000000000000000010104646f6e650000010c666978747572653a726f6f740104646f6e65010000018bcfe5680001"
+     }
+    ]
+   },
+   {
+    "at": 4600,
+    "kind": "reconfigure",
+    "quiet": 0.3,
+    "floor": true,
+    "chunks": [
+     [
+      -1,
+      -1
+     ],
+     [
+      -1,
+      0
+     ],
+     [
+      -1,
+      1
+     ],
+     [
+      0,
+      -1
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      -1
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 30,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 34,
+    "do": "probe",
+    "name": "pause-0"
+   },
+   {
+    "tick": 35,
+    "do": "shot",
+    "name": "leftovers_reconfigure-pause-0"
+   },
+   {
+    "tick": 42,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 46,
+    "do": "probe",
+    "name": "advancements-0"
+   },
+   {
+    "tick": 47,
+    "do": "shot",
+    "name": "leftovers_reconfigure-advancements-0"
+   },
+   {
+    "tick": 54,
+    "do": "close"
+   },
+   {
+    "tick": 56,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 62,
+    "do": "shot",
+    "name": "leftovers_reconfigure-inventory-0"
+   },
+   {
+    "tick": 69,
+    "do": "close"
+   },
+   {
+    "tick": 71,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 72,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 78,
+    "do": "shot",
+    "name": "leftovers_reconfigure-chat-0"
+   },
+   {
+    "tick": 85,
+    "do": "close"
+   },
+   {
+    "tick": 110,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 114,
+    "do": "probe",
+    "name": "pause-1"
+   },
+   {
+    "tick": 115,
+    "do": "shot",
+    "name": "leftovers_reconfigure-pause-1"
+   },
+   {
+    "tick": 122,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 126,
+    "do": "probe",
+    "name": "advancements-1"
+   },
+   {
+    "tick": 127,
+    "do": "shot",
+    "name": "leftovers_reconfigure-advancements-1"
+   },
+   {
+    "tick": 134,
+    "do": "close"
+   },
+   {
+    "tick": 136,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 142,
+    "do": "shot",
+    "name": "leftovers_reconfigure-inventory-1"
+   },
+   {
+    "tick": 149,
+    "do": "close"
+   },
+   {
+    "tick": 151,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 152,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 158,
+    "do": "shot",
+    "name": "leftovers_reconfigure-chat-1"
+   },
+   {
+    "tick": 165,
+    "do": "close"
+   }
+  ],
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "leftovers_transfer",
+  "stage": "play",
+  "track": true,
+  "end": 4600,
+  "end_ticks": 492,
+  "script": [
+   {
+    "at": 300,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "links",
+      "links": [
+       {
+        "label": "Old server page",
+        "url": "https://example.com/old"
+       }
+      ]
+     },
+     {
+      "kind": "raw",
+      "id": 74,
+      "hex": "0100000000000000"
+     },
+     {
+      "kind": "raw",
+      "id": 72,
+      "hex": "010700010201020202010003000001"
+     },
+     {
+      "kind": "raw",
+      "id": 23,
+      "hex": "0001057a7a6f6c64"
+     },
+     {
+      "kind": "raw",
+      "id": 128,
+      "hex": "01010c666978747572653a726f6f74000108000c4669787475726520726f6f7408001346726f6d20746865206f6c64207365727665720101000000000000032c6d696e6563726166743a6775692f616476616e63656d656e74732f6261636b67726f756e64732f73746f6e650000000000000000010104646f6e650000010c666978747572653a726f6f740104646f6e65010000018bcfe5680001"
+     }
+    ]
+   },
+   {
+    "at": 4590,
+    "kind": "transfer",
+    "host": "127.0.0.1",
+    "port": 25599
+   }
+  ],
+  "then": [
+   {
+    "end": 5500,
+    "script": [],
+    "floor": true,
+    "chunks": [
+     [
+      -1,
+      -1
+     ],
+     [
+      -1,
+      0
+     ],
+     [
+      -1,
+      1
+     ],
+     [
+      0,
+      -1
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      -1
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 30,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 34,
+    "do": "probe",
+    "name": "pause-0"
+   },
+   {
+    "tick": 35,
+    "do": "shot",
+    "name": "leftovers_transfer-pause-0"
+   },
+   {
+    "tick": 42,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 46,
+    "do": "probe",
+    "name": "advancements-0"
+   },
+   {
+    "tick": 47,
+    "do": "shot",
+    "name": "leftovers_transfer-advancements-0"
+   },
+   {
+    "tick": 54,
+    "do": "close"
+   },
+   {
+    "tick": 56,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 62,
+    "do": "shot",
+    "name": "leftovers_transfer-inventory-0"
+   },
+   {
+    "tick": 69,
+    "do": "close"
+   },
+   {
+    "tick": 71,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 72,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 78,
+    "do": "shot",
+    "name": "leftovers_transfer-chat-0"
+   },
+   {
+    "tick": 85,
+    "do": "close"
+   },
+   {
+    "tick": 110,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 114,
+    "do": "probe",
+    "name": "pause-1"
+   },
+   {
+    "tick": 115,
+    "do": "shot",
+    "name": "leftovers_transfer-pause-1"
+   },
+   {
+    "tick": 122,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 126,
+    "do": "probe",
+    "name": "advancements-1"
+   },
+   {
+    "tick": 127,
+    "do": "shot",
+    "name": "leftovers_transfer-advancements-1"
+   },
+   {
+    "tick": 134,
+    "do": "close"
+   },
+   {
+    "tick": 136,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 142,
+    "do": "shot",
+    "name": "leftovers_transfer-inventory-1"
+   },
+   {
+    "tick": 149,
+    "do": "close"
+   },
+   {
+    "tick": 151,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 152,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 158,
+    "do": "shot",
+    "name": "leftovers_transfer-chat-1"
+   },
+   {
+    "tick": 165,
+    "do": "close"
+   }
+  ],
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "leftovers_rejoin",
+  "stage": "play",
+  "track": true,
+  "end": 9500,
+  "end_ticks": 590,
+  "script": [
+   {
+    "at": 300,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "links",
+      "links": [
+       {
+        "label": "Old server page",
+        "url": "https://example.com/old"
+       }
+      ]
+     },
+     {
+      "kind": "raw",
+      "id": 74,
+      "hex": "0100000000000000"
+     },
+     {
+      "kind": "raw",
+      "id": 72,
+      "hex": "010700010201020202010003000001"
+     },
+     {
+      "kind": "raw",
+      "id": 23,
+      "hex": "0001057a7a6f6c64"
+     },
+     {
+      "kind": "raw",
+      "id": 128,
+      "hex": "01010c666978747572653a726f6f74000108000c4669787475726520726f6f7408001346726f6d20746865206f6c64207365727665720101000000000000032c6d696e6563726166743a6775692f616476616e63656d656e74732f6261636b67726f756e64732f73746f6e650000000000000000010104646f6e650000010c666978747572653a726f6f740104646f6e65010000018bcfe5680001"
+     }
+    ]
+   },
+   {
+    "at": 4600,
+    "kind": "rejoin",
+    "floor": true,
+    "chunks": [
+     [
+      -1,
+      -1
+     ],
+     [
+      -1,
+      0
+     ],
+     [
+      -1,
+      1
+     ],
+     [
+      0,
+      -1
+     ],
+     [
+      0,
+      0
+     ],
+     [
+      0,
+      1
+     ],
+     [
+      1,
+      -1
+     ],
+     [
+      1,
+      0
+     ],
+     [
+      1,
+      1
+     ]
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 30,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 34,
+    "do": "probe",
+    "name": "pause-0"
+   },
+   {
+    "tick": 35,
+    "do": "shot",
+    "name": "leftovers_rejoin-pause-0"
+   },
+   {
+    "tick": 42,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 46,
+    "do": "probe",
+    "name": "advancements-0"
+   },
+   {
+    "tick": 47,
+    "do": "shot",
+    "name": "leftovers_rejoin-advancements-0"
+   },
+   {
+    "tick": 54,
+    "do": "close"
+   },
+   {
+    "tick": 56,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 62,
+    "do": "shot",
+    "name": "leftovers_rejoin-inventory-0"
+   },
+   {
+    "tick": 69,
+    "do": "close"
+   },
+   {
+    "tick": 71,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 72,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 78,
+    "do": "shot",
+    "name": "leftovers_rejoin-chat-0"
+   },
+   {
+    "tick": 85,
+    "do": "close"
+   },
+   {
+    "tick": 110,
+    "do": "open",
+    "screen": "pause"
+   },
+   {
+    "tick": 114,
+    "do": "probe",
+    "name": "pause-1"
+   },
+   {
+    "tick": 115,
+    "do": "shot",
+    "name": "leftovers_rejoin-pause-1"
+   },
+   {
+    "tick": 122,
+    "do": "press",
+    "text": "Advancements"
+   },
+   {
+    "tick": 126,
+    "do": "probe",
+    "name": "advancements-1"
+   },
+   {
+    "tick": 127,
+    "do": "shot",
+    "name": "leftovers_rejoin-advancements-1"
+   },
+   {
+    "tick": 134,
+    "do": "close"
+   },
+   {
+    "tick": 136,
+    "do": "open",
+    "screen": "inventory"
+   },
+   {
+    "tick": 142,
+    "do": "shot",
+    "name": "leftovers_rejoin-inventory-1"
+   },
+   {
+    "tick": 149,
+    "do": "close"
+   },
+   {
+    "tick": 151,
+    "do": "open",
+    "screen": "chat"
+   },
+   {
+    "tick": 152,
+    "do": "type",
+    "text": "zz"
+   },
+   {
+    "tick": 158,
+    "do": "shot",
+    "name": "leftovers_rejoin-chat-1"
+   },
+   {
+    "tick": 165,
+    "do": "close"
+   }
+  ],
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ }
+]

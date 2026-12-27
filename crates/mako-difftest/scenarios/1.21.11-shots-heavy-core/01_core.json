@@ -1,0 +1,91 @@
+{
+ "name": "hc_core",
+ "loose": true,
+ "harness_gamma": 0.5,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 35.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    8
+   ],
+   "state": "minecraft:smooth_stone"
+  },
+  {
+   "from": [
+    0,
+    4,
+    2
+   ],
+   "to": [
+    0,
+    4,
+    2
+   ],
+   "state": "minecraft:heavy_core"
+  },
+  {
+   "from": [
+    -2,
+    4,
+    3
+   ],
+   "to": [
+    -2,
+    4,
+    3
+   ],
+   "state": "minecraft:heavy_core"
+  },
+  {
+   "from": [
+    2,
+    5,
+    3
+   ],
+   "to": [
+    2,
+    5,
+    3
+   ],
+   "state": "minecraft:heavy_core"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "time set 6000"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 60,
+   "keys": "",
+   "f1": true,
+   "screenshot": "near",
+   "yaw": 0.0,
+   "pitch": 35.0
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "pitch": 10.0,
+   "screenshot": "level",
+   "yaw": 0.0
+  }
+ ]
+}

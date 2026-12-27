@@ -200,6 +200,7 @@ final class PackSession {
 		}
 		observe(mc, name);
 		NetSession.answer(mc, scenario);
+		NetSession.input(mc, scenario, levelTicks);
 		NetSession.track(mc, scenario, levelTicks);
 		if (name.contains("PackConfirmScreen")) {
 			if (screen != lastPrompt) {
@@ -233,6 +234,7 @@ final class PackSession {
 				case "open" -> openScreen(mc, (String) step.get("screen"));
 				case "press" -> pressText(mc.screen, (String) step.get("text"));
 				case "type" -> typeText(mc.screen, (String) step.get("text"));
+				case "say" -> say(mc, (String) step.get("text"));
 				case "hover" -> hoverText(mc, (String) step.get("text"));
 				case "scroll_field" -> setScrollField(mc.screen, ((Number) step.get("value")).doubleValue());
 				case "probe" -> probe(mc, (String) step.get("name"));
@@ -393,6 +395,10 @@ final class PackSession {
 			}
 			throw new IllegalStateException("no ChatScreen(String, ...)");
 		}
+		if ("inventory".equals(which)) {
+			mc.setScreen(new net.minecraft.client.gui.screens.inventory.InventoryScreen(mc.player));
+			return;
+		}
 		if (!"pause".equals(which)) {
 			throw new IllegalStateException("unknown screen " + which);
 		}
@@ -489,6 +495,13 @@ final class PackSession {
 			}
 		}
 		throw new IllegalStateException("no text box on the screen");
+	}
+
+	/** Opens the chat, types a line and presses Enter. */
+	private static void say(Minecraft mc, String text) throws Exception {
+		openScreen(mc, "chat");
+		typeText(mc.screen, text);
+		mc.screen.keyPressed(new net.minecraft.client.input.KeyEvent(257, 0, 0));
 	}
 
 	/** Logs and stores the screen's class, title, Component fields and widgets with their text and rectangle. */

@@ -1,0 +1,156 @@
+[
+ {
+  "name": "warmup",
+  "stage": "play",
+  "config": [],
+  "script": [],
+  "steps": [],
+  "end": 20000,
+  "end_ticks": 170
+ },
+ {
+  "name": "dead",
+  "stage": "play",
+  "config": [],
+  "script": [
+   {
+    "at": 0,
+    "kind": "raw",
+    "id": 102,
+    "hex": "000000001440a00000"
+   }
+  ],
+  "steps": [
+   {
+    "tick": 4,
+    "do": "probe",
+    "name": "p4"
+   },
+   {
+    "tick": 60,
+    "do": "probe",
+    "name": "p60"
+   },
+   {
+    "tick": 6,
+    "do": "shot",
+    "name": "t006"
+   },
+   {
+    "tick": 20,
+    "do": "shot",
+    "name": "t020"
+   },
+   {
+    "tick": 60,
+    "do": "shot",
+    "name": "t060"
+   },
+   {
+    "tick": 120,
+    "do": "shot",
+    "name": "t120"
+   }
+  ],
+  "end": 20000,
+  "end_ticks": 200
+ },
+ {
+  "name": "dead_late",
+  "stage": "play",
+  "config": [],
+  "script": [
+   {
+    "at": 1500,
+    "kind": "raw",
+    "id": 102,
+    "hex": "000000001440a00000"
+   }
+  ],
+  "steps": [
+   {
+    "tick": 20,
+    "do": "shot",
+    "name": "t020"
+   },
+   {
+    "tick": 60,
+    "do": "shot",
+    "name": "t060"
+   },
+   {
+    "tick": 120,
+    "do": "shot",
+    "name": "t120"
+   }
+  ],
+  "end": 20000,
+  "end_ticks": 200
+ },
+ {
+  "name": "alive_again",
+  "stage": "play",
+  "config": [],
+  "script": [
+   {
+    "at": 0,
+    "kind": "raw",
+    "id": 102,
+    "hex": "000000001440a00000"
+   },
+   {
+    "at": 4000,
+    "kind": "raw",
+    "id": 102,
+    "hex": "41a000001440a00000"
+   }
+  ],
+  "steps": [
+   {
+    "tick": 60,
+    "do": "shot",
+    "name": "t060"
+   },
+   {
+    "tick": 120,
+    "do": "shot",
+    "name": "t120"
+   },
+   {
+    "tick": 160,
+    "do": "shot",
+    "name": "t160"
+   }
+  ],
+  "end": 20000,
+  "end_ticks": 200
+ },
+ {
+  "name": "dead_hardcore",
+  "stage": "play",
+  "config": [],
+  "script": [
+   {
+    "at": 0,
+    "kind": "raw",
+    "id": 102,
+    "hex": "000000001440a00000"
+   }
+  ],
+  "steps": [
+   {
+    "tick": 6,
+    "do": "shot",
+    "name": "t006"
+   },
+   {
+    "tick": 60,
+    "do": "shot",
+    "name": "t060"
+   }
+  ],
+  "end": 20000,
+  "end_ticks": 200,
+  "hardcore": true
+ }
+]

@@ -731,9 +731,16 @@ fn modifier_line(
         .replacen("%s", &number(value.abs()), 1)
         .replacen("%s", &name, 1)
         .replace("%%", "%");
+    // More of some is worse, and some are neither (`1.21.11-shots-tooltip-attributes`, run
+    // 52150788460).
+    let color = match path {
+        "burning_time" | "fall_damage_multiplier" => [BLUE, RED],
+        "gravity" | "scale" | "waypoint_receive_range" | "waypoint_transmit_range" => [GRAY; 2],
+        _ => [RED, BLUE],
+    }[usize::from(!negative)];
     Some(TooltipLine {
         text,
-        color: if negative { RED } else { BLUE },
+        color,
         italic: false,
     })
 }
@@ -1454,6 +1461,21 @@ fn attribute_lines(
             ));
         }
     }
+    if let Some(DataComponent::Enchantments(list)) = component(slot, COMPONENT_ENCHANTMENTS) {
+        for (id, level) in list {
+            for added in lookups.enchantment_attributes(*id) {
+                let groups = added.slots.iter().filter_map(|name| {
+                    let name = name.as_str();
+                    ATTRIBUTE_SLOTS.iter().position(|group| *group == name)
+                });
+                entries.extend(groups.map(|group| {
+                    let amount = f64::from(added.amount(*level));
+                    let attribute = added.attribute.clone();
+                    (attribute, amount, added.operation, group, false)
+                }));
+            }
+        }
+    }
     for (group, group_name) in ATTRIBUTE_SLOTS.iter().enumerate() {
         let mut lines = Vec::new();
         for (attribute, amount, operation, entry_group, base) in &entries {
@@ -1656,6 +1678,205 @@ mod tests {
     }
 
     /// Checks the stacks of one trace against the lines the real client listed for them.
+    /// The stacks of the player's inventory at the end of a trace, and the lines the real client
+    /// showed for each.
+    fn recorded(trace_file: &[&str]) -> (Vec<Slot>, Vec<Value>) {
+        let trace: Value = serde_json::from_slice(&crate_file(trace_file)).unwrap();
+        let ticks = trace["ticks"].as_array().unwrap();
+        let mut slots = vec![Slot::default(); 46];
+        for tick in ticks {
+            for p in tick["packets"].as_array().into_iter().flatten() {
+                if p["type"] != "recv_container_set_slot" {
+                    continue;
+                }
+                let wire = p["wire"].as_str().unwrap();
+                let mut bytes = vec![u8::try_from(ContainerSetSlot::ID).unwrap()];
+                for i in (0..wire.len()).step_by(2) {
+                    bytes.push(u8::from_str_radix(&wire[i..i + 2], 16).unwrap());
+                }
+                let packet = ContainerSetSlot::decode(&bytes).unwrap();
+                if packet.container_id == 0 {
+                    slots[usize::try_from(packet.slot).unwrap()] = packet.item;
+                }
+            }
+        }
+        let tooltips = ticks
+            .iter()
+            .rev()
+            .find_map(|tick| tick["ui"]["tooltips"].as_array())
+            .expect("tooltips in the trace");
+        (slots, tooltips.clone())
+    }
+
+    /// Eight enchantments change attributes, by the game's data files.
+    fn enchantment_data(name: &str) -> Option<Nbt> {
+        let text = |value: &str| Nbt::String(value.into());
+        let compound = |entries: Vec<(&str, Nbt)>| {
+            Nbt::Compound(entries.into_iter().map(|(k, v)| (k.into(), v)).collect())
+        };
+        let linear = |base: f32, more: f32| {
+            compound(vec![
+                ("type", text("minecraft:linear")),
+                ("base", Nbt::Float(base)),
+                ("per_level_above_first", Nbt::Float(more)),
+            ])
+        };
+        let (slot, attribute, operation, amount) = match name.strip_prefix("minecraft:")? {
+            "aqua_affinity" => (
+                "head",
+                "submerged_mining_speed",
+                "add_multiplied_total",
+                linear(4.0, 4.0),
+            ),
+            "blast_protection" => (
+                "armor",
+                "explosion_knockback_resistance",
+                "add_value",
+                linear(0.15, 0.15),
+            ),
+            "depth_strider" => (
+                "feet",
+                "water_movement_efficiency",
+                "add_value",
+                linear(0.333_333_34, 0.333_333_34),
+            ),
+            "efficiency" => (
+                "mainhand",
+                "mining_efficiency",
+                "add_value",
+                compound(vec![
+                    ("type", text("minecraft:levels_squared")),
+                    ("added", Nbt::Float(1.0)),
+                ]),
+            ),
+            "fire_protection" => (
+                "armor",
+                "burning_time",
+                "add_multiplied_base",
+                linear(-0.15, -0.15),
+            ),
+            "respiration" => ("head", "oxygen_bonus", "add_value", linear(1.0, 1.0)),
+            "sweeping_edge" => (
+                "mainhand",
+                "sweeping_damage_ratio",
+                "add_value",
+                compound(vec![
+                    ("type", text("minecraft:fraction")),
+                    ("numerator", linear(1.0, 1.0)),
+                    ("denominator", linear(2.0, 1.0)),
+                ]),
+            ),
+            "swift_sneak" => ("legs", "sneaking_speed", "add_value", linear(0.15, 0.15)),
+            _ => return None,
+        };
+        let attribute = format!("minecraft:{attribute}");
+        let effect = compound(vec![
+            ("attribute", text(&attribute)),
+            ("operation", text(operation)),
+            ("amount", amount),
+        ]);
+        let effects = compound(vec![("minecraft:attributes", Nbt::List(vec![effect]))]);
+        Some(compound(vec![
+            ("slots", Nbt::List(vec![text(slot)])),
+            ("effects", effects),
+        ]))
+    }
+
+    /// The attribute lines of 31 stacks, most of them enchanted (`1.21.11-tooltips5`, run
+    /// 52150645862).
+    #[test]
+    fn enchantments_add_their_attribute_lines_like_the_real_client() {
+        let list: Value =
+            serde_json::from_slice(&crate_file(&["1.21.11-inventory", "items.json"])).unwrap();
+        let modifier = |kind: &str, amount: f64, id: &str, slot: &str| {
+            serde_json::json!({"type": format!("minecraft:{kind}"), "amount": amount,
+                "id": format!("minecraft:{id}"), "operation": "add_value", "slot": slot})
+        };
+        let armor = |amount, slot| vec![modifier("armor", amount, "armor", slot)];
+        let weapon = |damage, speed| {
+            vec![
+                modifier("attack_damage", damage, "base_attack_damage", "mainhand"),
+                modifier("attack_speed", speed, "base_attack_speed", "mainhand"),
+            ]
+        };
+        let listing = list.as_array().unwrap().iter().map(|entry| {
+            let name = entry["name"].as_str().unwrap().to_string();
+            let own = match name.trim_start_matches("minecraft:") {
+                "diamond_pickaxe" => weapon(4.0, -2.8),
+                "diamond_sword" => weapon(6.0, -2.4),
+                "stone_axe" => weapon(8.0, -3.2),
+                "iron_helmet" | "turtle_helmet" => armor(2.0, "head"),
+                "iron_chestplate" => armor(6.0, "chest"),
+                "iron_leggings" => armor(5.0, "legs"),
+                "iron_boots" => armor(2.0, "feet"),
+                _ => Vec::new(),
+            };
+            let mut components = serde_json::Map::new();
+            components.insert("minecraft:attribute_modifiers".into(), Value::Array(own));
+            (name, 64, components)
+        });
+        let items = ItemRegistry::from_listing(listing.collect::<Vec<_>>());
+        let names: Vec<String> =
+            serde_json::from_slice(&crate_file(&["1.21.11-inventory", "enchantments.json"]))
+                .unwrap();
+        let entries = names.into_iter().map(|id| RegistryEntry {
+            data: enchantment_data(&id),
+            id,
+        });
+        let registry = Registry {
+            id: ENCHANTMENT_REGISTRY.into(),
+            entries: entries.collect(),
+        };
+        let mut lookups = RegistryLookups::from_registries(&[registry], &[]).unwrap();
+        let statics: HashMap<String, Vec<String>> =
+            serde_json::from_slice(&crate_file(&["1.21.11-tooltips", "static-registries.json"]))
+                .unwrap();
+        for (registry, names) in &statics {
+            lookups.set_names(registry, names);
+        }
+        let mut lang = Lang::new();
+        for name in &statics[ATTRIBUTE_REGISTRY] {
+            let path = name.trim_start_matches("minecraft:");
+            let shown = match path {
+                "follow_range" => "Mob Follow Range".into(),
+                "movement_speed" => "Speed".into(),
+                "spawn_reinforcements" => "Zombie Reinforcements".into(),
+                "tempt_range" => "Mob Tempt Range".into(),
+                path => title(path),
+            };
+            lang.insert(format!("attribute.name.{path}"), shown);
+        }
+        for (slot, shown) in [
+            ("mainhand", "When in Main Hand:"),
+            ("offhand", "When in Off Hand:"),
+            ("feet", "When on Feet:"),
+            ("legs", "When on Legs:"),
+            ("chest", "When on Chest:"),
+            ("head", "When on Head:"),
+            ("armor", "When worn:"),
+        ] {
+            lang.insert(format!("item.modifiers.{slot}"), shown.into());
+        }
+        let file = &["1.21.11-tooltips5", "enchantment_attributes.json"];
+        let (slots, tooltips) = recorded(file);
+        let mut checked = 0;
+        for (slot, real) in slots.iter().zip(&tooltips) {
+            let Some(real) = real.as_array() else {
+                continue;
+            };
+            let mut ours = Vec::new();
+            if !hidden(slot, COMPONENT_ATTRIBUTES) {
+                attribute_lines(slot, &lookups, &items, &lang, &mut ours);
+            }
+            let ours: Vec<&str> = ours.iter().map(|line| line.text.as_str()).collect();
+            let real = real.iter().filter_map(Value::as_str);
+            let real: Vec<&str> = real.skip_while(|line| !line.is_empty()).collect();
+            assert_eq!(ours, real, "{slot:?}");
+            checked += 1;
+        }
+        assert_eq!(checked, 31);
+    }
+
     fn check_trace(trace_file: &[&str], min_stacks: usize, min_extra: usize) {
         let list: Value =
             serde_json::from_slice(&crate_file(&["1.21.11-inventory", "items.json"])).unwrap();
@@ -1826,30 +2047,7 @@ mod tests {
             lookups.set_names(registry, names);
         }
 
-        let trace: Value = serde_json::from_slice(&crate_file(trace_file)).unwrap();
-        let ticks = trace["ticks"].as_array().unwrap();
-        let mut slots = vec![Slot::default(); 46];
-        for tick in ticks {
-            for p in tick["packets"].as_array().into_iter().flatten() {
-                if p["type"] != "recv_container_set_slot" {
-                    continue;
-                }
-                let wire = p["wire"].as_str().unwrap();
-                let mut bytes = vec![u8::try_from(ContainerSetSlot::ID).unwrap()];
-                for i in (0..wire.len()).step_by(2) {
-                    bytes.push(u8::from_str_radix(&wire[i..i + 2], 16).unwrap());
-                }
-                let packet = ContainerSetSlot::decode(&bytes).unwrap();
-                if packet.container_id == 0 {
-                    slots[usize::try_from(packet.slot).unwrap()] = packet.item;
-                }
-            }
-        }
-        let tooltips = ticks
-            .iter()
-            .rev()
-            .find_map(|tick| tick["ui"]["tooltips"].as_array())
-            .expect("tooltips in the trace");
+        let (slots, tooltips) = recorded(trace_file);
 
         let (mut checked, mut with_extra, mut name_misses) = (0, 0, 0);
         for (index, real) in tooltips.iter().enumerate() {

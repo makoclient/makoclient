@@ -226,6 +226,11 @@ impl DroppedItems {
             let Some(kind) = world.entity_name(entity.id) else {
                 continue;
             };
+            if let Some(state) = super::carried_block(kind, entity) {
+                let key = self.state_key(state);
+                self.ensure(&key, bake);
+                self.key = key;
+            }
             if kind == super::fishing::BOBBER {
                 self.ensure(super::fishing::CAST_ROD, bake);
             }
@@ -414,6 +419,11 @@ impl DroppedItems {
         self.ring[index] = Some((name.to_string(), frame));
         self.resident.insert(name.to_string(), slot);
         self.uploads.push((slot, sprite.atlas.clone()));
+    }
+
+    /// Whether an item has a texture cell.
+    pub fn has(&self, name: &str) -> bool {
+        self.resident.contains_key(name)
     }
 
     /// The sheet pixel where the first 16 by 16 texture of a resident item starts (its atlas

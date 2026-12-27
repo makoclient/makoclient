@@ -1,17 +1,22 @@
-//! The renderer changes hands: a hosted 1.21.11 game gives it back to the title screen and to 1.8.9.
+//! The renderer changes hands: a 1.21.11 game takes it over from the title screen, where the 1.8.9
+//! program and its mods have set it up, and gives it back.
 
 use glam::Mat4;
 
-use super::Renderer;
+use super::{Renderer, VANILLA_HIT_COLOUR};
 use crate::blur::BlurLook;
 use crate::clouds::Weather;
-use crate::daylight::{SkyState, WeatherView};
+use crate::daylight::{SkyState, VANILLA_HURT_FLASH, WeatherView};
 use crate::first_person::Bobbing;
+use crate::outline::OutlineStyle;
 use crate::screen_overlay::OverlayView;
 
 impl Renderer {
-    /// Takes back what a game has set for its world. What stays are the options and the textures,
+    /// Takes back what a game and its mods have set. What stays are the options and the textures,
     /// which whoever comes next sets again.
+    ///
+    /// Called in both directions: 1.8.9's Fullbright would light a 1.21.11 world, which has no such
+    /// mod, and 1.21.11's Darkness would dim a world of 1.8.9.
     ///
     /// Every field is named, so that a new one does not compile until somebody has decided here
     /// whether it may outlive the game.
@@ -44,6 +49,9 @@ impl Renderer {
             view_warp,
             hand_fov_scale,
             hand_offset,
+            motion_weight,
+            sky_preview,
+            hit_colour,
             panorama_active,
             panorama_plain,
             panorama_time,
@@ -63,7 +71,6 @@ impl Renderer {
             blur_regions: _,
             background_blur: _,
             blur_pipelines: _,
-            motion_weight: _,
             motion_blur: _,
             boxes: _,
             box_renderer: _,
@@ -74,7 +81,6 @@ impl Renderer {
             outline_block: _,
             outline_contrast: _,
             sky: _,
-            sky_preview: _,
             weather_renderer: _,
             cloud_settings: _,
             particles: _,
@@ -105,7 +111,6 @@ impl Renderer {
             latency: _,
             fullscreen: _,
             last_fog: _,
-            hit_colour: _,
             frame_uniforms: _,
             frame_arena: _,
             gpu_timer: _,
@@ -144,12 +149,17 @@ impl Renderer {
         *view_warp = Mat4::IDENTITY;
         *hand_fov_scale = 1.0;
         *hand_offset = Mat4::IDENTITY;
+        *motion_weight = None;
+        *sky_preview = None;
+        *hit_colour = (VANILLA_HIT_COLOUR, VANILLA_HURT_FLASH);
         *panorama_active = false;
         *panorama_plain = false;
         *panorama_time = 0.0;
         particle_batch.clear();
         crack_list.clear();
         face_crack_list.clear();
+        self.set_custom_sky(None);
+        self.set_outline_style(OutlineStyle::default());
         self.set_camera_overlay_texture(None);
         self.set_rain_columns(&[], 0);
         self.set_bolts(&[]);
@@ -165,6 +175,7 @@ mod tests {
     use super::*;
     use crate::clouds::MODERN_LAYER;
     use crate::crack::Crack;
+    use crate::custom_sky::{CustomSkyLook, SkySource};
     use crate::daylight::Dimension;
     use crate::water_overlay::WaterView;
 
@@ -197,6 +208,7 @@ mod tests {
             ("lighting", format!("{:?}", world.lighting())),
             ("boss bar", format!("{:?}", world.boss_darken())),
             ("tiles", format!("{:?}", world.has_tile_table())),
+            ("fades", format!("{:?}", world.fades())),
             ("sky", format!("{:?}", r.sky_state)),
             ("weather", format!("{:?}", r.weather)),
             ("cloud layer", format!("{:?}", r.clouds.layer())),
@@ -212,6 +224,16 @@ mod tests {
                     r.starfield_backdrop,
                     r.end_sky,
                     r.flash_now.is_some()
+                ),
+            ),
+            (
+                "mods",
+                format!(
+                    "{:?} {:?} {} {:?}",
+                    r.hit_colour,
+                    r.motion_weight,
+                    r.sky.custom_look().is_some(),
+                    r.outline.style()
                 ),
             ),
             ("overlay", format!("{:?}", r.screen_overlay.view())),
@@ -251,7 +273,8 @@ mod tests {
         ]
     }
 
-    /// Everything the 1.21.11 game sets while it runs, each to something a new renderer has not.
+    /// Everything the 1.21.11 game sets while it runs, and what the mods of 1.8.9 set, each to
+    /// something a new renderer has not.
     #[test]
     fn a_game_that_ends_leaves_nothing_on_the_renderer() {
         let mut r = renderer();
@@ -275,9 +298,25 @@ mod tests {
             translucent: false,
         };
         r.set_darkness(0.4, 0.3);
+        r.set_fullbright(1.0);
+        r.set_hit_colour([0.0, 1.0, 0.0], 1.0);
+        r.set_motion_blur(Some(0.5));
+        r.set_custom_sky(Some(CustomSkyLook {
+            source: SkySource::Pack,
+            brightness: 1.0,
+            speed: 1.0,
+            sun: true,
+            moon: true,
+            stars: true,
+        }));
+        r.set_outline_style(OutlineStyle {
+            width: 9.0,
+            ..OutlineStyle::default()
+        });
         r.set_boss_darken(1.0);
         r.set_torch_flicker(0.7);
         r.world_mut().set_tile_table(vec![[0.0; 4]]);
+        r.world_mut().advance_fades(0.75, glam::Vec3::ZERO, 0.1);
         r.set_weather(WeatherView {
             rain: 1.0,
             thunder: 1.0,

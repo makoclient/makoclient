@@ -185,14 +185,14 @@ fn number_end(line: &str, at: usize) -> usize {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Number {
+pub enum Number {
     Whole,
     Float,
     Double,
 }
 
 /// The end of a value or a range (`1`, `..5`, `1..5`), which stops at a second `..`.
-fn range_end(line: &str, at: usize, kind: Number) -> Result<usize, Fault> {
+pub fn range_end(line: &str, at: usize, kind: Number) -> Result<usize, Fault> {
     let part = |from: usize| {
         let mut end = from;
         while let Some(c) = line[end..].chars().next() {

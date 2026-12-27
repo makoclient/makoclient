@@ -450,13 +450,15 @@ impl VersionJar {
     }
 
     fn read_base(&mut self, path: &str) -> Result<Vec<u8>> {
-        let entry = match self.archive.by_name(path) {
-            Ok(entry) => entry,
-            Err(zip::result::ZipError::FileNotFound) => {
-                return Err(Error::MissingFile(path.to_string()));
-            }
-            Err(e) => return Err(e.into()),
+        // `by_name` decodes every name in the archive to look for one that is missing. That can only
+        // find names that are not ASCII.
+        let index = if path.is_ascii() {
+            self.archive.index_for_name_raw(path.as_bytes())
+        } else {
+            self.archive.index_for_name(path)
         };
+        let index = index.ok_or_else(|| Error::MissingFile(path.to_string()))?;
+        let entry = self.archive.by_index(index)?;
         let size = entry.size();
         pack::read_entry(entry, size, MAX_ENTRY_BYTES, path)
     }
@@ -1739,6 +1741,22 @@ mod tests {
         assert!(matches!(read.remove(50), Err(Error::MissingFile(_))));
         for ((_, bytes), read) in entries.iter().zip(read) {
             assert_eq!(&read.unwrap(), bytes);
+        }
+    }
+
+    #[test]
+    fn files_are_found_by_any_name() {
+        let tmp = TempDir::new();
+        let files = [
+            ("plain.txt", b"a".to_vec()),
+            ("gr\u{fc}n.txt", b"b".to_vec()),
+        ];
+        write_jar(&tmp.0, "1.8.9", &files);
+        let mut jar = MinecraftDir::at(&tmp.0).version("1.8.9").unwrap();
+        assert_eq!(jar.read("plain.txt").unwrap(), b"a");
+        assert_eq!(jar.read("gr\u{fc}n.txt").unwrap(), b"b");
+        for missing in ["other.txt", "bl\u{e4}u.txt"] {
+            assert!(matches!(jar.read(missing), Err(Error::MissingFile(_))));
         }
     }
 

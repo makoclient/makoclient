@@ -98,6 +98,7 @@ const TAG_SCALE: f32 = 0.025 / NAME_TAG_SCALE;
 const BELOW_NAME_STEP: f32 = 9.0 * 1.15 * 0.025;
 pub const PLAYER: &str = "minecraft:player";
 const ARMOR_STAND: &str = "minecraft:armor_stand";
+const MANNEQUIN: &str = "minecraft:mannequin";
 // Entity metadata (Minecraft Wiki, Java Edition protocol: entity metadata).
 const META_FLAGS: u8 = 0;
 const META_CUSTOM_NAME: u8 = 2;
@@ -105,6 +106,8 @@ const META_NAME_VISIBLE: u8 = 3;
 #[cfg(test)]
 const META_POSE: u8 = 6;
 const META_STAND_FLAGS: u8 = 15;
+/// The line below a mannequin's name: a text, none, or left out for the usual "NPC".
+const META_DESCRIPTION: u8 = 19;
 const FLAG_CROUCHING: i8 = 0x02;
 const FLAG_INVISIBLE: i8 = 0x20;
 const STAND_SMALL: i8 = 0x01;
@@ -1400,8 +1403,56 @@ impl BossBars {
 
 #[derive(Debug, Clone, PartialEq)]
 enum TagKey {
-    Player { board: u64, players: u64 },
-    Named { board: u64, name: Nbt },
+    Player {
+        board: u64,
+        players: u64,
+    },
+    Named {
+        board: u64,
+        name: Nbt,
+        below: Description<Nbt>,
+    },
+}
+
+/// What stands below the name of a mannequin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Description<T> {
+    None,
+    Usual,
+    Text(T),
+}
+
+impl<'a> Description<&'a Nbt> {
+    fn of(kind: &str, entity: &'a Entity) -> Self {
+        match entity.metadata.get(&META_DESCRIPTION) {
+            _ if kind != MANNEQUIN => Self::None,
+            Some(EntityDataValue::OptionalComponent(Some(text))) => Self::Text(text),
+            Some(EntityDataValue::OptionalComponent(None)) => Self::None,
+            _ => Self::Usual,
+        }
+    }
+
+    fn is(self, kept: &Description<Nbt>) -> bool {
+        match (self, kept) {
+            (Self::Text(text), Description::Text(kept)) => text == kept,
+            (Self::None, Description::None) | (Self::Usual, Description::Usual) => true,
+            _ => false,
+        }
+    }
+
+    fn line(self, lang: &Lang) -> Option<Vec<Span>> {
+        let usual;
+        let text = match self {
+            Self::None => return None,
+            Self::Text(text) => text,
+            Self::Usual => {
+                let label = Nbt::String("entity.minecraft.mannequin.label".into());
+                usual = Nbt::Compound(vec![("translate".into(), label)]);
+                &usual
+            }
+        };
+        Some(spans_of(flatten(text, lang)))
+    }
 }
 
 #[derive(Debug)]
@@ -1444,7 +1495,9 @@ fn meta_byte(entity: &Entity, index: u8) -> i8 {
 /// (Minecraft Wiki entity pages).
 pub fn entity_height(kind: &str, entity: &Entity) -> f64 {
     match kind {
-        PLAYER => f64::from(mako_physics_v774::pose::remote_dimensions(entity, 1.0).height),
+        PLAYER | MANNEQUIN => {
+            f64::from(mako_physics_v774::pose::remote_dimensions(entity, 1.0).height)
+        }
         ARMOR_STAND => {
             let flags = meta_byte(entity, META_STAND_FLAGS);
             if flags & STAND_MARKER != 0 {
@@ -1600,23 +1653,34 @@ impl NameTags {
                 return false;
             }
             let board_generation = board.generation();
+            let described = Description::of(kind, entity);
             let fresh = self.tags.get(&entity.id).is_some_and(|t| {
-                matches!(&t.key, TagKey::Named { board: b, name } if *b == board_generation && name == custom.as_ref())
+                matches!(&t.key, TagKey::Named { board: b, name, below }
+                    if *b == board_generation && name == custom.as_ref() && described.is(below))
             });
             if !fresh {
                 let owner = uuid_string(entity.uuid);
                 let name = spans_of(named_with_team(board, &owner, custom, scene.lang));
                 let width = bitmap_width(&self.font, &name);
+                let below = described.line(scene.lang).map(|line| {
+                    let width = bitmap_width(&self.font, &line);
+                    (line, width)
+                });
                 self.tags.insert(
                     entity.id,
                     Tag {
                         key: TagKey::Named {
                             board: board_generation,
                             name: custom.as_ref().clone(),
+                            below: match described {
+                                Description::None => Description::None,
+                                Description::Usual => Description::Usual,
+                                Description::Text(text) => Description::Text(text.clone()),
+                            },
                         },
                         name,
                         width,
-                        below: None,
+                        below,
                         seen: frame,
                     },
                 );
@@ -1709,7 +1773,8 @@ impl NameTags {
             if DVec3::from_array(entity.position).distance_squared(eye) >= reach * reach {
                 continue;
             }
-            let height = if kind == PLAYER {
+            let person = matches!(kind, PLAYER | MANNEQUIN);
+            let height = if person {
                 // The pose's box height times the scale attribute.
                 let scale = scene
                     .scale_attribute
@@ -1721,11 +1786,11 @@ impl NameTags {
             };
             // A crouching player is drawn an eighth of a block lower, and its tag moves with it
             // (measured: the real tag sits 9 px, 0.125 blocks at 5 blocks, below ours without it).
-            let crouch_drop = if kind == PLAYER && sneaking {
-                0.125
-            } else {
-                0.0
-            };
+            // A mannequin crouches by its pose alone, and its tag stays bright.
+            let crouches = sneaking
+                || mako_physics_v774::pose::remote_pose(entity)
+                    == mako_physics_v774::Pose::Crouching;
+            let crouch_drop = if person && crouches { 0.125 } else { 0.0 };
             let anchor = feet + DVec3::Y * (height + NAME_TAG_LIFT - crouch_drop) - origin;
             if !self.refresh(scene, entity, kind) {
                 continue;
@@ -1950,6 +2015,34 @@ mod tests {
         assert!((entity_height("minecraft:pig", &entity) - 0.9).abs() < 1e-6);
         entity.metadata.insert(16, EntityDataValue::Boolean(true));
         assert!((entity_height("minecraft:husk", &entity) - 0.975).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_mannequin_is_an_npc_unless_the_server_says_otherwise() {
+        use mako_protocol::v774::entities::clientbound::SpawnEntity;
+        let mut world = World::new(mako_world_v774::Dimension::OVERWORLD);
+        world.entities.spawn(&SpawnEntity {
+            entity_id: 1,
+            uuid: 1,
+            kind: 0,
+            position: [0.0; 3],
+            velocity: Default::default(),
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        });
+        let entity = world.entities.get_mut(1).unwrap();
+        assert_eq!(Description::of(MANNEQUIN, entity), Description::Usual);
+        assert_eq!(Description::of("minecraft:husk", entity), Description::None);
+        let shop = Nbt::String("Shop".into());
+        for (sent, shown) in [(None, None), (Some(shop), Some("Shop"))] {
+            let sent = EntityDataValue::OptionalComponent(sent.map(Box::new));
+            entity.metadata.insert(META_DESCRIPTION, sent);
+            let line = Description::of(MANNEQUIN, entity).line(&lang());
+            let text: Option<String> = line.map(|line| line.iter().map(|s| &*s.text).collect());
+            assert_eq!(text.as_deref(), shown);
+        }
     }
 
     #[test]

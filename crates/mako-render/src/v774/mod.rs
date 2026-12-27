@@ -35,6 +35,7 @@ pub mod sky_light;
 pub mod starfield;
 pub mod stuck;
 mod swim_stroke;
+pub mod use_arms;
 pub mod vehicles;
 mod young;
 

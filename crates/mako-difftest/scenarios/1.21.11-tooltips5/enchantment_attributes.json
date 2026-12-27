@@ -1,0 +1,159 @@
+{
+ "wire": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -6,
+    3,
+    -6
+   ],
+   "to": [
+    6,
+    3,
+    12
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "tooltips": true,
+ "name": "enchantment_attributes",
+ "events": [
+  {
+   "tick": 2,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:1}]"
+  },
+  {
+   "tick": 5,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:2}]"
+  },
+  {
+   "tick": 8,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:3}]"
+  },
+  {
+   "tick": 11,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:4}]"
+  },
+  {
+   "tick": 14,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:5}]"
+  },
+  {
+   "tick": 17,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:10}]"
+  },
+  {
+   "tick": 20,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:255}]"
+  },
+  {
+   "tick": 23,
+   "command": "give @a minecraft:turtle_helmet[enchantments={aqua_affinity:1}]"
+  },
+  {
+   "tick": 26,
+   "command": "give @a minecraft:iron_helmet[enchantments={aqua_affinity:3,respiration:3}]"
+  },
+  {
+   "tick": 29,
+   "command": "give @a minecraft:iron_helmet[enchantments={respiration:1}]"
+  },
+  {
+   "tick": 32,
+   "command": "give @a minecraft:iron_boots[enchantments={depth_strider:1}]"
+  },
+  {
+   "tick": 35,
+   "command": "give @a minecraft:iron_boots[enchantments={depth_strider:2}]"
+  },
+  {
+   "tick": 38,
+   "command": "give @a minecraft:iron_leggings[enchantments={swift_sneak:3}]"
+  },
+  {
+   "tick": 41,
+   "command": "give @a minecraft:diamond_sword[enchantments={sweeping_edge:1}]"
+  },
+  {
+   "tick": 44,
+   "command": "give @a minecraft:diamond_sword[enchantments={sweeping_edge:2}]"
+  },
+  {
+   "tick": 47,
+   "command": "give @a minecraft:diamond_sword[enchantments={sweeping_edge:3}]"
+  },
+  {
+   "tick": 50,
+   "command": "give @a minecraft:iron_chestplate[enchantments={blast_protection:1}]"
+  },
+  {
+   "tick": 53,
+   "command": "give @a minecraft:iron_chestplate[enchantments={blast_protection:4,fire_protection:4,protection:4}]"
+  },
+  {
+   "tick": 56,
+   "command": "give @a minecraft:iron_boots[enchantments={fire_protection:1,depth_strider:3}]"
+  },
+  {
+   "tick": 59,
+   "command": "give @a minecraft:stick[enchantments={efficiency:2,aqua_affinity:2,respiration:2,depth_strider:2,swift_sneak:2,sweeping_edge:2,blast_protection:2,fire_protection:2}]"
+  },
+  {
+   "tick": 62,
+   "command": "give @a minecraft:carved_pumpkin[enchantments={respiration:2}]"
+  },
+  {
+   "tick": 65,
+   "command": "give @a minecraft:elytra[enchantments={blast_protection:3}]"
+  },
+  {
+   "tick": 68,
+   "command": "give @a minecraft:stone_axe[enchantments={efficiency:3,sharpness:3}]"
+  },
+  {
+   "tick": 71,
+   "command": "give @a minecraft:enchanted_book[stored_enchantments={efficiency:3,respiration:2}]"
+  },
+  {
+   "tick": 74,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:3},tooltip_display={hidden_components:[\"minecraft:attribute_modifiers\"]}]"
+  },
+  {
+   "tick": 77,
+   "command": "give @a minecraft:diamond_pickaxe[enchantments={efficiency:3},tooltip_display={hidden_components:[\"minecraft:enchantments\"]}]"
+  },
+  {
+   "tick": 80,
+   "command": "give @a minecraft:stick[attribute_modifiers=[{type:\"minecraft:armor\",id:\"a:armor0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:armor\",id:\"a:armor1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:armor_toughness\",id:\"a:armor_toughness0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:armor_toughness\",id:\"a:armor_toughness1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_damage\",id:\"a:attack_damage0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_damage\",id:\"a:attack_damage1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_knockback\",id:\"a:attack_knockback0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_knockback\",id:\"a:attack_knockback1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_speed\",id:\"a:attack_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:attack_speed\",id:\"a:attack_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:block_break_speed\",id:\"a:block_break_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:block_break_speed\",id:\"a:block_break_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:block_interaction_range\",id:\"a:block_interaction_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:block_interaction_range\",id:\"a:block_interaction_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"}]]"
+  },
+  {
+   "tick": 83,
+   "command": "give @a minecraft:stick[attribute_modifiers=[{type:\"minecraft:burning_time\",id:\"a:burning_time0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:burning_time\",id:\"a:burning_time1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:camera_distance\",id:\"a:camera_distance0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:camera_distance\",id:\"a:camera_distance1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:entity_interaction_range\",id:\"a:entity_interaction_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:entity_interaction_range\",id:\"a:entity_interaction_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:explosion_knockback_resistance\",id:\"a:explosion_knockback_resistance0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:explosion_knockback_resistance\",id:\"a:explosion_knockback_resistance1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:fall_damage_multiplier\",id:\"a:fall_damage_multiplier0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:fall_damage_multiplier\",id:\"a:fall_damage_multiplier1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:flying_speed\",id:\"a:flying_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:flying_speed\",id:\"a:flying_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:follow_range\",id:\"a:follow_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:follow_range\",id:\"a:follow_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"}]]"
+  },
+  {
+   "tick": 86,
+   "command": "give @a minecraft:stick[attribute_modifiers=[{type:\"minecraft:gravity\",id:\"a:gravity0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:gravity\",id:\"a:gravity1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:jump_strength\",id:\"a:jump_strength0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:jump_strength\",id:\"a:jump_strength1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:knockback_resistance\",id:\"a:knockback_resistance0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:knockback_resistance\",id:\"a:knockback_resistance1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:luck\",id:\"a:luck0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:luck\",id:\"a:luck1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:max_absorption\",id:\"a:max_absorption0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:max_absorption\",id:\"a:max_absorption1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:max_health\",id:\"a:max_health0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:max_health\",id:\"a:max_health1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:mining_efficiency\",id:\"a:mining_efficiency0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:mining_efficiency\",id:\"a:mining_efficiency1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"}]]"
+  },
+  {
+   "tick": 89,
+   "command": "give @a minecraft:stick[attribute_modifiers=[{type:\"minecraft:movement_efficiency\",id:\"a:movement_efficiency0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:movement_efficiency\",id:\"a:movement_efficiency1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:movement_speed\",id:\"a:movement_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:movement_speed\",id:\"a:movement_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:oxygen_bonus\",id:\"a:oxygen_bonus0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:oxygen_bonus\",id:\"a:oxygen_bonus1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:safe_fall_distance\",id:\"a:safe_fall_distance0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:safe_fall_distance\",id:\"a:safe_fall_distance1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:scale\",id:\"a:scale0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:scale\",id:\"a:scale1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:sneaking_speed\",id:\"a:sneaking_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:sneaking_speed\",id:\"a:sneaking_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:spawn_reinforcements\",id:\"a:spawn_reinforcements0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:spawn_reinforcements\",id:\"a:spawn_reinforcements1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"}]]"
+  },
+  {
+   "tick": 92,
+   "command": "give @a minecraft:stick[attribute_modifiers=[{type:\"minecraft:step_height\",id:\"a:step_height0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:step_height\",id:\"a:step_height1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:submerged_mining_speed\",id:\"a:submerged_mining_speed0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:submerged_mining_speed\",id:\"a:submerged_mining_speed1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:sweeping_damage_ratio\",id:\"a:sweeping_damage_ratio0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:sweeping_damage_ratio\",id:\"a:sweeping_damage_ratio1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:tempt_range\",id:\"a:tempt_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:tempt_range\",id:\"a:tempt_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:water_movement_efficiency\",id:\"a:water_movement_efficiency0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:water_movement_efficiency\",id:\"a:water_movement_efficiency1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:waypoint_receive_range\",id:\"a:waypoint_receive_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:waypoint_receive_range\",id:\"a:waypoint_receive_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:waypoint_transmit_range\",id:\"a:waypoint_transmit_range0\",amount:-1.0,operation:\"add_value\",slot:\"offhand\"},{type:\"minecraft:waypoint_transmit_range\",id:\"a:waypoint_transmit_range1\",amount:1.0,operation:\"add_value\",slot:\"offhand\"}]]"
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 123,
+   "keys": ""
+  }
+ ]
+}

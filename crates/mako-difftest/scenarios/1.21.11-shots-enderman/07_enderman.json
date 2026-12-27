@@ -1,0 +1,75 @@
+{
+ "name": "07_enderman",
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "harness_view_distance": 16,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 12.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    20
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    14
+   ],
+   "to": [
+    14,
+    14,
+    14
+   ],
+   "state": "minecraft:light_blue_concrete"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]",
+    "time set 6000",
+    "clear @p"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "summon minecraft:enderman -6 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:grass_block\"}}",
+    "summon minecraft:enderman -4 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[110f,0f],carriedBlockState:{Name:\"minecraft:grass_block\"}}",
+    "summon minecraft:enderman -2 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],carriedBlockState:{Name:\"minecraft:grass_block\"}}",
+    "summon minecraft:enderman 0 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:tnt\"}}",
+    "summon minecraft:enderman 2 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:cactus\"}}",
+    "summon minecraft:enderman 4 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:dandelion\"}}",
+    "summon minecraft:enderman 6 4 6 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:melon\"}}",
+    "summon minecraft:enderman 0 4 10 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],carriedBlockState:{Name:\"minecraft:sand\"}}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ]
+}

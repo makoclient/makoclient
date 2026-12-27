@@ -664,7 +664,9 @@ impl Player {
     ) -> TickOutput {
         if self.spectator {
             self.abilities.flying = true;
-            self.tick_in(input, &Void(world), pushers, spin_targets)
+            let tick = self.tick_in(input, &Void(world), pushers, spin_targets);
+            self.fall_distance = 0.0;
+            tick
         } else {
             self.tick_in(input, world, pushers, spin_targets)
         }
@@ -774,7 +776,10 @@ impl Player {
                 forward *= self.use_effects.speed_multiplier;
                 strafe *= self.use_effects.speed_multiplier;
             }
-            if self.crouching || (self.pose == Pose::Swimming && !self.in_water) {
+            // A swimmer who becomes a spectator is still lying in the first tick, but flies at full
+            // speed (`switch_water_swim`).
+            let crawling = self.pose == Pose::Swimming && !self.in_water && !self.spectator;
+            if self.crouching || crawling {
                 let factor = self.attributes.sneaking_speed as f32;
                 forward *= factor;
                 strafe *= factor;
@@ -1305,6 +1310,13 @@ impl Player {
                 self.velocity[1] -= f64::from(self.abilities.flying_speed * 3.0);
             }
             let kept_y = self.velocity[1] * 0.6;
+            // Until the server ends the glide, a new spectator goes on gliding (`switch_elytra`).
+            if self.spectator && self.fall_flying {
+                self.apply_elytra_travel();
+                let _ = self.move_and_collide(world, false);
+                self.velocity[1] = kept_y;
+                return BlockKind::Air;
+            }
             self.move_relative(speed, strafe, forward);
             let res = self.move_and_collide(world, false);
             let friction = f64::from(0.91f32);

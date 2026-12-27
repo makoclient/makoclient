@@ -3,7 +3,7 @@
 //! the registry entries it refers to, because every server numbers those itself.
 
 use std::fs;
-use std::io::{Error, ErrorKind, Read, Result};
+use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -65,7 +65,9 @@ impl SavedHotbars {
 
     fn open(path: PathBuf) -> Self {
         let rows = read(&path).unwrap_or_else(|error| {
-            log::warn!("cannot read the saved hotbars: {error}");
+            if error.kind() != ErrorKind::NotFound {
+                log::warn!("cannot read the saved hotbars: {error}");
+            }
             Rows::default()
         });
         Self {
@@ -126,7 +128,8 @@ impl SavedHotbars {
 }
 
 /// Writes one row into the file and returns what it then holds. Another client may have saved
-/// hotbars since we read it, so the other rows come from the file; `ours` stand in for a damaged one.
+/// hotbars since we read it, so the other rows come from the file; `ours` stand in for one that is
+/// damaged or gone.
 fn replace(path: &Path, ours: &Rows, row: usize, new: [Stored; SLOTS]) -> Result<Rows> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
@@ -134,6 +137,7 @@ fn replace(path: &Path, ours: &Rows, row: usize, new: [Stored; SLOTS]) -> Result
     let _lock = lock(&path.with_extension("lock"))?;
     let mut rows = match read(path) {
         Ok(rows) => rows,
+        Err(error) if error.kind() == ErrorKind::NotFound => ours.clone(),
         Err(error) if error.kind() == ErrorKind::InvalidData => {
             put_aside(path)?;
             ours.clone()
@@ -267,7 +271,8 @@ fn either<T>(holder: &mut EitherHolder<T>, visit: impl FnOnce(&mut T) -> bool) -
     }
 }
 
-/// Only called with the lock held, so the temporary file is ours.
+/// Only called with the lock held, so the temporary file is ours. It is on the disk before it takes
+/// the name: after a power cut there is the old file or the new one, never an empty one.
 fn write(path: &Path, rows: &Rows) -> Result<()> {
     let rows: Vec<Vec<Value>> = rows
         .iter()
@@ -278,19 +283,20 @@ fn write(path: &Path, rows: &Rows) -> Result<()> {
         return Err(ErrorKind::FileTooLarge.into());
     }
     let new = path.with_extension("new");
-    fs::write(&new, text)
+    let written = fs::File::create(&new).and_then(|mut file| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()
+    });
+    written
         .and_then(|()| fs::rename(&new, path))
         .inspect_err(|_| {
             let _ = fs::remove_file(&new);
         })
 }
 
-/// No file means nine empty hotbars; one that is none of ours is `InvalidData`.
+/// A file that is none of ours is `InvalidData`.
 fn read(path: &Path) -> Result<Rows> {
-    let file = match fs::File::open(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Rows::default()),
-        file => file?,
-    };
+    let file = fs::File::open(path)?;
     let mut bytes = Vec::new();
     file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes)?;
     let damaged = |reason: &str| Error::new(ErrorKind::InvalidData, reason.to_owned());
@@ -426,6 +432,22 @@ mod tests {
         let after = open(&path);
         assert_eq!(after.row(1, &here)[0], sword(0));
         assert_eq!(after.row(2, &here)[0], sword(0));
+    }
+
+    /// The file goes away while the client runs: the other rows are still known here.
+    #[test]
+    fn a_file_that_disappears_takes_no_hotbar_along() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join(FILE);
+        let here = lookups(&["minecraft:sharpness"]);
+        let mut saved = open(&path);
+        saved.save(1, &holding(sword(0)), &here).unwrap();
+        fs::remove_file(&path).unwrap();
+        saved.save(2, &holding(sword(0)), &here).unwrap();
+        for client in [&saved, &open(&path)] {
+            assert_eq!(client.row(1, &here)[0], sword(0));
+            assert_eq!(client.row(2, &here)[0], sword(0));
+        }
     }
 
     /// The place of the file is taken by a folder, or another client never lets go: nothing is

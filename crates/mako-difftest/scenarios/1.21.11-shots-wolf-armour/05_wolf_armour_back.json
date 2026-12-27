@@ -1,0 +1,78 @@
+{
+ "name": "05_wolf_armour_back",
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "harness_view_distance": 16,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 12.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    20
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    14
+   ],
+   "to": [
+    14,
+    14,
+    14
+   ],
+   "state": "minecraft:light_blue_concrete"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]",
+    "time set 6000",
+    "clear @p"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "summon minecraft:wolf -4.5 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1}}}",
+    "summon minecraft:wolf -3 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:dyed_color\":16711680}}}}",
+    "summon minecraft:wolf -1.5 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:damage\":10}}}}",
+    "summon minecraft:wolf 0 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:damage\":25}}}}",
+    "summon minecraft:wolf 1.5 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:damage\":45}}}}",
+    "summon minecraft:wolf 3 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:damage\":60}}}}",
+    "summon minecraft:wolf 4.5 4 4.5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:damage\":60,\"minecraft:dyed_color\":255}}}}",
+    "summon minecraft:wolf -4.5 4 7 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],Sitting:1b,equipment:{body:{id:\"minecraft:wolf_armor\",count:1}}}",
+    "summon minecraft:wolf -3 4 7 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],Age:-24000,equipment:{body:{id:\"minecraft:wolf_armor\",count:1}}}",
+    "summon minecraft:wolf -1.5 4 7 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4],equipment:{body:{id:\"minecraft:wolf_armor\",count:1,components:{\"minecraft:enchantment_glint_override\":true}}}}",
+    "summon minecraft:wolf 0 4 7 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Owner:[I;1,2,3,4]}"
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "a"
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ]
+}

@@ -416,6 +416,17 @@ pub fn bake_cached(
     variant: &Variant,
     cache: &mut ModelJsonCache,
 ) -> Option<BakedModel> {
+    bake_with(read, variant, cache, false)
+}
+
+/// `bare_names`: a face may name a texture variable without its `#`, as the heavy core's model of
+/// 1.21.11 does. The 1.8.9 client does not come this way.
+fn bake_with(
+    read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
+    variant: &Variant,
+    cache: &mut ModelJsonCache,
+    bare_names: bool,
+) -> Option<BakedModel> {
     let mut chain: Vec<Arc<Value>> = Vec::new();
     let mut path = normalize_model_path(&variant.model, true)?;
     while chain.len() < MAX_PARENTS {
@@ -445,8 +456,16 @@ pub fn bake_cached(
         .iter()
         .find_map(|m| m.get("ambientocclusion").and_then(Value::as_bool))
         .unwrap_or(true);
+    let known = |name: &str| {
+        chain
+            .iter()
+            .any(|m| m.get("textures").is_some_and(|t| t.get(name).is_some()))
+    };
     let lookup = |name: &str| -> Option<String> {
         let mut current = name.to_string();
+        if bare_names && !current.starts_with('#') && known(&current) {
+            current.insert(0, '#');
+        }
         for _ in 0..MAX_PARENTS {
             let Some(var) = current.strip_prefix('#') else {
                 return Some(current);
@@ -492,7 +511,7 @@ pub fn bake_variants_cached(
     let mut particle = None;
     let mut any = false;
     for variant in variants {
-        let Some(baked) = bake_cached(read, variant, cache) else {
+        let Some(baked) = bake_with(read, variant, cache, true) else {
             continue;
         };
         any = true;
@@ -882,6 +901,28 @@ mod tests {
         assert_eq!(up.cull, None);
         let down = model.quads.iter().find(|q| q.normal == Dir::Down).unwrap();
         assert_eq!(down.cull, Some(Dir::Down));
+    }
+
+    /// `block/heavy_core.json` of 1.21.11 says `"texture": "all"`.
+    #[test]
+    fn a_texture_variable_without_its_hash_is_found_for_1_21_11_only() {
+        let files = [(
+            "block/heavy_core",
+            r##"{"textures": {"all": "block/heavy_core", "particle": "block/heavy_core"},
+                "elements": [{"from": [4, 0, 4], "to": [12, 8, 12],
+                    "faces": {"up": {"uv": [0, 0, 8, 8], "texture": "all"},
+                        "north": {"uv": [0, 8, 8, 16], "texture": "block/stone"}}}]}"##,
+        )];
+        let core = variant("heavy_core", 0, 0, false);
+        let textures = |model: BakedModel| -> Vec<String> {
+            let mut names: Vec<_> = model.quads.into_iter().map(|q| q.texture).collect();
+            names.sort();
+            names
+        };
+        let modern = bake_variants(&mut reader(&files), &[&core]).unwrap();
+        assert_eq!(textures(modern), ["heavy_core", "stone"]);
+        let old = bake(&mut reader(&files), &core).unwrap();
+        assert_eq!(textures(old), ["all", "stone"]);
     }
 
     #[test]

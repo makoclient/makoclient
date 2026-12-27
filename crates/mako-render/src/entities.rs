@@ -460,8 +460,7 @@ pub(crate) fn head_item_matrix(crown: &HeadItem<'_>) -> Mat4 {
 /// resource packs use for hats; skulls have their own place.
 pub(crate) fn head_item_lifted(crown: &HeadItem<'_>, lift: f32) -> Mat4 {
     let (scale, item) = if crown.skull {
-        let centre = Vec3::new(0.5, 1.0, 0.5);
-        (SKULL_ON_HEAD, Mat4::from_translation(-centre))
+        (SKULL_ON_HEAD, Mat4::from_translation(Vec3::splat(-0.5)))
     } else {
         (BLOCK_ON_HEAD, display_matrix(&crown.held.model.head))
     };

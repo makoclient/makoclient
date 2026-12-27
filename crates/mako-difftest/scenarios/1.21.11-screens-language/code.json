@@ -1,0 +1,1 @@
+{"name":"code","start":{"x":0.5,"y":4.0,"z":0.5,"yaw":0.0,"pitch":0.0},"blocks":[{"from":[-8,3,-8],"to":[8,3,8],"state":"minecraft:stone"}],"events":[{"tick":4,"ui":{"open":"language"}},{"tick":16,"ui":{"text":"de_de"}}],"steps":[{"ticks":4,"keys":""},{"ticks":12,"keys":""},{"ticks":4,"keys":""},{"ticks":4,"keys":"","screenshot":"typed"}]}

@@ -5,7 +5,7 @@
 //! again when the camera has moved far enough to change the order. The real client shows the right
 //! order after every step of 0.2 blocks (`1.21.11-shots-order/o_small`, oracle run 52122829433).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
@@ -26,20 +26,24 @@ struct Section {
     min: Vec3,
     /// Where the camera was for the last order asked for.
     eye: Vec3,
-    ticket: u32,
+    /// The number of the order in the vertex buffer. Older ones that arrive later are dropped.
+    shown: u64,
 }
 
 struct Sorted {
     slot: u32,
-    ticket: u32,
+    number: u64,
     faces: Vec<PackedVertex>,
 }
 
 pub(crate) struct SeeThrough {
     sections: HashMap<u32, Section>,
     done: (Sender<Sorted>, Receiver<Sorted>),
-    tickets: u32,
+    /// Orders asked for so far, those of new meshes included.
+    orders: u64,
     eye: Vec3,
+    /// Sections that still need an order for this camera, the nearest first.
+    waiting: VecDeque<u32>,
 }
 
 impl Default for SeeThrough {
@@ -47,8 +51,9 @@ impl Default for SeeThrough {
         Self {
             sections: HashMap::default(),
             done: channel(),
-            tickets: 0,
+            orders: 0,
             eye: Vec3::ZERO,
+            waiting: VecDeque::new(),
         }
     }
 }
@@ -56,7 +61,7 @@ impl Default for SeeThrough {
 impl SeeThrough {
     /// Remembers the faces of a new mesh and returns them in order for the last known camera.
     pub fn insert(&mut self, slot: u32, min: Vec3, faces: &[PackedVertex]) -> Vec<PackedVertex> {
-        self.tickets = self.tickets.wrapping_add(1);
+        self.orders += 1;
         let sorted = far_to_near(faces, self.eye - min);
         self.sections.insert(
             slot,
@@ -64,7 +69,7 @@ impl SeeThrough {
                 faces: faces.into(),
                 min,
                 eye: self.eye,
-                ticket: self.tickets,
+                shown: self.orders,
             },
         );
         sorted
@@ -76,14 +81,17 @@ impl SeeThrough {
         }
     }
 
-    /// Hands out the orders that are ready. One for a mesh that is gone is dropped.
+    /// Hands out the orders that are ready. One for a mesh that is gone is dropped, and so is one
+    /// that a newer one has overtaken.
     pub fn take(&mut self, mut each: impl FnMut(u32, &[PackedVertex])) {
         if self.sections.is_empty() {
             return;
         }
         while let Ok(sorted) = self.done.1.try_recv() {
-            let current = self.sections.get(&sorted.slot);
-            if current.is_some_and(|s| s.ticket == sorted.ticket) {
+            if let Some(section) = self.sections.get_mut(&sorted.slot)
+                && section.shown < sorted.number
+            {
+                section.shown = sorted.number;
                 each(sorted.slot, &sorted.faces);
             }
         }
@@ -93,35 +101,55 @@ impl SeeThrough {
     /// near to far.
     pub fn follow(&mut self, eye: Vec3, visible: impl Iterator<Item = u32>) {
         self.eye = eye;
+        self.waiting.clear();
         if self.sections.is_empty() {
             return;
         }
+        let sections = &self.sections;
+        self.waiting
+            .extend(visible.filter(|slot| sections.get(slot).is_some_and(|s| s.outdated(eye))));
+        self.go_on();
+    }
+
+    /// Hands the next sections that wait for an order to other threads. `follow` does it once;
+    /// a frame with the same camera and the same sections only has to call this.
+    pub fn go_on(&mut self) {
         let mut jobs = 0;
-        for slot in visible {
+        while jobs < JOBS_PER_FRAME
+            && let Some(slot) = self.waiting.pop_front()
+        {
             let Some(section) = self.sections.get_mut(&slot) else {
                 continue;
             };
-            let near = eye.clamp(section.min, section.min + Vec3::splat(16.0));
-            let step = STEP + FAR_STEP * near.distance(eye);
-            if section.eye.distance_squared(eye) < step * step {
-                continue;
-            }
-            section.eye = eye;
+            section.eye = self.eye;
+            self.orders += 1;
             let (faces, done) = (Arc::clone(&section.faces), self.done.0.clone());
-            let (ticket, from) = (section.ticket, eye - section.min);
+            let (number, from) = (self.orders, self.eye - section.min);
             rayon::spawn(move || {
                 let faces = far_to_near(&faces, from);
                 let _ = done.send(Sorted {
                     slot,
-                    ticket,
+                    number,
                     faces,
                 });
             });
             jobs += 1;
-            if jobs == JOBS_PER_FRAME {
-                break;
-            }
         }
+    }
+}
+
+#[cfg(test)]
+impl SeeThrough {
+    pub fn waits(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+}
+
+impl Section {
+    fn outdated(&self, eye: Vec3) -> bool {
+        let near = eye.clamp(self.min, self.min + Vec3::splat(16.0));
+        let step = STEP + FAR_STEP * near.distance(eye);
+        self.eye.distance_squared(eye) >= step * step
     }
 }
 
@@ -241,21 +269,72 @@ mod tests {
     }
 
     #[test]
+    fn every_section_gets_its_order_while_the_camera_stands_still() {
+        let mut order = SeeThrough::default();
+        let faces = [pane(0, 0), pane(3, 3)].concat();
+        order.follow(Vec3::new(-1.0, 0.5, 0.5), [].into_iter());
+        for slot in 0..40 {
+            order.insert(slot, Vec3::ZERO, &faces);
+        }
+        let mut sorted = [false; 40];
+        let mut frame = |order: &mut SeeThrough| {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            order.take(|slot, faces| {
+                assert_eq!(tiles(faces), [0, 3]);
+                assert!(!std::mem::replace(&mut sorted[slot as usize], true));
+            });
+            sorted.iter().filter(|&&done| done).count()
+        };
+        order.follow(Vec3::new(9.0, 0.5, 0.5), 0..40);
+        assert_eq!(order.waiting.len(), 40 - JOBS_PER_FRAME);
+        order.go_on();
+        order.go_on();
+        assert!(order.waiting.is_empty());
+        let asked = order.orders;
+        order.go_on();
+        assert_eq!(order.orders, asked);
+        assert!((0..500).any(|_| frame(&mut order) == 40));
+    }
+
+    #[test]
+    fn an_order_that_a_newer_one_has_overtaken_is_dropped() {
+        let mut order = SeeThrough::default();
+        let (old, new) = (
+            [pane(0, 0), pane(3, 3)].concat(),
+            [pane(3, 3), pane(0, 0)].concat(),
+        );
+        order.insert(7, Vec3::ZERO, &old);
+        let mesh = order.sections[&7].shown;
+        let arrive = |order: &mut SeeThrough, number: u64, faces: &[PackedVertex]| {
+            let faces = faces.to_vec();
+            let sorted = Sorted {
+                slot: 7,
+                number,
+                faces,
+            };
+            order.done.0.send(sorted).unwrap();
+            let mut used = None;
+            order.take(|_, faces| used = Some(tiles(faces)));
+            used
+        };
+        assert_eq!(arrive(&mut order, mesh + 2, &new), Some(vec![3, 0]));
+        assert_eq!(arrive(&mut order, mesh + 1, &old), None);
+        assert_eq!(arrive(&mut order, mesh + 3, &old), Some(vec![0, 3]));
+    }
+
+    #[test]
     fn the_order_of_a_replaced_mesh_is_dropped() {
         let mut order = SeeThrough::default();
         let faces = [pane(0, 0), pane(3, 3)].concat();
         order.insert(7, Vec3::ZERO, &faces);
-        let old = order.sections[&7].ticket;
+        let old = order.sections[&7].shown;
         order.insert(7, Vec3::ZERO, &faces);
-        order
-            .done
-            .0
-            .send(Sorted {
-                slot: 7,
-                ticket: old,
-                faces,
-            })
-            .unwrap();
+        let sorted = Sorted {
+            slot: 7,
+            number: old,
+            faces,
+        };
+        order.done.0.send(sorted).unwrap();
         order.take(|_, _| panic!("an old order was used"));
         order.remove(7);
         assert!(order.sections.is_empty());

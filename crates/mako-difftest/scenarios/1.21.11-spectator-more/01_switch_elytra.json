@@ -1,0 +1,30 @@
+{
+ "name": "switch_elytra",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 10.0},
+ "settle": 20,
+ "blocks": [
+  {"from": [-8, 3, -8], "to": [8, 3, 40], "state": "minecraft:stone"}
+ ],
+ "events": [
+  {"tick": 1, "commands": ["tp @p 0.5 30 0.5"]},
+  {"tick": 20, "commands": ["gamemode spectator @p"]},
+  {"tick": 42, "commands": ["gamemode survival @p"]}
+ ],
+ "cleanup": ["gamemode survival @p", "kill @e[type=!minecraft:player]", "fill -8 4 -8 8 12 40 minecraft:air", "tp @p 0.5 4 0.5"],
+ "steps": [
+  {"ticks": 4, "keys": ""},
+  {"ticks": 2, "keys": "J"},
+  {"ticks": 1, "keys": ""},
+  {"ticks": 2, "keys": "J"},
+  {"ticks": 20, "keys": "W"},
+  {"ticks": 20, "keys": ""},
+  {"ticks": 10, "keys": ""}
+ ],
+ "elytra": true
+}

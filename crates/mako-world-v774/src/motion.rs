@@ -22,6 +22,10 @@ const MAX_CATCH_UP_TICKS: u32 = 10;
 pub const HEAD_LIMIT: f32 = 75.0;
 /// The head limit of players and mannequins.
 pub const AVATAR_HEAD_LIMIT: f32 = 50.0;
+/// Behind a shield the body trails the look by no more than this, once the shield has been up for
+/// five ticks (`1.21.11-model-use`, oracle run 52152132563).
+const SHIELD_HEAD_LIMIT: f32 = 15.0;
+const SHIELD_UP_TICKS: u32 = 5;
 /// How far from a boat's heading its rider may look.
 const BOAT_LOOK_LIMIT: f32 = 105.0;
 const HEAD_STABLE_TURN: f32 = 15.0;
@@ -230,6 +234,16 @@ fn table_sin(angle: f32) -> f32 {
 
 fn table_cos(angle: f32) -> f32 {
     sine_table()[((f64::from(angle) * TABLE_PER_RADIAN + 16384.0) as i64 & 65535) as usize]
+}
+
+/// The item in the hand that the living flags say is in use.
+fn item_in_use(entity: &Entity) -> Option<i32> {
+    let hand = match entity.metadata.get(&LIVING_FLAGS) {
+        Some(EntityDataValue::Byte(flags)) if flags & 1 != 0 => u8::from(flags & 2 != 0),
+        _ => return None,
+    };
+    let stack = entity.equipment.get(&hand)?;
+    (stack.count > 0).then_some(stack.item_id)
 }
 
 /// What differs between entity types in how the real client moves them.
@@ -924,6 +938,8 @@ pub struct Motion {
     prev_swim: f32,
     gliding: Option<u32>,
     using: Option<u32>,
+    /// Whether the item in use is a shield.
+    shield: bool,
     wings: [f32; 3],
     prev_wings: [f32; 3],
     /// The point the cape trails toward: it closes on the entity by `CAPE_FOLLOW` a tick.
@@ -1001,6 +1017,7 @@ impl Motion {
             prev_swim: 0.0,
             gliding: None,
             using: None,
+            shield: false,
             wings: [0.0; 3],
             prev_wings: [0.0; 3],
             cape_chase: entity.position,
@@ -1184,7 +1201,10 @@ impl Motion {
             entity.metadata.get(&LIVING_FLAGS),
             Some(EntityDataValue::Byte(flags)) if flags & 1 != 0
         );
-        self.using = using.then(|| self.using.map_or(0, |ticks| ticks.saturating_add(1)));
+        // The own client counts the tick of the click, for others the first tick is 0
+        // (`1.21.11-model-use`, `1.21.11-mobs3/13_use`).
+        let first = u32::from(self.exact);
+        self.using = using.then(|| self.using.map_or(first, |ticks| ticks.saturating_add(1)));
         // The swim stroke follows the pose: swimming, or the gliding pose without the gliding
         // flag (a mannequin posed by a command).
         let swimming = match entity.metadata.get(&POSE_INDEX) {
@@ -1342,7 +1362,13 @@ impl Motion {
                 facing = self.yaw;
             }
             self.body_yaw += wrap_degrees(facing - self.body_yaw) * BODY_TURN;
-            self.body_yaw = rotate_if_necessary(self.body_yaw, self.yaw, AVATAR_HEAD_LIMIT);
+            let blocks = self.shield && self.using.is_some_and(|ticks| ticks >= SHIELD_UP_TICKS);
+            let limit = if blocks {
+                SHIELD_HEAD_LIMIT
+            } else {
+                AVATAR_HEAD_LIMIT
+            };
+            self.body_yaw = rotate_if_necessary(self.body_yaw, self.yaw, limit);
             return;
         }
         if moved_sq > f64::from(MOVING_SQ_BODY) || self.swing > 0.0 {
@@ -1461,6 +1487,8 @@ pub struct Motions {
     motions: FxHashMap<i32, Motion>,
     flights: FxHashMap<i32, Flight>,
     moods: FxHashMap<i32, Moods>,
+    /// The item id of the shield, which turns the body of who holds it up.
+    shield: Option<i32>,
     /// Scratch for `seat_riders`: (vehicle, passenger) pairs of the tick.
     riders: Vec<(i32, i32)>,
 }
@@ -1471,6 +1499,10 @@ impl Motions {
         self.flights.clear();
         self.moods.clear();
         self.accumulator = 0.0;
+    }
+
+    pub fn set_shield(&mut self, item_id: Option<i32>) {
+        self.shield = item_id;
     }
 
     pub fn track(&mut self, entities: &EntityStore) {
@@ -1551,6 +1583,7 @@ impl Motions {
             }
             for (id, motion) in &mut self.motions {
                 if let Some(entity) = entities.get(*id) {
+                    motion.shield = self.shield.is_some() && item_in_use(entity) == self.shield;
                     motion.tick(entity);
                 }
             }
@@ -1660,6 +1693,8 @@ mod tests {
     use mako_protocol::v774::entities::clientbound::{
         MoveEntityPos, MoveEntityPosRot, RemoveEntities, RotateHead, SpawnEntity, TeleportEntity,
     };
+
+    use mako_protocol::v774::slot::Slot;
 
     use super::*;
 
@@ -1843,6 +1878,70 @@ mod tests {
         advance_ticks(&mut motions, &store, 20);
         let pose = motions.get(7).unwrap().sample(1.0);
         assert_eq!((pose.gliding, pose.swim), (Some(20.0), 0.0));
+    }
+
+    #[test]
+    fn a_raised_shield_keeps_the_body_close_to_the_look() {
+        // The body of the real own player (`1.21.11-model-use`, oracle run 52152132563): it stood
+        // 35 and 50 degrees off the look when the shield went up, and in `01_shield` the look
+        // turned by 50 behind the raised shield.
+        const SHIELD: i32 = 9;
+        let body = |start: f32, look: f32, item: i32, turned_after: u32, at: f32| {
+            let mut store = EntityStore::new();
+            store.spawn(&spawn(7, 1, 0.0, 64.0, 0.0, 0));
+            let mut motions = Motions::default();
+            motions.set_shield(Some(SHIELD));
+            motions.track_rules(&store, |_| MotionRules {
+                exact: true,
+                ..motion_rules("minecraft:player")
+            });
+            let turn = |store: &mut EntityStore, yaw: f32| {
+                let entity = store.get_mut(7).unwrap();
+                (entity.yaw, entity.head_yaw) = (yaw, yaw);
+            };
+            // Turning twice leaves the body where the test wants it.
+            for yaw in [start + 50.0, look] {
+                turn(&mut store, yaw);
+                advance_ticks(&mut motions, &store, 2);
+            }
+            let entity = store.get_mut(7).unwrap();
+            entity
+                .metadata
+                .insert(LIVING_FLAGS, EntityDataValue::Byte(1));
+            entity.equipment.insert(
+                0,
+                Slot {
+                    count: 1,
+                    item_id: item,
+                    ..Slot::default()
+                },
+            );
+            for ticks in 1..=at as u32 {
+                if turned_after == ticks {
+                    turn(&mut store, look + 50.0);
+                }
+                advance_ticks(&mut motions, &store, 1);
+            }
+            let pose = motions.get(7).unwrap().sample(at.fract());
+            assert!((pose.using.unwrap() - at).abs() < 1e-3, "{pose:?}");
+            wrap_degrees(pose.body_yaw)
+        };
+        for (start, look, item, turned_after, at, recorded) in [
+            (35.0, 0.0, SHIELD, 0, 4.58, 35.0),
+            (35.0, 0.0, SHIELD, 0, 5.02, 34.6),
+            (35.0, 0.0, SHIELD, 0, 6.92, 15.0),
+            (49.9986, 0.0, SHIELD, 0, 5.64, 27.5995),
+            (0.0, 0.0, SHIELD, 16, 16.46, 16.1),
+            (0.0, 0.0, SHIELD, 16, 17.18, 35.0),
+            // A bow leaves the body where it is.
+            (35.0, 0.0, 1, 0, 25.4, 35.0),
+        ] {
+            let ours = body(start, look, item, turned_after, at);
+            assert!(
+                (ours - recorded).abs() < 0.02,
+                "at {at}: {ours}, {recorded}"
+            );
+        }
     }
 
     #[test]

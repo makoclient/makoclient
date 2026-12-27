@@ -111,8 +111,34 @@ fn beside(widget: Rect, lines: usize, screen: f32) -> f32 {
     }
 }
 
+/// The box of the widget the keyboard is on: from its left edge right under it, or right above
+/// it where the box would leave the screen (`focus`, `language`).
+pub fn draw_focused(ui: &mut Ui, text: &str, widget: Rect) {
+    let lines = wrapped(ui, text).0;
+    let y = under(widget, lines.len(), ui.size().1);
+    draw_tooltip(ui, &lines, (widget.x - 9.0, y));
+}
+
+fn under(widget: Rect, lines: usize, screen: f32) -> f32 {
+    let bottom = widget.y + widget.h;
+    let top = if bottom + height(lines) > screen {
+        widget.y - height(lines)
+    } else {
+        bottom
+    };
+    top + 16.0
+}
+
 /// Draws `text` beside the widget the mouse is on.
 pub fn draw(ui: &mut Ui, text: &str, cursor: (f32, f32), widget: Rect) {
+    let (lines, width) = wrapped(ui, text);
+    let y = beside(widget, lines.len(), ui.size().1);
+    let x = keep_inside(cursor.0.floor(), width, ui.size().0);
+    draw_tooltip(ui, &lines, (x, y));
+}
+
+/// The lines of the box and how wide the widest is.
+fn wrapped(ui: &mut Ui, text: &str) -> (Vec<Vec<FlatSpan>>, f32) {
     let span = FlatSpan {
         text: text.to_owned(),
         color: 0xffffff,
@@ -126,9 +152,7 @@ pub fn draw(ui: &mut Ui, text: &str, cursor: (f32, f32), widget: Rect) {
         last.text.truncate(last.text.trim_end().len());
         width = width.max(ui.text_width(&last.text, TEXT_SIZE, Weight::Regular));
     }
-    let y = beside(widget, lines.len(), ui.size().1);
-    let x = keep_inside(cursor.0.floor(), width, ui.size().0);
-    draw_tooltip(ui, &lines, (x, y));
+    (lines, width)
 }
 
 /// The cursor for a text `width` wide: here the edge of the box counts, not only its text, when it
@@ -163,6 +187,21 @@ mod tests {
             (157.0, 1, 175.0),
         ] {
             let at = beside(Rect::new(0.0, row, 150.0, 20.0), lines, 240.0);
+            assert_eq!(at - 16.0, top, "row {row}, {lines} lines");
+        }
+    }
+
+    /// `focus` tab 01, 09, 11 and 12, `language` 09.
+    #[test]
+    fn the_box_of_the_keyboard_hangs_on_its_widget() {
+        for (row, lines, top) in [
+            (62.0, 2, 82.0),
+            (162.0, 3, 182.0),
+            (182.0, 5, 124.0),
+            (182.0, 3, 202.0),
+            (181.0, 4, 133.0),
+        ] {
+            let at = under(Rect::new(58.0, row, 150.0, 20.0), lines, 240.0);
             assert_eq!(at - 16.0, top, "row {row}, {lines} lines");
         }
     }

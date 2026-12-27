@@ -11,6 +11,7 @@ use mako_protocol::v774::address::offline_uuid;
 use mako_world_v774::{BlockRegistry, ItemRegistry};
 
 const VERSION_ID: &str = "1.21.11";
+const ITEM_TAG_DIR: &str = "data/minecraft/tags/item/";
 const RECIPE_DIR: &str = "data/minecraft/recipe/";
 const ADVANCEMENT_DIR: &str = "data/minecraft/advancement/recipes/";
 
@@ -36,6 +37,56 @@ fn read_registries() -> Option<(BlockRegistry, Option<ItemRegistry>)> {
     let blocks = BlockRegistry::from_file(&report).ok()?;
     let items = ItemRegistry::from_file(&report.with_file_name("items.json")).ok();
     Some((blocks, items))
+}
+
+type TagFiles = std::collections::HashMap<String, Vec<String>>;
+
+/// The items of `tag` in their order, with the tags it names in their place.
+fn tag_items(files: &TagFiles, tag: &str, depth: u8, items: &ItemRegistry, out: &mut Vec<i32>) {
+    for value in files.get(tag).into_iter().flatten() {
+        if let Some(inner) = value.strip_prefix('#') {
+            if depth > 0 {
+                tag_items(files, inner, depth - 1, items, out);
+            }
+        } else if let Some(id) = items.index(value).map(i32::from)
+            && !out.contains(&id)
+        {
+            out.push(id);
+        }
+    }
+}
+
+/// The item tags of the player's own 1.21.11 jar, which our own server does not send: the recipe
+/// book shows what a slot takes by them.
+pub(crate) fn item_tags(items: &ItemRegistry) -> Vec<(String, Vec<i32>)> {
+    let Some(mut jar) = MinecraftDir::locate()
+        .ok()
+        .and_then(|dir| dir.version(VERSION_ID).ok())
+    else {
+        return Vec::new();
+    };
+    let files: TagFiles = jar
+        .names_with(ITEM_TAG_DIR, ".json")
+        .iter()
+        .filter_map(|path| {
+            let name = path.strip_prefix(ITEM_TAG_DIR)?.strip_suffix(".json")?;
+            let json: serde_json::Value = serde_json::from_slice(&jar.read(path).ok()?).ok()?;
+            let values = json["values"].as_array()?;
+            let values = values.iter().filter_map(|value| value.as_str());
+            Some((
+                format!("minecraft:{name}"),
+                values.map(str::to_string).collect(),
+            ))
+        })
+        .collect();
+    files
+        .keys()
+        .map(|tag| {
+            let mut ids = Vec::new();
+            tag_items(&files, tag, 8, items, &mut ids);
+            (tag.clone(), ids)
+        })
+        .collect()
 }
 
 /// The crafting recipes of the player's own 1.21.11 jar. Without the jar there is no crafting.
@@ -210,5 +261,34 @@ mod tests {
         )
         .unwrap();
         assert_eq!(status.version.map(|v| v.protocol), Some(774));
+    }
+
+    #[test]
+    fn a_tag_holds_the_items_of_the_tags_it_names_and_a_circle_ends() {
+        let items = ItemRegistry::from_items_report(
+            br#"{"minecraft:air": {}, "minecraft:a": {}, "minecraft:b": {}, "minecraft:c": {}}"#,
+        )
+        .unwrap();
+        let values = |list: &[&str]| list.iter().map(|value| value.to_string()).collect();
+        let files = TagFiles::from([
+            (
+                "minecraft:all".into(),
+                values(&[
+                    "minecraft:c",
+                    "#minecraft:some",
+                    "minecraft:a",
+                    "minecraft:no",
+                ]),
+            ),
+            (
+                "minecraft:some".into(),
+                values(&["minecraft:b", "minecraft:c", "#minecraft:all"]),
+            ),
+        ]);
+        let mut ids = Vec::new();
+        tag_items(&files, "minecraft:all", 8, &items, &mut ids);
+        let id = |name| items.index(name).map(i32::from).unwrap();
+        let expected = ["minecraft:c", "minecraft:b", "minecraft:a"].map(id);
+        assert_eq!(ids, expected);
     }
 }

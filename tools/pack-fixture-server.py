@@ -450,7 +450,7 @@ def join_play(sock, scenario, join_path, url, sha1, log, t0):
     wait_for(0x03, "config")
     t0 = time.monotonic()
     log["play_start"] = ms()
-    login = struct.pack(">i", 1) + b"\x00" + varint(1) + string("minecraft:overworld")
+    login = struct.pack(">i", 1) + bytes([scenario.get("hardcore", False)]) + varint(1) + string("minecraft:overworld")
     login += varint(1) + varint(8) + varint(8) + b"\x00\x01\x00"
     login += varint(dimension_index) + string("minecraft:overworld") + struct.pack(">q", 0)
     login += struct.pack(">bBBB", scenario.get("game_mode", 0), 255, 0, 0) + b"\x00" + varint(0) + varint(63)

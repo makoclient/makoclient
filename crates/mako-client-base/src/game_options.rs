@@ -452,7 +452,54 @@ pub struct GameOptions {
     pub modern: crate::v774_settings::ModernOptions,
     /// The 1.21.11 client's `soundDevice`, empty for the system's default.
     pub sound_device: String,
+    other_video: OtherVideo,
     extra: Vec<(String, String)>,
+}
+
+/// The settings a graphics preset of 1.21.11 writes and 1.8.9 has too. Each version has its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct VideoValues {
+    render_distance: u8,
+    smooth_lighting: SmoothLighting,
+    clouds: Clouds,
+    particles: Particles,
+    mipmap_levels: u8,
+    entity_shadows: bool,
+}
+
+/// Which version the fields of [`GameOptions`] belong to, and the values of the other one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OtherVideo {
+    /// The fields are 1.8.9's; 1.21.11 has not been started yet and will take them over.
+    None,
+    /// The fields are 1.8.9's, these are 1.21.11's.
+    Modern(VideoValues),
+    /// The fields are 1.21.11's, these are 1.8.9's.
+    Classic(VideoValues),
+}
+
+/// Where 1.21.11 keeps its own values, and the key 1.8.9 has for the same setting.
+const MODERN_VIDEO_KEYS: [(&str, &str); 6] = [
+    ("makoModernRenderDistance", "renderDistance"),
+    ("makoModernSmoothLighting", "ao"),
+    ("makoModernClouds", "renderClouds"),
+    ("makoModernParticles", "particles"),
+    ("makoModernMipmapLevels", "mipmapLevels"),
+    ("makoModernEntityShadows", "entityShadows"),
+];
+
+impl VideoValues {
+    /// In the order of [`MODERN_VIDEO_KEYS`].
+    fn texts(self) -> [String; 6] {
+        [
+            self.render_distance.to_string(),
+            (self.smooth_lighting as u8).to_string(),
+            self.clouds.as_str().to_string(),
+            (self.particles as u8).to_string(),
+            self.mipmap_levels.to_string(),
+            self.entity_shadows.to_string(),
+        ]
+    }
 }
 
 impl Default for GameOptions {
@@ -511,6 +558,7 @@ impl Default for GameOptions {
             last_server: String::new(),
             modern: crate::v774_settings::ModernOptions::default(),
             sound_device: String::new(),
+            other_video: OtherVideo::None,
             extra: Vec::new(),
         }
     }
@@ -1030,15 +1078,131 @@ impl GameOptions {
         if self.invert_mouse { (x, y) } else { (x, -y) }
     }
 
+    fn video(&self) -> VideoValues {
+        VideoValues {
+            render_distance: self.render_distance,
+            smooth_lighting: self.smooth_lighting,
+            clouds: self.clouds,
+            particles: self.particles,
+            mipmap_levels: self.mipmap_levels,
+            entity_shadows: self.entity_shadows,
+        }
+    }
+
+    fn set_video(&mut self, video: VideoValues) {
+        self.render_distance = video.render_distance;
+        self.smooth_lighting = video.smooth_lighting;
+        self.clouds = video.clouds;
+        self.particles = video.particles;
+        self.mipmap_levels = video.mipmap_levels;
+        self.entity_shadows = video.entity_shadows;
+    }
+
+    /// The values of 1.8.9, then those of 1.21.11 when it has its own.
+    fn both_videos(&self) -> (VideoValues, Option<VideoValues>) {
+        match self.other_video {
+            OtherVideo::None => (self.video(), None),
+            OtherVideo::Modern(modern) => (self.video(), Some(modern)),
+            OtherVideo::Classic(classic) => (classic, Some(self.video())),
+        }
+    }
+
+    /// These options for the 1.21.11 client: its own video settings, or 1.8.9's the first time.
+    #[must_use]
+    pub fn for_modern(mut self) -> Self {
+        let (classic, modern) = self.both_videos();
+        self.set_video(modern.unwrap_or(classic));
+        self.other_video = OtherVideo::Classic(classic);
+        self
+    }
+
+    /// Settings imported into the shared file, as these options see them: what the import changed
+    /// for 1.8.9 is meant for 1.21.11 too when that is what runs.
+    #[must_use]
+    pub fn imported(&self, text: &str) -> Self {
+        let new = Self::parse(text);
+        let OtherVideo::Classic(old) = self.other_video else {
+            return new;
+        };
+        let mut new = new.for_modern();
+        let (classic, _) = new.both_videos();
+        let mut video = self.video();
+        if classic.render_distance != old.render_distance {
+            video.render_distance = classic.render_distance;
+        }
+        if classic.smooth_lighting != old.smooth_lighting {
+            video.smooth_lighting = classic.smooth_lighting;
+        }
+        if classic.clouds != old.clouds {
+            video.clouds = classic.clouds;
+        }
+        if classic.particles != old.particles {
+            video.particles = classic.particles;
+        }
+        if classic.mipmap_levels != old.mipmap_levels {
+            video.mipmap_levels = classic.mipmap_levels;
+        }
+        if classic.entity_shadows != old.entity_shadows {
+            video.entity_shadows = classic.entity_shadows;
+        }
+        new.set_video(video);
+        new
+    }
+
+    /// Takes the video settings of both versions from the file, which a hosted game has written.
+    pub fn reload_video(&mut self, path: Option<&Path>) {
+        let saved = Self::load(path).for_modern();
+        self.set_video(saved.video());
+        self.other_video = saved.other_video;
+    }
+
+    /// The first start of 1.21.11: writes the values it takes over behind the lines of the file, so
+    /// that what 1.8.9 changes later stays with 1.8.9. Nothing else in the file changes.
+    pub fn take_over_video(path: Option<&Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        let small = std::fs::metadata(path).is_ok_and(|meta| meta.len() <= MAX_FILE_BYTES);
+        let Some(mut text) = small.then(|| std::fs::read_to_string(path).ok()).flatten() else {
+            return;
+        };
+        let options = Self::parse(&text);
+        if options.other_video != OtherVideo::None {
+            return;
+        }
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        for ((key, _), value) in MODERN_VIDEO_KEYS.iter().zip(options.video().texts()) {
+            text.push_str(&format!("{key}:{value}\n"));
+        }
+        if let Err(error) = write_file(path, &text) {
+            log::warn!("cannot save the 1.21.11 video settings: {error}");
+        }
+    }
+
     pub fn parse(text: &str) -> Self {
         let mut options = Self::default();
+        let mut modern = Vec::new();
         for line in text.lines() {
             let Some((key, value)) = line.split_once(':') else {
                 continue;
             };
+            if let Some((_, shared)) = MODERN_VIDEO_KEYS.iter().find(|(own, _)| *own == key) {
+                modern.push((*shared, value));
+                continue;
+            }
             if !options.apply(key, value) && options.extra.len() < MAX_EXTRA_LINES {
                 options.extra.push((key.to_string(), value.to_string()));
             }
+        }
+        if !modern.is_empty() {
+            let classic = options.video();
+            for (key, value) in modern {
+                options.apply(key, value);
+            }
+            options.other_video = OtherVideo::Modern(options.video());
+            options.set_video(classic);
         }
         options
     }
@@ -1333,6 +1497,8 @@ impl GameOptions {
     }
 
     pub fn to_text(&self) -> String {
+        let (classic, modern) = self.both_videos();
+        let [distance, ao, clouds, particles, mipmaps, shadows] = classic.texts();
         let mut out = String::new();
         let mut line = |key: &str, value: String| {
             out.push_str(key);
@@ -1341,7 +1507,7 @@ impl GameOptions {
             out.push('\n');
         };
         line("fov", format!("{}", self.fov));
-        line("renderDistance", self.render_distance.to_string());
+        line("renderDistance", distance);
         line("makoFarDistance", self.far_distance.to_string());
         line("makoExactDistance", self.exact_distance.to_string());
         let detail = match self.far_detail {
@@ -1375,12 +1541,12 @@ impl GameOptions {
             line("resourcePacks", packs);
         }
         line("fancyGraphics", self.fancy_graphics.to_string());
-        line("ao", (self.smooth_lighting as u8).to_string());
+        line("ao", ao);
         line("bobView", self.view_bobbing.to_string());
-        line("renderClouds", self.clouds.as_str().to_string());
-        line("particles", (self.particles as u8).to_string());
-        line("mipmapLevels", self.mipmap_levels.to_string());
-        line("entityShadows", self.entity_shadows.to_string());
+        line("renderClouds", clouds);
+        line("particles", particles);
+        line("mipmapLevels", mipmaps);
+        line("entityShadows", shadows);
         line("makoAnimatedTextures", self.animated_textures.to_string());
         line("makoEntityDistance", self.entity_distance.to_string());
         line("makoMeshThreads", self.mesh_threads.to_string());
@@ -1419,6 +1585,11 @@ impl GameOptions {
             );
         }
         self.modern.write(&mut line);
+        if let Some(modern) = modern {
+            for ((key, _), value) in MODERN_VIDEO_KEYS.iter().zip(modern.texts()) {
+                line(key, value);
+            }
+        }
         for (key, value) in &self.extra {
             line(key, value.clone());
         }
@@ -1447,9 +1618,9 @@ impl GameOptions {
 
     /// Like [`Self::load`] for the 1.21.11 client, whose default brightness is 50 % (the real
     /// client's `options.txt` starts at `gamma:0.5`; 1.8.9's is 0): a file that has no `gamma`
-    /// line, or no file, gets 0.5. A saved value is kept.
+    /// line, or no file, gets 0.5. A saved value is kept. The video settings are its own.
     pub fn load_modern(path: Option<&Path>) -> Self {
-        let mut options = Self::load(path);
+        let mut options = Self::load(path).for_modern();
         let has_gamma = path
             .and_then(|p| std::fs::read_to_string(p).ok())
             .is_some_and(|text| text.lines().any(|l| l.starts_with("gamma:")));
@@ -1466,12 +1637,16 @@ impl GameOptions {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let temp = path.with_extension("txt.tmp");
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(self.to_text().as_bytes())?;
-        file.sync_all()?;
-        std::fs::rename(temp, path)
+        write_file(path, &self.to_text())
     }
+}
+
+fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let temp = path.with_extension("txt.tmp");
+    let mut file = std::fs::File::create(&temp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    std::fs::rename(temp, path)
 }
 
 #[cfg(test)]
@@ -1479,6 +1654,137 @@ mod tests {
     use winit::keyboard::KeyCode;
 
     use super::*;
+
+    /// Six values 1.8.9 has that no preset of 1.21.11 gives.
+    const CLASSIC_VIDEO: &str = "renderDistance:7\nao:1\nrenderClouds:fast\nparticles:2\n\
+        mipmapLevels:1\nentityShadows:false\n";
+
+    /// The lines 1.8.9 and older versions read, without the ones only 1.21.11 has.
+    fn classic_lines(text: &str) -> Vec<&str> {
+        let own = |line: &&str| {
+            let key = line.split(':').next().unwrap();
+            let modern = crate::v774_settings::Setting::ALL
+                .iter()
+                .any(|setting| setting.key() == key);
+            !modern && !MODERN_VIDEO_KEYS.iter().any(|(own, _)| *own == key)
+        };
+        text.lines().filter(own).collect()
+    }
+
+    #[test]
+    fn nothing_in_1_21_11_changes_the_video_settings_of_1_8_9() {
+        let before = GameOptions::parse(CLASSIC_VIDEO);
+        let lines = before.to_text();
+        type Change = fn(&mut GameOptions);
+        let changes: [Change; 9] = [
+            |o| crate::v774_settings::apply_graphics_preset(o, 0),
+            |o| crate::v774_settings::apply_graphics_preset(o, 1),
+            |o| crate::v774_settings::apply_graphics_preset(o, 2),
+            |o| o.render_distance = 21,
+            |o| o.smooth_lighting = SmoothLighting::Off,
+            |o| o.clouds = Clouds::Off,
+            |o| o.particles = Particles::Decreased,
+            |o| o.mipmap_levels = 3,
+            |o| o.toggle_entity_shadows(),
+        ];
+        for (i, change) in changes.into_iter().enumerate() {
+            let mut options = before.clone().for_modern();
+            assert_eq!(options.video(), before.video(), "taken over");
+            change(&mut options);
+            assert_ne!(options.video(), before.video(), "{i}");
+            let text = options.to_text();
+            assert_eq!(classic_lines(&text), classic_lines(&lines), "{i}");
+            let classic = GameOptions::parse(&text);
+            assert_eq!(classic.video(), before.video(), "{i}");
+            assert_eq!(classic.for_modern(), options, "{i}");
+        }
+    }
+
+    #[test]
+    fn nothing_in_1_8_9_changes_the_video_settings_of_1_21_11() {
+        let mut modern = GameOptions::parse(CLASSIC_VIDEO).for_modern();
+        crate::v774_settings::apply_graphics_preset(&mut modern, 1);
+        let text = modern.to_text();
+        for preset in PerformancePreset::ALL {
+            let mut classic = GameOptions::parse(&text);
+            classic.apply_preset(preset);
+            let after = GameOptions::parse(&classic.to_text());
+            assert_eq!(after.video(), classic.video());
+            assert_eq!(after.for_modern().video(), modern.video(), "{preset:?}");
+        }
+        let mut classic = GameOptions::parse(&text);
+        classic.reset_graphics();
+        assert_eq!(classic.for_modern().video(), modern.video(), "safe mode");
+    }
+
+    #[test]
+    fn the_video_settings_are_taken_over_once() {
+        let dir = tempfile_dir("take-over");
+        let path = dir.join("options.txt");
+        // A file from before 1.21.11 had its own, with a line nobody knows and no gamma.
+        let old = format!("{CLASSIC_VIDEO}something:else\nfov:90");
+        std::fs::write(&path, &old).unwrap();
+        GameOptions::take_over_video(Some(&path));
+        let taken = std::fs::read_to_string(&path).unwrap();
+        assert!(taken.starts_with(&old), "the old lines stay as they are");
+        assert_eq!(taken.lines().count(), old.lines().count() + 6);
+
+        let mut classic = GameOptions::load(Some(&path));
+        classic.render_distance = 12;
+        classic.clouds = Clouds::Off;
+        classic.save(Some(&path)).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        GameOptions::take_over_video(Some(&path));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved, "only once");
+        let modern = GameOptions::load_modern(Some(&path));
+        assert_eq!((modern.render_distance, modern.clouds), (7, Clouds::Fast));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An older version keeps lines it does not know, at most this many.
+    #[test]
+    fn an_older_version_carries_the_new_lines_along() {
+        let known = GameOptions::default().to_text();
+        for (own, shared) in MODERN_VIDEO_KEYS {
+            assert!(!known.contains(own), "{own} would be a line of 1.8.9");
+            assert!(!GameOptions::default().apply(own, "1"), "{own}");
+            assert!(GameOptions::default().apply(shared, "1"), "{shared}");
+        }
+        const { assert!(MODERN_VIDEO_KEYS.len() < MAX_EXTRA_LINES) };
+        // One damaged or missing line leaves the value of 1.8.9.
+        let options = GameOptions::parse(
+            "makoModernParticles:lots\nmakoModernRenderDistance:9\nparticles:1\nrenderDistance:4",
+        );
+        assert_eq!(options.render_distance, 4);
+        let modern = options.for_modern();
+        assert_eq!(modern.render_distance, 9);
+        assert_eq!(modern.particles, Particles::Decreased);
+    }
+
+    #[test]
+    fn an_import_reaches_the_version_that_runs() {
+        let mut modern = GameOptions::parse(CLASSIC_VIDEO).for_modern();
+        crate::v774_settings::apply_graphics_preset(&mut modern, 1);
+        let text = modern
+            .to_text()
+            .replace("renderDistance:7\n", "renderDistance:20\n");
+        let after = modern.imported(&text);
+        assert_eq!(after.render_distance, 20);
+        assert_eq!(after.clouds, modern.clouds, "not in the import");
+        let classic = GameOptions::parse(&after.to_text());
+        assert_eq!(
+            (classic.render_distance, classic.clouds),
+            (20, Clouds::Fast)
+        );
+        let plain = GameOptions::parse(CLASSIC_VIDEO);
+        assert_eq!(plain.imported(&text), GameOptions::parse(&text));
+    }
+
+    fn tempfile_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("mako-options-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     /// The lines the real client writes (`1.21.11-audio-device`): the name in quotes.
     #[test]

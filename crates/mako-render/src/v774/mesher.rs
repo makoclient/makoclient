@@ -1117,13 +1117,14 @@ fn emit_fluid(
             .filter(|f| f.lava == fluid.lava)
     };
     let solid = |n: usize| cells.is_solid(cells.padded[n]);
-    // -1 for a solid cell, which takes no part in the average.
+    let wall = |n: usize| cells.models.holds_fluid_up(cells.padded[n]);
+    // -1 for a wall, which takes no part in the average.
     let height = |dx: isize, dz: isize| -> f32 {
         let n = at(dx, 0, dz);
         match same(n) {
             Some(_) if same(at(dx, 1, dz)).is_some() => FLUID_FULL,
             Some(f) => f.own_height(),
-            None if solid(n) => -1.0,
+            None if wall(n) => -1.0,
             None => 0.0,
         }
     };
@@ -1165,7 +1166,7 @@ fn emit_fluid(
         let n = at(dx, 0, dz);
         let diff = match same(n) {
             Some(f) => fluid.own_height() - f.own_height(),
-            None if !solid(n) => match same(at(dx, -1, dz)) {
+            None if !wall(n) => match same(at(dx, -1, dz)) {
                 Some(f) => fluid.own_height() - (f.own_height() - FLUID_SOURCE),
                 None => continue,
             },
@@ -1260,28 +1261,46 @@ fn emit_fluid(
 
     for face in 2..6 {
         let n = i.wrapping_add_signed(FACE_OFFSETS[face]);
-        if same(n).is_some() || solid(n) {
+        let beside = cells.padded[n];
+        let covered = cells
+            .models
+            .model(beside)
+            .is_some_and(|m| m.covered & (1 << (face ^ 1)) != 0);
+        if same(n).is_some() || solid(n) || covered {
             continue;
         }
         let along = if face < 4 { 0 } else { 2 };
-        let list = &mut lists[face];
-        for c in FACE_CORNERS[face] {
+        let quad = FACE_CORNERS[face].map(|c| {
             let h = if c[1] == 1 {
                 tops[c[0] as usize][c[2] as usize]
             } else {
                 0.0
             };
-            push(
-                list,
+            (
                 [c[0] * MODEL_UNITS, unit(h), c[2] * MODEL_UNITS],
                 [
                     c[along] as f32 * 8.0,
                     if c[1] == 1 { (1.0 - h) * 8.0 } else { 8.0 },
                 ],
-                flowing,
-                face as u32,
-                light,
-            );
+            )
+        });
+        let still = !fluid.lava && cells.models.stills_water(beside);
+        let tile = if still {
+            cells.models.water_overlay()
+        } else {
+            flowing
+        };
+        for (pos, uv) in quad {
+            push(&mut lists[face], pos, uv, tile, face as u32, light);
+        }
+        if !fluid.lava && !still {
+            // One step in front of the block's own face, which lies in the same plane.
+            let across = if face < 4 { 2 } else { 0 };
+            let inside = &mut lists[face ^ 1];
+            for (mut pos, uv) in quad.into_iter().rev() {
+                pos[across] = pos[across].clamp(1, MODEL_UNITS - 1);
+                push(inside, pos, uv, tile, face as u32, light);
+            }
         }
     }
 }
@@ -1535,8 +1554,8 @@ mod tests {
 
         assert_eq!(mesh.counts[PASS_OPAQUE], 9 * 4);
         assert_eq!(mesh.counts[PASS_CUTOUT], 6 * 4);
-        // A lone water source: the top from both sides, the bottom and four sides.
-        assert_eq!(mesh.counts[PASS_TRANSLUCENT], 7 * 4);
+        // A lone water source: the top and four sides from both sides, and the bottom.
+        assert_eq!(mesh.counts[PASS_TRANSLUCENT], 11 * 4);
         assert!(mesh.vertices.iter().all(|v| v.is_model()));
         assert!(mesh.connectivity.connects(0, 1));
 
@@ -1609,7 +1628,14 @@ mod tests {
     }"#;
 
     fn fluid_vertices(blocks: &[([i32; 3], u32)]) -> (ModelSetV774, Vec<ModelVertexFields>) {
-        let reg = BlockRegistry::from_blocks_report(FLUID_REPORT).unwrap();
+        fluid_vertices_in(FLUID_REPORT, blocks)
+    }
+
+    fn fluid_vertices_in(
+        report: &[u8],
+        blocks: &[([i32; 3], u32)],
+    ) -> (ModelSetV774, Vec<ModelVertexFields>) {
+        let reg = BlockRegistry::from_blocks_report(report).unwrap();
         let assets = sample_assets();
         let models = ModelSetV774::build(&reg, &mut |p| assets.get(p).cloned());
         let mut world = World::new(Dimension::OVERWORLD);
@@ -1660,6 +1686,90 @@ mod tests {
         let sides: Vec<_> = vertices.iter().filter(|v| v.shade >= 2).collect();
         assert!(!sides.is_empty());
         assert!(sides.iter().all(|v| v.tile == u32::from(flowing)));
+    }
+
+    #[test]
+    fn water_stays_high_beside_the_blocks_that_hold_it_up() {
+        let report = br#"{
+            "minecraft:air": {"states": [{"id": 0, "default": true}]},
+            "minecraft:water": {"states": [{"id": 1, "default": true, "properties": {"level": "0"}}]},
+            "minecraft:stone": {"states": [{"id": 2, "default": true}]},
+            "minecraft:glass": {"states": [{"id": 3, "default": true}]},
+            "minecraft:oak_leaves": {"states": [{"id": 4, "default": true}]},
+            "minecraft:oak_sign": {"states": [{"id": 5, "default": true}]},
+            "minecraft:torch": {"states": [{"id": 6, "default": true}]},
+            "minecraft:white_candle": {"states": [{"id": 7, "default": true}]},
+            "minecraft:amethyst_cluster": {"states": [{"id": 8, "default": true}]}
+        }"#;
+        let around = |beside: u32| {
+            let mut blocks = vec![([5, -62, 5], 1)];
+            for (x, z) in (4..7).flat_map(|x| (4..7).map(move |z| (x, z))) {
+                if (x, z) != (5, 5) {
+                    blocks.push(([x, -62, z], beside));
+                }
+            }
+            fluid_vertices_in(report, &blocks)
+        };
+        let source = MODEL_UNITS * 8 / 9;
+        for (beside, kept_up) in [
+            (0, false),
+            (2, true),
+            (3, true),
+            (4, true),
+            (5, true),
+            (6, false),
+            (7, false),
+            (8, true),
+        ] {
+            let (_, vertices) = around(beside);
+            let top = vertices.iter().filter(|v| v.shade == 0);
+            let lowest = top.map(|v| v.y - edge(2)).min().unwrap();
+            assert_eq!(lowest + 1 >= source, kept_up, "{beside}: {lowest}");
+        }
+        // Glass and leaves: the still overlay, seen from outside only. A sign: both ways.
+        for (beside, faces, overlay) in [(2, 0, false), (3, 4, true), (4, 4, true), (5, 8, false)] {
+            let (models, vertices) = around(beside);
+            let sides: Vec<_> = vertices.iter().filter(|v| v.shade >= 2).collect();
+            assert_eq!(sides.len(), faces * 4, "{beside}");
+            let tile = if overlay {
+                models.water_overlay()
+            } else {
+                models.fluid_tiles(false)[1]
+            };
+            assert!(sides.iter().all(|v| v.tile == u32::from(tile)), "{beside}");
+        }
+    }
+
+    /// `1.21.11-shots-water-edge-settled`: the surface goes on across a waterlogged block.
+    #[test]
+    fn water_flows_on_into_a_waterlogged_block() {
+        let report = br#"{
+            "minecraft:air": {"states": [{"id": 0, "default": true}]},
+            "minecraft:water": {"states": [
+                {"id": 1, "default": true, "properties": {"level": "0"}},
+                {"id": 2, "properties": {"level": "3"}}
+            ]},
+            "minecraft:oak_fence": {"states": [
+                {"id": 3, "default": true, "properties": {"waterlogged": "true"}}
+            ]}
+        }"#;
+        let surface = |logged: u32| {
+            let (_, vertices) =
+                fluid_vertices_in(report, &[([5, -62, 5], 2), ([6, -62, 5], logged)]);
+            let mut tops: Vec<_> = vertices
+                .iter()
+                .filter(|v| v.shade == 0)
+                .map(|v| [v.x, v.y, v.z, v.tile])
+                .collect();
+            tops.sort();
+            let between = vertices
+                .iter()
+                .filter(|v| v.shade >= 4 && v.x == edge(6))
+                .count();
+            (tops, between)
+        };
+        assert_eq!(surface(3), surface(1));
+        assert_eq!(surface(3).1, 0);
     }
 
     #[test]

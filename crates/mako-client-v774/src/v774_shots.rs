@@ -573,6 +573,8 @@ enum ScreenEvent {
         front: bool,
     },
     OpenBook,
+    /// `harness_record`: `{"pos": [x, y, z], "song": id}`, the level event of a disc that starts.
+    Record(Value),
     Advancement(Value),
     /// `harness_select_tab`: the tab the real server's last Select Advancements Tab named.
     SelectTab(String),
@@ -698,7 +700,7 @@ pub struct Shots {
     clicks_made: usize,
     /// The furnace recipes of the harness's fake server, to answer a place click with the real
     /// server's ghost.
-    furnace_displays: Vec<(i32, mako_protocol::v774::recipe_book::RecipeDisplay)>,
+    ghost_displays: Vec<(i32, mako_protocol::v774::recipe_book::RecipeDisplay)>,
     /// A container window was opened by the scenario; its clicks count from the window's corner.
     window_opened: bool,
     /// The jar's crafting recipes, read the first time `recipe give` runs.
@@ -957,7 +959,7 @@ impl Shots {
         container_id: i32,
     ) -> Option<recipe_cb::PlaceGhostRecipe> {
         let (_, display) = self
-            .furnace_displays
+            .ghost_displays
             .iter()
             .find(|(id, _)| *id == display_id)?;
         Some(recipe_cb::PlaceGhostRecipe {
@@ -1322,6 +1324,9 @@ impl Shots {
             if event["harness_open_book"].as_bool() == Some(true) {
                 screens.push(ScreenEvent::OpenBook);
             }
+            if event["harness_record"].is_object() {
+                screens.push(ScreenEvent::Record(event["harness_record"].clone()));
+            }
             if event["harness_server_links"].is_array() {
                 screens.push(ScreenEvent::ServerLinks(
                     event["harness_server_links"].clone(),
@@ -1614,7 +1619,7 @@ impl Shots {
             hardcore: json["harness_hardcore"].as_bool().unwrap_or(false),
             recipes: json["harness_recipes"].as_bool().unwrap_or(false),
             furnace_recipes: json["harness_furnace_recipes"].as_bool().unwrap_or(false),
-            furnace_displays: Vec::new(),
+            ghost_displays: Vec::new(),
             book_click_shift: json["harness_book_click_shift"].as_bool().unwrap_or(false),
             clicks_made: 0,
             furnace_book_open: json["harness_furnace_book_open"].as_bool().unwrap_or(false),
@@ -1629,6 +1634,10 @@ impl Shots {
             now_playing: json["harness_now_playing"].as_str().map(String::from),
             options_text: {
                 let mut text = String::new();
+                // The recorder turns View Bobbing off unless a scene keeps it.
+                if json["bob_view"].as_bool() != Some(true) {
+                    text.push_str("bobView:false\n");
+                }
                 for part in json["hide_parts"].as_array().into_iter().flatten() {
                     if let Some(part) = part.as_str() {
                         text.push_str(&format!("modelPart_{part}:false\n"));
@@ -2579,6 +2588,15 @@ fn points_for_level(level: i32) -> i32 {
     }
 }
 
+/// The attack speed with a weapon the scenarios use (the item report's modifier on the base of 4).
+fn attack_speed(item: &str) -> f64 {
+    match item.strip_prefix("minecraft:").unwrap_or(item) {
+        "diamond_axe" | "netherite_axe" | "golden_axe" => 1.0,
+        sword if sword.ends_with("_sword") => 1.6,
+        _ => 4.0,
+    }
+}
+
 /// The defence points of the armour items the scenarios use.
 fn armour_points(item: &str) -> f64 {
     let name = item.strip_prefix("minecraft:").unwrap_or(item);
@@ -2795,6 +2813,23 @@ impl Shots {
                 attributes: vec![entity_cb::EntityAttribute {
                     id,
                     base: armour,
+                    modifiers: Vec::new(),
+                }],
+            }));
+        }
+        let held = self
+            .hotbar
+            .iter()
+            .find(|(slot, ..)| i32::try_from(*slot) == Ok(self.selected))
+            .map_or("", |(_, item, _)| {
+                item.split(WORN_MARK).next().unwrap_or("")
+            });
+        if let Some(&id) = self.names.attributes.get("minecraft:attack_speed") {
+            out.push(PlayEvent::Attributes(entity_cb::UpdateAttributes {
+                entity_id,
+                attributes: vec![entity_cb::EntityAttribute {
+                    id,
+                    base: attack_speed(held),
                     modifiers: Vec::new(),
                 }],
             }));
@@ -3129,6 +3164,20 @@ impl Shots {
                         z: pos[2],
                     },
                     front,
+                })]
+            }
+            ScreenEvent::Record(record) => {
+                let whole = |value: &Value| value.as_i64().unwrap_or(0) as i32;
+                let pos = &record["pos"];
+                vec![PlayEvent::LevelEvent(hud_cb::LevelEvent {
+                    event: 1010,
+                    location: BlockPos {
+                        x: whole(&pos[0]),
+                        y: whole(&pos[1]),
+                        z: whole(&pos[2]),
+                    },
+                    data: whole(&record["song"]),
+                    global: false,
                 })]
             }
             ScreenEvent::OpenBook => {
@@ -3518,9 +3567,14 @@ impl Shots {
                 let book = self
                     .recipe_book
                     .get_or_insert_with(|| crate::v774_host::read_recipes(items));
+                let entries = book.entries(0);
+                self.ghost_displays = entries
+                    .iter()
+                    .map(|e| (e.display_id, e.display.clone()))
+                    .collect();
                 out.push(PlayEvent::RecipeBookAdd(Box::new(
                     recipe_cb::RecipeBookAdd {
-                        entries: book.entries(0),
+                        entries,
                         replace: true,
                     },
                 )));
@@ -3539,7 +3593,7 @@ impl Shots {
                     // book holds the real packet only.
                     Ok(mut add) => {
                         add.replace = true;
-                        self.furnace_displays = add
+                        self.ghost_displays = add
                             .entries
                             .iter()
                             .map(|e| (e.display_id, e.display.clone()))
@@ -4888,8 +4942,9 @@ impl Shots {
                     }));
                 }
                 let mut meta = Vec::new();
-                if let Some(at) = line.find("CustomName:") {
-                    let value = &line[at + 11..];
+                // A text given as a string or as `{text:"...",color:"..."}`.
+                let text_at = |key: &str| {
+                    let value = &line[line.find(key)? + key.len()..];
                     let parsed = if let Some(string) = value.strip_prefix('"') {
                         Some(Value::String(string.split('"').next().unwrap_or("").into()))
                     } else if value.starts_with('{') {
@@ -4912,14 +4967,24 @@ impl Shots {
                     } else {
                         None
                     };
-                    if let Some(parsed) = parsed {
-                        meta.push(EntityDataEntry {
-                            index: 2,
-                            value: EntityDataValue::OptionalComponent(Some(Box::new(component(
-                                &parsed,
-                            )))),
-                        });
-                    }
+                    parsed.map(|parsed| Box::new(component(&parsed)))
+                };
+                if let Some(name) = text_at("CustomName:") {
+                    meta.push(EntityDataEntry {
+                        index: 2,
+                        value: EntityDataValue::OptionalComponent(Some(name)),
+                    });
+                }
+                if mannequin {
+                    let below = if line.contains("hide_description:1b") {
+                        Some(None)
+                    } else {
+                        text_at("description:").map(Some)
+                    };
+                    meta.extend(below.map(|below| EntityDataEntry {
+                        index: 19,
+                        value: EntityDataValue::OptionalComponent(below),
+                    }));
                 }
                 // profile:{texture:"..",model:"slim",cape:"..",elytra:".."} of a mannequin.
                 if mannequin && let Some(at) = line.find("profile:{") {
@@ -5115,6 +5180,12 @@ impl Shots {
                         value: EntityDataValue::Boolean(true),
                     });
                 }
+                if let Some(state) = Self::state_in(blocks, line, "carriedBlockState:{Name:\"") {
+                    meta.push(EntityDataEntry {
+                        index: 16,
+                        value: EntityDataValue::OptionalBlockState(Some(state as i32)),
+                    });
+                }
                 if line.contains("CustomNameVisible:1b") {
                     meta.push(EntityDataEntry {
                         index: 3,
@@ -5129,7 +5200,8 @@ impl Shots {
                 if own_line.contains("Fire:") {
                     flags |= 0x01;
                 }
-                if line.contains("pose:\"crouching\"") {
+                // A mannequin's pose does not make it sneak.
+                if line.contains("pose:\"crouching\"") && !mannequin {
                     flags |= 0x02;
                 }
                 if line.contains("Invisible:1b") || line.contains("minecraft:invisibility") {
@@ -5458,12 +5530,17 @@ impl Shots {
             }
             // `tp @e[type=!player] ...` and `kill`: take away what `summon` made.
             ("kill", _) | ("tp", _) => {
-                // The dragon's bar goes with the dragon.
-                if line.contains("ender_dragon") {
-                    out.push(PlayEvent::BossEvent(Box::new(hud_cb::BossEvent {
-                        uuid: 0x64_72_61_67_6f_6e,
-                        action: hud_cb::BossBarAction::Remove,
-                    })));
+                // The bar of a dragon or a wither goes with it.
+                for (boss, uuid) in [
+                    ("ender_dragon", 0x64_72_61_67_6f_6e),
+                    ("minecraft:wither]", 0x77_69_74_68_65_72),
+                ] {
+                    if line.contains(boss) {
+                        out.push(PlayEvent::BossEvent(Box::new(hud_cb::BossEvent {
+                            uuid,
+                            action: hud_cb::BossBarAction::Remove,
+                        })));
+                    }
                 }
                 self.summoned.clear();
                 self.with_uuid.clear();

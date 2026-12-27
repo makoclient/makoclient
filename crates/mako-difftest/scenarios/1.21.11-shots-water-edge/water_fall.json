@@ -1,0 +1,35 @@
+{
+ "name": "water_fall",
+ "loose": true,
+ "harness_gamma": 0.5,
+ "harness_view_distance": 16,
+ "harness_tick_clock": true,
+ "creative": true,
+ "options": {"cloudStatus": 0},
+ "start": {"x": 0.5, "y": 4, "z": -1.5, "yaw": 0, "pitch": 0},
+ "blocks": [
+  {"from": [-20, 3, -20], "to": [20, 3, 20], "state": "minecraft:white_concrete"},
+  {"from": [-5, 4, 5], "to": [-3, 4, 7], "state": "minecraft:gray_concrete"},
+  {"from": [-5, 12, 5], "to": [-3, 12, 7], "state": "minecraft:gray_concrete"},
+  {"from": [-4, 12, 6], "to": [-4, 12, 6], "state": "minecraft:water"},
+  {"from": [-4, 4, 6], "to": [-4, 11, 6], "state": "minecraft:water[level=8]"},
+  {"from": [-1, 4, 5], "to": [1, 4, 7], "state": "minecraft:gray_concrete"},
+  {"from": [-1, 12, 5], "to": [1, 12, 7], "state": "minecraft:gray_concrete"},
+  {"from": [0, 12, 6], "to": [0, 12, 6], "state": "minecraft:water"},
+  {"from": [0, 4, 6], "to": [0, 11, 6], "state": "minecraft:water[level=8]"},
+  {"from": [3, 4, 5], "to": [5, 4, 7], "state": "minecraft:gray_concrete"},
+  {"from": [3, 12, 5], "to": [5, 12, 7], "state": "minecraft:gray_concrete"},
+  {"from": [4, 12, 6], "to": [4, 12, 6], "state": "minecraft:water"},
+  {"from": [4, 4, 6], "to": [4, 11, 6], "state": "minecraft:water[level=8]"},
+  {"from": [-10, 4, 10], "to": [10, 16, 10], "state": "minecraft:white_concrete"}
+ ],
+ "events": [
+  {"tick": 0, "commands": ["time set 6000", "kill @e[type=!minecraft:player]", "fillbiome -32 0 -32 31 15 -1 minecraft:plains", "fillbiome -32 0 0 31 15 31 minecraft:plains"]},
+  {"tick": 2, "ui": {"open": "hide_gui"}}
+ ],
+ "steps": [
+  {"ticks": 60, "keys": "", "screenshot": "a", "yaw": 0, "pitch": -15},
+  {"ticks": 8, "keys": "", "screenshot": "b", "yaw": 0, "pitch": -15},
+  {"ticks": 8, "keys": "", "screenshot": "near", "yaw": 0, "pitch": 0}
+ ]
+}

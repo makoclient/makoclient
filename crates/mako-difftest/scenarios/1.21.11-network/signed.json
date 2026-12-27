@@ -1,0 +1,6895 @@
+[
+ {
+  "name": "warmup",
+  "stage": "play",
+  "track": true,
+  "end": 3000,
+  "end_ticks": 460,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_turns",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 7",
+      "signature": 8,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 9,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 9,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 9",
+      "signature": 10,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 10,
+      "sender": 2,
+      "index": 3,
+      "name": "Bob",
+      "text": "Bob 10",
+      "signature": 11,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_mixed",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "raw",
+      "id": 119,
+      "hex": "08000673797374656d00"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "raw",
+      "id": 33,
+      "hex": "08000964697367756973656401080005537465766500"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 5",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 7"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_until_seen",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 3"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 5"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 7"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 3,
+      "index": 3,
+      "name": "Carol",
+      "text": "Carol 8",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 9,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 9"
+     },
+     {
+      "kind": "player_chat",
+      "global": 10,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 10",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 11,
+      "sender": 2,
+      "index": 3,
+      "name": "Bob",
+      "text": "Bob 11"
+     },
+     {
+      "kind": "player_chat",
+      "global": 12,
+      "sender": 2,
+      "index": 4,
+      "name": "Bob",
+      "text": "Bob 12",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 13,
+      "sender": 3,
+      "index": 4,
+      "name": "Carol",
+      "text": "Carol 13"
+     },
+     {
+      "kind": "player_chat",
+      "global": 14,
+      "sender": 3,
+      "index": 5,
+      "name": "Carol",
+      "text": "Carol 14",
+      "signature": 8,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 15,
+      "sender": 1,
+      "index": 4,
+      "name": "Alice",
+      "text": "Alice 15"
+     },
+     {
+      "kind": "player_chat",
+      "global": 16,
+      "sender": 1,
+      "index": 5,
+      "name": "Alice",
+      "text": "Alice 16",
+      "signature": 9,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 17,
+      "sender": 2,
+      "index": 5,
+      "name": "Bob",
+      "text": "Bob 17"
+     },
+     {
+      "kind": "player_chat",
+      "global": 18,
+      "sender": 2,
+      "index": 6,
+      "name": "Bob",
+      "text": "Bob 18",
+      "signature": 10,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 19,
+      "sender": 3,
+      "index": 6,
+      "name": "Carol",
+      "text": "Carol 19"
+     },
+     {
+      "kind": "player_chat",
+      "global": 20,
+      "sender": 3,
+      "index": 7,
+      "name": "Carol",
+      "text": "Carol 20",
+      "signature": 11,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 21,
+      "sender": 1,
+      "index": 6,
+      "name": "Alice",
+      "text": "Alice 21"
+     },
+     {
+      "kind": "player_chat",
+      "global": 22,
+      "sender": 1,
+      "index": 7,
+      "name": "Alice",
+      "text": "Alice 22",
+      "signature": 12,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 23,
+      "sender": 2,
+      "index": 7,
+      "name": "Bob",
+      "text": "Bob 23"
+     },
+     {
+      "kind": "player_chat",
+      "global": 24,
+      "sender": 2,
+      "index": 8,
+      "name": "Bob",
+      "text": "Bob 24",
+      "signature": 13,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 25,
+      "sender": 3,
+      "index": 8,
+      "name": "Carol",
+      "text": "Carol 25"
+     },
+     {
+      "kind": "player_chat",
+      "global": 26,
+      "sender": 3,
+      "index": 9,
+      "name": "Carol",
+      "text": "Carol 26",
+      "signature": 14,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 27,
+      "sender": 1,
+      "index": 8,
+      "name": "Alice",
+      "text": "Alice 27"
+     },
+     {
+      "kind": "player_chat",
+      "global": 28,
+      "sender": 1,
+      "index": 9,
+      "name": "Alice",
+      "text": "Alice 28",
+      "signature": 15,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 29,
+      "sender": 2,
+      "index": 9,
+      "name": "Bob",
+      "text": "Bob 29"
+     },
+     {
+      "kind": "player_chat",
+      "global": 30,
+      "sender": 2,
+      "index": 10,
+      "name": "Bob",
+      "text": "Bob 30",
+      "signature": 16,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 31,
+      "sender": 3,
+      "index": 10,
+      "name": "Carol",
+      "text": "Carol 31"
+     },
+     {
+      "kind": "player_chat",
+      "global": 32,
+      "sender": 3,
+      "index": 11,
+      "name": "Carol",
+      "text": "Carol 32",
+      "signature": 17,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 33,
+      "sender": 1,
+      "index": 10,
+      "name": "Alice",
+      "text": "Alice 33"
+     },
+     {
+      "kind": "player_chat",
+      "global": 34,
+      "sender": 1,
+      "index": 11,
+      "name": "Alice",
+      "text": "Alice 34",
+      "signature": 18,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 35,
+      "sender": 2,
+      "index": 11,
+      "name": "Bob",
+      "text": "Bob 35"
+     },
+     {
+      "kind": "player_chat",
+      "global": 36,
+      "sender": 2,
+      "index": 12,
+      "name": "Bob",
+      "text": "Bob 36",
+      "signature": 19,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 37,
+      "sender": 3,
+      "index": 12,
+      "name": "Carol",
+      "text": "Carol 37"
+     },
+     {
+      "kind": "player_chat",
+      "global": 38,
+      "sender": 3,
+      "index": 13,
+      "name": "Carol",
+      "text": "Carol 38",
+      "signature": 20,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 39,
+      "sender": 1,
+      "index": 12,
+      "name": "Alice",
+      "text": "Alice 39"
+     },
+     {
+      "kind": "player_chat",
+      "global": 40,
+      "sender": 1,
+      "index": 13,
+      "name": "Alice",
+      "text": "Alice 40",
+      "signature": 21,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 41,
+      "sender": 2,
+      "index": 13,
+      "name": "Bob",
+      "text": "Bob 41"
+     },
+     {
+      "kind": "player_chat",
+      "global": 42,
+      "sender": 2,
+      "index": 14,
+      "name": "Bob",
+      "text": "Bob 42",
+      "signature": 22,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 43,
+      "sender": 3,
+      "index": 14,
+      "name": "Carol",
+      "text": "Carol 43"
+     },
+     {
+      "kind": "player_chat",
+      "global": 44,
+      "sender": 3,
+      "index": 15,
+      "name": "Carol",
+      "text": "Carol 44",
+      "signature": 23,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 45,
+      "sender": 1,
+      "index": 14,
+      "name": "Alice",
+      "text": "Alice 45"
+     },
+     {
+      "kind": "player_chat",
+      "global": 46,
+      "sender": 1,
+      "index": 15,
+      "name": "Alice",
+      "text": "Alice 46",
+      "signature": 24,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 47,
+      "sender": 2,
+      "index": 15,
+      "name": "Bob",
+      "text": "Bob 47"
+     },
+     {
+      "kind": "player_chat",
+      "global": 48,
+      "sender": 2,
+      "index": 16,
+      "name": "Bob",
+      "text": "Bob 48",
+      "signature": 25,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 49,
+      "sender": 3,
+      "index": 16,
+      "name": "Carol",
+      "text": "Carol 49"
+     },
+     {
+      "kind": "player_chat",
+      "global": 50,
+      "sender": 3,
+      "index": 17,
+      "name": "Carol",
+      "text": "Carol 50",
+      "signature": 26,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 51,
+      "sender": 1,
+      "index": 16,
+      "name": "Alice",
+      "text": "Alice 51"
+     },
+     {
+      "kind": "player_chat",
+      "global": 52,
+      "sender": 1,
+      "index": 17,
+      "name": "Alice",
+      "text": "Alice 52",
+      "signature": 27,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 53,
+      "sender": 2,
+      "index": 17,
+      "name": "Bob",
+      "text": "Bob 53"
+     },
+     {
+      "kind": "player_chat",
+      "global": 54,
+      "sender": 2,
+      "index": 18,
+      "name": "Bob",
+      "text": "Bob 54",
+      "signature": 28,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 55,
+      "sender": 3,
+      "index": 18,
+      "name": "Carol",
+      "text": "Carol 55"
+     },
+     {
+      "kind": "player_chat",
+      "global": 56,
+      "sender": 3,
+      "index": 19,
+      "name": "Carol",
+      "text": "Carol 56",
+      "signature": 29,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 57,
+      "sender": 1,
+      "index": 18,
+      "name": "Alice",
+      "text": "Alice 57"
+     },
+     {
+      "kind": "player_chat",
+      "global": 58,
+      "sender": 1,
+      "index": 19,
+      "name": "Alice",
+      "text": "Alice 58",
+      "signature": 30,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 59,
+      "sender": 2,
+      "index": 19,
+      "name": "Bob",
+      "text": "Bob 59"
+     },
+     {
+      "kind": "player_chat",
+      "global": 60,
+      "sender": 2,
+      "index": 20,
+      "name": "Bob",
+      "text": "Bob 60",
+      "signature": 31,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 61,
+      "sender": 3,
+      "index": 20,
+      "name": "Carol",
+      "text": "Carol 61"
+     },
+     {
+      "kind": "player_chat",
+      "global": 62,
+      "sender": 3,
+      "index": 21,
+      "name": "Carol",
+      "text": "Carol 62",
+      "signature": 32,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 63,
+      "sender": 1,
+      "index": 20,
+      "name": "Alice",
+      "text": "Alice 63"
+     },
+     {
+      "kind": "player_chat",
+      "global": 64,
+      "sender": 1,
+      "index": 21,
+      "name": "Alice",
+      "text": "Alice 64",
+      "signature": 33,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 65,
+      "sender": 2,
+      "index": 21,
+      "name": "Bob",
+      "text": "Bob 65"
+     },
+     {
+      "kind": "player_chat",
+      "global": 66,
+      "sender": 2,
+      "index": 22,
+      "name": "Bob",
+      "text": "Bob 66",
+      "signature": 34,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 67,
+      "sender": 3,
+      "index": 22,
+      "name": "Carol",
+      "text": "Carol 67"
+     },
+     {
+      "kind": "player_chat",
+      "global": 68,
+      "sender": 3,
+      "index": 23,
+      "name": "Carol",
+      "text": "Carol 68",
+      "signature": 35,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 69,
+      "sender": 1,
+      "index": 22,
+      "name": "Alice",
+      "text": "Alice 69"
+     },
+     {
+      "kind": "player_chat",
+      "global": 70,
+      "sender": 1,
+      "index": 23,
+      "name": "Alice",
+      "text": "Alice 70",
+      "signature": 36,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 71,
+      "sender": 2,
+      "index": 23,
+      "name": "Bob",
+      "text": "Bob 71"
+     },
+     {
+      "kind": "player_chat",
+      "global": 72,
+      "sender": 2,
+      "index": 24,
+      "name": "Bob",
+      "text": "Bob 72",
+      "signature": 37,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 73,
+      "sender": 3,
+      "index": 24,
+      "name": "Carol",
+      "text": "Carol 73"
+     },
+     {
+      "kind": "player_chat",
+      "global": 74,
+      "sender": 3,
+      "index": 25,
+      "name": "Carol",
+      "text": "Carol 74",
+      "signature": 38,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 75,
+      "sender": 1,
+      "index": 24,
+      "name": "Alice",
+      "text": "Alice 75"
+     },
+     {
+      "kind": "player_chat",
+      "global": 76,
+      "sender": 1,
+      "index": 25,
+      "name": "Alice",
+      "text": "Alice 76",
+      "signature": 39,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 77,
+      "sender": 2,
+      "index": 25,
+      "name": "Bob",
+      "text": "Bob 77"
+     },
+     {
+      "kind": "player_chat",
+      "global": 78,
+      "sender": 2,
+      "index": 26,
+      "name": "Bob",
+      "text": "Bob 78",
+      "signature": 40,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 79,
+      "sender": 3,
+      "index": 26,
+      "name": "Carol",
+      "text": "Carol 79"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 80,
+      "sender": 3,
+      "index": 27,
+      "name": "Carol",
+      "text": "Carol 80",
+      "signature": 41,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 81,
+      "sender": 1,
+      "index": 26,
+      "name": "Alice",
+      "text": "Alice 81",
+      "signature": 42,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 82,
+      "sender": 2,
+      "index": 27,
+      "name": "Bob",
+      "text": "Bob 82",
+      "signature": 43,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 83,
+      "sender": 3,
+      "index": 28,
+      "name": "Carol",
+      "text": "Carol 83",
+      "signature": 44,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 84,
+      "sender": 1,
+      "index": 27,
+      "name": "Alice",
+      "text": "Alice 84",
+      "signature": 45,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 85,
+      "sender": 2,
+      "index": 28,
+      "name": "Bob",
+      "text": "Bob 85",
+      "signature": 46,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 86,
+      "sender": 3,
+      "index": 29,
+      "name": "Carol",
+      "text": "Carol 86",
+      "signature": 47,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 87,
+      "sender": 1,
+      "index": 28,
+      "name": "Alice",
+      "text": "Alice 87",
+      "signature": 48,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 88,
+      "sender": 2,
+      "index": 29,
+      "name": "Bob",
+      "text": "Bob 88",
+      "signature": 49,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 89,
+      "sender": 3,
+      "index": 30,
+      "name": "Carol",
+      "text": "Carol 89",
+      "signature": 50,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 90,
+      "sender": 1,
+      "index": 29,
+      "name": "Alice",
+      "text": "Alice 90",
+      "signature": 51,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 91,
+      "sender": 2,
+      "index": 30,
+      "name": "Bob",
+      "text": "Bob 91",
+      "signature": 52,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 92,
+      "sender": 3,
+      "index": 31,
+      "name": "Carol",
+      "text": "Carol 92",
+      "signature": 53,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 93,
+      "sender": 1,
+      "index": 30,
+      "name": "Alice",
+      "text": "Alice 93",
+      "signature": 54,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 94,
+      "sender": 2,
+      "index": 31,
+      "name": "Bob",
+      "text": "Bob 94",
+      "signature": 55,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 95,
+      "sender": 3,
+      "index": 32,
+      "name": "Carol",
+      "text": "Carol 95",
+      "signature": 56,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 96,
+      "sender": 1,
+      "index": 31,
+      "name": "Alice",
+      "text": "Alice 96",
+      "signature": 57,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 97,
+      "sender": 2,
+      "index": 32,
+      "name": "Bob",
+      "text": "Bob 97",
+      "signature": 58,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 98,
+      "sender": 3,
+      "index": 33,
+      "name": "Carol",
+      "text": "Carol 98",
+      "signature": 59,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 99,
+      "sender": 1,
+      "index": 32,
+      "name": "Alice",
+      "text": "Alice 99",
+      "signature": 60,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 100,
+      "sender": 2,
+      "index": 33,
+      "name": "Bob",
+      "text": "Bob 100",
+      "signature": 61,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 101,
+      "sender": 3,
+      "index": 34,
+      "name": "Carol",
+      "text": "Carol 101",
+      "signature": 62,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 102,
+      "sender": 1,
+      "index": 33,
+      "name": "Alice",
+      "text": "Alice 102",
+      "signature": 63,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 103,
+      "sender": 2,
+      "index": 34,
+      "name": "Bob",
+      "text": "Bob 103",
+      "signature": 64,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 104,
+      "sender": 3,
+      "index": 35,
+      "name": "Carol",
+      "text": "Carol 104",
+      "signature": 65,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 105,
+      "sender": 1,
+      "index": 34,
+      "name": "Alice",
+      "text": "Alice 105",
+      "signature": 66,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 106,
+      "sender": 2,
+      "index": 35,
+      "name": "Bob",
+      "text": "Bob 106",
+      "signature": 67,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 107,
+      "sender": 3,
+      "index": 36,
+      "name": "Carol",
+      "text": "Carol 107",
+      "signature": 68,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 108,
+      "sender": 1,
+      "index": 35,
+      "name": "Alice",
+      "text": "Alice 108",
+      "signature": 69,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 109,
+      "sender": 2,
+      "index": 36,
+      "name": "Bob",
+      "text": "Bob 109",
+      "signature": 70,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 60,
+    "do": "say",
+    "text": "line 0"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_25",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 7",
+      "signature": 8,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 9,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 9,
+      "sender": 2,
+      "index": 3,
+      "name": "Bob",
+      "text": "Bob 9",
+      "signature": 10,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 10,
+      "sender": 3,
+      "index": 3,
+      "name": "Carol",
+      "text": "Carol 10",
+      "signature": 11,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 11,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 11",
+      "signature": 12,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 12,
+      "sender": 2,
+      "index": 4,
+      "name": "Bob",
+      "text": "Bob 12",
+      "signature": 13,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 13,
+      "sender": 3,
+      "index": 4,
+      "name": "Carol",
+      "text": "Carol 13",
+      "signature": 14,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 14,
+      "sender": 1,
+      "index": 4,
+      "name": "Alice",
+      "text": "Alice 14",
+      "signature": 15,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 15,
+      "sender": 2,
+      "index": 5,
+      "name": "Bob",
+      "text": "Bob 15",
+      "signature": 16,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 16,
+      "sender": 3,
+      "index": 5,
+      "name": "Carol",
+      "text": "Carol 16",
+      "signature": 17,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 17,
+      "sender": 1,
+      "index": 5,
+      "name": "Alice",
+      "text": "Alice 17",
+      "signature": 18,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 18,
+      "sender": 2,
+      "index": 6,
+      "name": "Bob",
+      "text": "Bob 18",
+      "signature": 19,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 19,
+      "sender": 3,
+      "index": 6,
+      "name": "Carol",
+      "text": "Carol 19",
+      "signature": 20,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 20,
+      "sender": 1,
+      "index": 6,
+      "name": "Alice",
+      "text": "Alice 20",
+      "signature": 21,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 21,
+      "sender": 2,
+      "index": 7,
+      "name": "Bob",
+      "text": "Bob 21",
+      "signature": 22,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 22,
+      "sender": 3,
+      "index": 7,
+      "name": "Carol",
+      "text": "Carol 22",
+      "signature": 23,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 23,
+      "sender": 1,
+      "index": 7,
+      "name": "Alice",
+      "text": "Alice 23",
+      "signature": 24,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 24,
+      "sender": 2,
+      "index": 8,
+      "name": "Bob",
+      "text": "Bob 24",
+      "signature": 25,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_seen",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 3
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 22,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 42,
+    "do": "say",
+    "text": "line 1"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 2"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_unseen",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 3
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_last",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 5
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_same_moment",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 2
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 5
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_by_place",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": {
+       "id": 0
+      }
+     },
+     {
+      "kind": "delete_chat",
+      "signature": {
+       "id": 3
+      }
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_all",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 1
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 2
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 3
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_delete_and_count",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 7",
+      "signature": 8,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 9,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 9,
+      "sender": 2,
+      "index": 3,
+      "name": "Bob",
+      "text": "Bob 9",
+      "signature": 10,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 10,
+      "sender": 3,
+      "index": 3,
+      "name": "Carol",
+      "text": "Carol 10",
+      "signature": 11,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 11,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 11",
+      "signature": 12,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 12,
+      "sender": 2,
+      "index": 4,
+      "name": "Bob",
+      "text": "Bob 12",
+      "signature": 13,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 13,
+      "sender": 3,
+      "index": 4,
+      "name": "Carol",
+      "text": "Carol 13",
+      "signature": 14,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 14,
+      "sender": 1,
+      "index": 4,
+      "name": "Alice",
+      "text": "Alice 14",
+      "signature": 15,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 15,
+      "sender": 2,
+      "index": 5,
+      "name": "Bob",
+      "text": "Bob 15",
+      "signature": 16,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 16,
+      "sender": 3,
+      "index": 5,
+      "name": "Carol",
+      "text": "Carol 16",
+      "signature": 17,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 17,
+      "sender": 1,
+      "index": 5,
+      "name": "Alice",
+      "text": "Alice 17",
+      "signature": 18,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 18,
+      "sender": 2,
+      "index": 6,
+      "name": "Bob",
+      "text": "Bob 18",
+      "signature": 19,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 19,
+      "sender": 3,
+      "index": 6,
+      "name": "Carol",
+      "text": "Carol 19",
+      "signature": 20,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 20,
+      "sender": 1,
+      "index": 6,
+      "name": "Alice",
+      "text": "Alice 20",
+      "signature": 21,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 21,
+      "sender": 2,
+      "index": 7,
+      "name": "Bob",
+      "text": "Bob 21",
+      "signature": 22,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 22,
+      "sender": 3,
+      "index": 7,
+      "name": "Carol",
+      "text": "Carol 22",
+      "signature": 23,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 23,
+      "sender": 1,
+      "index": 7,
+      "name": "Alice",
+      "text": "Alice 23",
+      "signature": 24,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 24,
+      "sender": 2,
+      "index": 8,
+      "name": "Bob",
+      "text": "Bob 24",
+      "signature": 25,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 25,
+      "sender": 3,
+      "index": 8,
+      "name": "Carol",
+      "text": "Carol 25",
+      "signature": 26,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 26,
+      "sender": 1,
+      "index": 8,
+      "name": "Alice",
+      "text": "Alice 26",
+      "signature": 27,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 27,
+      "sender": 2,
+      "index": 9,
+      "name": "Bob",
+      "text": "Bob 27",
+      "signature": 28,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 28,
+      "sender": 3,
+      "index": 9,
+      "name": "Carol",
+      "text": "Carol 28",
+      "signature": 29,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 29,
+      "sender": 1,
+      "index": 9,
+      "name": "Alice",
+      "text": "Alice 29",
+      "signature": 30,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 30,
+      "sender": 2,
+      "index": 10,
+      "name": "Bob",
+      "text": "Bob 30",
+      "signature": 31,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 31,
+      "sender": 3,
+      "index": 10,
+      "name": "Carol",
+      "text": "Carol 31",
+      "signature": 32,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 32,
+      "sender": 1,
+      "index": 10,
+      "name": "Alice",
+      "text": "Alice 32",
+      "signature": 33,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 33,
+      "sender": 2,
+      "index": 11,
+      "name": "Bob",
+      "text": "Bob 33",
+      "signature": 34,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 34,
+      "sender": 3,
+      "index": 11,
+      "name": "Carol",
+      "text": "Carol 34",
+      "signature": 35,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 35,
+      "sender": 1,
+      "index": 11,
+      "name": "Alice",
+      "text": "Alice 35",
+      "signature": 36,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 36,
+      "sender": 2,
+      "index": 12,
+      "name": "Bob",
+      "text": "Bob 36",
+      "signature": 37,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 37,
+      "sender": 3,
+      "index": 12,
+      "name": "Carol",
+      "text": "Carol 37",
+      "signature": 38,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 38,
+      "sender": 1,
+      "index": 12,
+      "name": "Alice",
+      "text": "Alice 38",
+      "signature": 39,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 39,
+      "sender": 2,
+      "index": 13,
+      "name": "Bob",
+      "text": "Bob 39",
+      "signature": 40,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 40,
+      "sender": 3,
+      "index": 13,
+      "name": "Carol",
+      "text": "Carol 40",
+      "signature": 41,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 41,
+      "sender": 1,
+      "index": 13,
+      "name": "Alice",
+      "text": "Alice 41",
+      "signature": 42,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 42,
+      "sender": 2,
+      "index": 14,
+      "name": "Bob",
+      "text": "Bob 42",
+      "signature": 43,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 43,
+      "sender": 3,
+      "index": 14,
+      "name": "Carol",
+      "text": "Carol 43",
+      "signature": 44,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 44,
+      "sender": 1,
+      "index": 14,
+      "name": "Alice",
+      "text": "Alice 44",
+      "signature": 45,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 45,
+      "sender": 2,
+      "index": 15,
+      "name": "Bob",
+      "text": "Bob 45",
+      "signature": 46,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 46,
+      "sender": 3,
+      "index": 15,
+      "name": "Carol",
+      "text": "Carol 46",
+      "signature": 47,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 47,
+      "sender": 1,
+      "index": 15,
+      "name": "Alice",
+      "text": "Alice 47",
+      "signature": 48,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 48,
+      "sender": 2,
+      "index": 16,
+      "name": "Bob",
+      "text": "Bob 48",
+      "signature": 49,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 49,
+      "sender": 3,
+      "index": 16,
+      "name": "Carol",
+      "text": "Carol 49",
+      "signature": 50,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 50,
+      "sender": 1,
+      "index": 16,
+      "name": "Alice",
+      "text": "Alice 50",
+      "signature": 51,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 51,
+      "sender": 2,
+      "index": 17,
+      "name": "Bob",
+      "text": "Bob 51",
+      "signature": 52,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 52,
+      "sender": 3,
+      "index": 17,
+      "name": "Carol",
+      "text": "Carol 52",
+      "signature": 53,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 53,
+      "sender": 1,
+      "index": 17,
+      "name": "Alice",
+      "text": "Alice 53",
+      "signature": 54,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 54,
+      "sender": 2,
+      "index": 18,
+      "name": "Bob",
+      "text": "Bob 54",
+      "signature": 55,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 55,
+      "sender": 3,
+      "index": 18,
+      "name": "Carol",
+      "text": "Carol 55",
+      "signature": 56,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 56,
+      "sender": 1,
+      "index": 18,
+      "name": "Alice",
+      "text": "Alice 56",
+      "signature": 57,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 57,
+      "sender": 2,
+      "index": 19,
+      "name": "Bob",
+      "text": "Bob 57",
+      "signature": 58,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 58,
+      "sender": 3,
+      "index": 19,
+      "name": "Carol",
+      "text": "Carol 58",
+      "signature": 59,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 59,
+      "sender": 1,
+      "index": 19,
+      "name": "Alice",
+      "text": "Alice 59",
+      "signature": 60,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 45
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 46
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 47
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 48
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 49
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 50
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 51
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 52
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 53
+     },
+     {
+      "kind": "delete_chat",
+      "signature": 54
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 60,
+      "sender": 2,
+      "index": 20,
+      "name": "Bob",
+      "text": "Bob 60",
+      "signature": 61,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 61,
+      "sender": 3,
+      "index": 20,
+      "name": "Carol",
+      "text": "Carol 61",
+      "signature": 62,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 62,
+      "sender": 1,
+      "index": 20,
+      "name": "Alice",
+      "text": "Alice 62",
+      "signature": 63,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 63,
+      "sender": 2,
+      "index": 21,
+      "name": "Bob",
+      "text": "Bob 63",
+      "signature": 64,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 64,
+      "sender": 3,
+      "index": 21,
+      "name": "Carol",
+      "text": "Carol 64",
+      "signature": 65,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 65,
+      "sender": 1,
+      "index": 21,
+      "name": "Alice",
+      "text": "Alice 65",
+      "signature": 66,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 66,
+      "sender": 2,
+      "index": 22,
+      "name": "Bob",
+      "text": "Bob 66",
+      "signature": 67,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 67,
+      "sender": 3,
+      "index": 22,
+      "name": "Carol",
+      "text": "Carol 67",
+      "signature": 68,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 68,
+      "sender": 1,
+      "index": 22,
+      "name": "Alice",
+      "text": "Alice 68",
+      "signature": 69,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 69,
+      "sender": 2,
+      "index": 23,
+      "name": "Bob",
+      "text": "Bob 69",
+      "signature": 70,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 50,
+    "do": "say",
+    "text": "line 0"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_seen_lists",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now",
+      "seen": [
+       1,
+       2
+      ],
+      "previous": [
+       {
+        "id": 1
+       },
+       {
+        "id": 0
+       }
+      ]
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now",
+      "seen": [
+       3
+      ],
+      "previous": [
+       {
+        "id": 0
+       }
+      ]
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now",
+      "seen": [
+       1,
+       4
+      ],
+      "previous": [
+       1,
+       4
+      ]
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": {
+       "id": 0
+      }
+     },
+     {
+      "kind": "delete_chat",
+      "signature": {
+       "id": 2
+      }
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_wrong_seen_list",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now",
+      "seen": [
+       1
+      ],
+      "previous": [
+       2
+      ]
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_bad",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 99,
+      "signed": false,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_old",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "old"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_ahead",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now",
+      "later": 600000
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_back_in_time",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now",
+      "later": -60000
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_index_gap",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 1,
+      "index": 4,
+      "name": "Alice",
+      "text": "Alice 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 1,
+      "index": 5,
+      "name": "Alice",
+      "text": "Alice 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_then_unsigned",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 1"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 2",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 3",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 4",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_filtered",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now",
+      "filter": 1
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now",
+      "filter": 1
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_same_again",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 2",
+      "signature": 2,
+      "signed": false,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 3",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_session_changes",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_info",
+      "players": [
+       {
+        "sender": 1,
+        "name": "Alice",
+        "session": 6,
+        "which": 0
+       }
+      ]
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 6",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 2"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_session_changes_old_index",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_info",
+      "players": [
+       {
+        "sender": 1,
+        "name": "Alice",
+        "session": 6,
+        "which": 0
+       }
+      ]
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_sender_leaves",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "raw",
+      "id": 67,
+      "hex": "01010102030405060708090a0b0c0d0e0f"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 1
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 2"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "signed_key_expires",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_info",
+      "players": [
+       {
+        "sender": 2,
+        "name": "Bob",
+        "session": 5,
+        "which": 1,
+        "expires": -1000
+       }
+      ]
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": false,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "enforced_signed_turns",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 7,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 7",
+      "signature": 8,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 3,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 9,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 9,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 9",
+      "signature": 10,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 10,
+      "sender": 2,
+      "index": 3,
+      "name": "Bob",
+      "text": "Bob 10",
+      "signature": 11,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": true,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "enforced_signed_delete_unseen",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 1",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "delete_chat",
+      "signature": 3
+     }
+    ]
+   },
+   {
+    "at": 2500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 5",
+      "signature": 6,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 40,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 64,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": true,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "enforced_signed_bad",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1",
+      "signature": 99,
+      "signed": false,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": true,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ },
+ {
+  "name": "enforced_signed_mixed",
+  "stage": "play",
+  "track": true,
+  "end": 4500,
+  "end_ticks": 490,
+  "script": [
+   {
+    "at": 500,
+    "kind": "player_info",
+    "players": [
+     {
+      "sender": 1,
+      "name": "Alice",
+      "session": 5,
+      "which": 0
+     },
+     {
+      "sender": 2,
+      "name": "Bob",
+      "session": 5,
+      "which": 1
+     },
+     {
+      "sender": 3,
+      "name": "Carol",
+      "session": 5,
+      "which": 2
+     }
+    ]
+   },
+   {
+    "at": 700,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 0,
+      "sender": 1,
+      "index": 0,
+      "name": "Alice",
+      "text": "Alice 0",
+      "signature": 1,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "raw",
+      "id": 119,
+      "hex": "08000673797374656d00"
+     },
+     {
+      "kind": "player_chat",
+      "global": 1,
+      "sender": 2,
+      "index": 0,
+      "name": "Bob",
+      "text": "Bob 1"
+     },
+     {
+      "kind": "player_chat",
+      "global": 2,
+      "sender": 3,
+      "index": 0,
+      "name": "Carol",
+      "text": "Carol 2",
+      "signature": 2,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "raw",
+      "id": 33,
+      "hex": "08000964697367756973656401080005537465766500"
+     },
+     {
+      "kind": "player_chat",
+      "global": 3,
+      "sender": 2,
+      "index": 1,
+      "name": "Bob",
+      "text": "Bob 3"
+     },
+     {
+      "kind": "player_chat",
+      "global": 4,
+      "sender": 1,
+      "index": 1,
+      "name": "Alice",
+      "text": "Alice 4"
+     },
+     {
+      "kind": "player_chat",
+      "global": 5,
+      "sender": 3,
+      "index": 1,
+      "name": "Carol",
+      "text": "Carol 5",
+      "signature": 3,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   },
+   {
+    "at": 1500,
+    "kind": "many",
+    "events": [
+     {
+      "kind": "player_chat",
+      "global": 6,
+      "sender": 2,
+      "index": 2,
+      "name": "Bob",
+      "text": "Bob 6",
+      "signature": 4,
+      "signed": true,
+      "time": "now"
+     },
+     {
+      "kind": "player_chat",
+      "global": 7,
+      "sender": 3,
+      "index": 2,
+      "name": "Carol",
+      "text": "Carol 7"
+     },
+     {
+      "kind": "player_chat",
+      "global": 8,
+      "sender": 1,
+      "index": 2,
+      "name": "Alice",
+      "text": "Alice 8",
+      "signature": 5,
+      "signed": true,
+      "time": "now"
+     }
+    ]
+   }
+  ],
+  "steps": [
+   {
+    "tick": 24,
+    "do": "say",
+    "text": "line 0"
+   },
+   {
+    "tick": 44,
+    "do": "say",
+    "text": "line 1"
+   }
+  ],
+  "enforce": true,
+  "floor": true,
+  "chunks": [
+   [
+    -1,
+    -1
+   ],
+   [
+    -1,
+    0
+   ],
+   [
+    -1,
+    1
+   ],
+   [
+    0,
+    -1
+   ],
+   [
+    0,
+    0
+   ],
+   [
+    0,
+    1
+   ],
+   [
+    1,
+    -1
+   ],
+   [
+    1,
+    0
+   ],
+   [
+    1,
+    1
+   ]
+  ]
+ }
+]

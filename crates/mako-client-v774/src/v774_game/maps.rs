@@ -183,12 +183,15 @@ impl MapEntry {
         }
     }
 
-    /// The picture with its markers on it, as the cartography table shows it. `markers` are
-    /// the decoration sprites by type.
+    /// The picture with its markers on it, as the cartography table shows it: those a map in a
+    /// frame has too (oracle run 52161339143). `markers` are the decoration sprites by type.
     pub fn preview(&self, markers: &[Option<Image>]) -> Image {
         let mut picture = self.image();
         for icon in &self.icons {
-            let Some(Some(sprite)) = markers.get(usize::from(icon.kind)) else {
+            let Some(Some(sprite)) = markers
+                .get(usize::from(icon.kind))
+                .filter(|_| shown_in_frames(icon.kind))
+            else {
                 continue;
             };
             stamp(&mut picture, sprite, icon);
@@ -222,8 +225,8 @@ fn stamp(picture: &mut Image, sprite: &Image, icon: &Icon) {
     for y in span(centre.1) {
         for x in span(centre.0) {
             let (dx, dy) = (x as f32 + 0.5 - centre.0, y as f32 + 0.5 - centre.1);
-            let u = dx * cos + dy * sin + side / 2.0;
-            let v = dy * cos - dx * sin + side / 2.0;
+            let u = dx * cos + dy * sin + side / 2.0 + 0.5;
+            let v = side / 2.0 + 0.5 - (dy * cos - dx * sin);
             if !(0.0..side).contains(&u) || !(0.0..side).contains(&v) {
                 continue;
             }
@@ -564,12 +567,15 @@ impl MapDraw {
                 (row + 1.0) * side / sheet,
             ];
             self.quads.push(MobQuad {
-                corners: [at(-4.0, 4.0), at(4.0, 4.0), at(4.0, -4.0), at(-4.0, -4.0)],
+                // The sprites hang upside down, their middle half a map pixel left of and below
+                // the marker's place: fitted to 32 markers in all turns on the real client's held
+                // map (oracle run 52158072439).
+                corners: [at(-4.5, 3.5), at(3.5, 3.5), at(3.5, -4.5), at(-4.5, -4.5)],
                 uvs: [
-                    [uv[0], uv[1]],
-                    [uv[2], uv[1]],
-                    [uv[2], uv[3]],
                     [uv[0], uv[3]],
+                    [uv[2], uv[3]],
+                    [uv[2], uv[1]],
+                    [uv[0], uv[1]],
                 ],
                 normal,
                 part: "map_icon",
@@ -712,6 +718,11 @@ mod tests {
         let mut mesh = EntityMeshV774::default();
         draw.draw(&store, 1, place(Mount::Held), &mut mesh, &mut |_| None);
         assert_eq!(mesh.quad_count(), 3);
+        // Turned a quarter: the sprite's foot, on top at no turn, points right.
+        let marker = &draw.quads[0];
+        let spot = |i: usize| marker.corners[i];
+        assert!(marker.uvs[0][1] > marker.uvs[3][1]);
+        assert!(spot(0).x > spot(3).x && (spot(0).y - spot(3).y).abs() < 1e-5);
         // The picture is uploaded once, and again only after a change.
         assert!(draw.drain_uploads().count() >= 2);
         draw.begin_frame();
@@ -754,26 +765,31 @@ mod tests {
             map_id: 1,
             scale: 0,
             locked: false,
-            icons: Some(vec![MapIcon {
-                kind: 4,
-                x: 20,
-                z: -20,
-                direction: 0,
-                name: None,
-            }]),
+            icons: Some(
+                [(4, 20, -20), (0, -60, -60)]
+                    .map(|(kind, x, z)| MapIcon {
+                        kind,
+                        x,
+                        z,
+                        direction: 0,
+                        name: None,
+                    })
+                    .to_vec(),
+            ),
             patch: None,
         });
+        // The upper half of the sprite is red.
         let sprite = Image {
             width: 8,
             height: 8,
-            rgba: [1, 2, 3, 255].repeat(64),
+            rgba: [[200, 0, 0, 255].repeat(32), [0, 0, 200, 255].repeat(32)].concat(),
         };
-        let mut markers = vec![None; DECORATIONS.len()];
-        markers[4] = Some(sprite);
+        let markers = vec![Some(sprite); DECORATIONS.len()];
         let picture = store.get(1).unwrap().preview(&markers);
-        let at = |x: usize, y: usize| picture.rgba[(y * MAP_SIZE + x) * 4 + 3];
-        // Centred on (74, 54), 8 pixels wide.
-        assert_eq!((at(70, 50), at(77, 57)), (255, 255));
-        assert_eq!((at(69, 54), at(78, 54)), (0, 0));
+        let at = |x: usize, y: usize| &picture.rgba[(y * MAP_SIZE + x) * 4..][..4];
+        assert_eq!(at(69, 51), [0, 0, 200, 255]);
+        assert_eq!(at(76, 58), [200, 0, 0, 255]);
+        assert_eq!((at(68, 54)[3], at(77, 54)[3]), (0, 0));
+        assert_eq!(at(34, 34)[3], 0, "the own arrow is only on a held map");
     }
 }

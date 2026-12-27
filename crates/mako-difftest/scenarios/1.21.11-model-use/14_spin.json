@@ -1,0 +1,107 @@
+{
+ "name": "14_spin",
+ "record_model": true,
+ "harness_gamma": 0.5,
+ "harness_tick_clock": true,
+ "harness_view_distance": 16,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 12.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -14,
+    3,
+    -8
+   ],
+   "to": [
+    14,
+    3,
+    20
+   ],
+   "state": "minecraft:white_concrete"
+  },
+  {
+   "from": [
+    -14,
+    4,
+    14
+   ],
+   "to": [
+    14,
+    14,
+    14
+   ],
+   "state": "minecraft:light_blue_concrete"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "kill @e[type=!minecraft:player]",
+    "time set 6000",
+    "clear @p"
+   ]
+  },
+  {
+   "tick": 4,
+   "commands": [
+    "summon minecraft:mannequin -4 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,0f],Tags:[\"s\"],hide_description:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}",
+    "summon minecraft:mannequin -2 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[110f,0f],Tags:[\"s\"],hide_description:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}",
+    "summon minecraft:mannequin 0 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[20f,0f],Tags:[\"s\"],hide_description:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}",
+    "summon minecraft:mannequin 2 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[200f,-40f],Tags:[\"s\"],hide_description:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}",
+    "summon minecraft:mannequin 4 4 5 {NoAI:1b,Silent:1b,Invulnerable:1b,PersistenceRequired:1b,NoGravity:1b,Rotation:[110f,40f],Tags:[\"s\"],hide_description:1b,equipment:{mainhand:{id:\"minecraft:trident\",count:1}}}"
+   ]
+  },
+  {
+   "tick": 14,
+   "entity_data": [
+    {
+     "tag": "s",
+     "index": 8,
+     "value": "4"
+    }
+   ]
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 18,
+   "keys": "",
+   "screenshot": "a"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "b"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "c"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "d"
+  },
+  {
+   "ticks": 1,
+   "keys": "",
+   "screenshot": "e"
+  },
+  {
+   "ticks": 4,
+   "keys": "",
+   "screenshot": "f"
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]"
+ ]
+}

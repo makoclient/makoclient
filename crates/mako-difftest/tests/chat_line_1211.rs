@@ -8,13 +8,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use mako_client_v774::v774_chat::{ChatLook, ChatOverlay, Send};
+use mako_client_v774::v774_chat::{ChatLook, ChatOverlay, ClickOutcome, Doubt, Send};
 use mako_protocol::Packet;
 use mako_protocol::codec::read_var_int;
 use mako_protocol::v774::configuration::clientbound::UpdateTags;
 use mako_protocol::v774::configuration::{Registry, RegistryEntry};
 use mako_protocol::v774::hud::clientbound::CommandCompletions;
+use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::play::clientbound::Commands;
+use mako_render::Ui;
 use mako_world_v774::{BlockRegistry, RegistryLookups};
 use serde_json::{Map, Value, json};
 use winit::keyboard::KeyCode;
@@ -25,7 +27,7 @@ const SET: &str = "1.21.11-chat-line";
 /// Rows of a list that reaches the middle of the window.
 const LONG_LIST: usize = 10;
 /// The lines whose usage or error still points somewhere else than the real client's.
-const KNOWN_WRONG_LINES: usize = 90;
+const KNOWN_WRONG_LINES: &str = include_str!("chat_line_1211_wrong.txt");
 
 fn folder(kind: &str, set: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(kind).join(set)
@@ -173,6 +175,32 @@ fn place(line: &str) -> &str {
     line.find(" at position ").map_or(line, |at| &line[at..])
 }
 
+/// Whether a line above the box is an error. A usage starts with a place for an argument.
+fn is_error(line: &str) -> bool {
+    !line.starts_with(['<', '[', '('])
+}
+
+/// Clicks a chat line that runs this command.
+fn click_command(chat: &mut ChatOverlay, ui: &mut Ui, command: &str) -> ClickOutcome {
+    const WINDOW: (u32, u32) = (854, 480);
+    const NEWEST_LINE: (f32, f32) = (8.5, 195.5);
+    let text = |text: &str| Nbt::String(text.into());
+    let event = Nbt::Compound(vec![
+        ("action".into(), text("run_command")),
+        ("command".into(), text(command)),
+    ]);
+    let message = Nbt::Compound(vec![
+        ("text".into(), text("click")),
+        ("click_event".into(), event),
+    ]);
+    let now = Instant::now();
+    chat.clear_messages();
+    chat.system(&message, false, now);
+    ui.begin(WINDOW.0, WINDOW.1, 2.0);
+    chat.draw(ui, now, NEWEST_LINE);
+    chat.press(NEWEST_LINE, false)
+}
+
 #[test]
 fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
     let names = read(&folder("traces", SET).join("command-names.json"))?;
@@ -180,7 +208,9 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
     let blocks = blocks(&names)?;
     let (mut offered, mut asked) = (0, 0);
     let mut failures = Vec::new();
-    let mut wrong_lines = Vec::new();
+    let mut drawn = Ui::new();
+    let (mut wrong_lines, mut wrong_keys) = (Vec::new(), Vec::new());
+    let (mut unasked, mut other_reason, mut needless) = (Vec::new(), Vec::new(), Vec::new());
     let mut files: Vec<PathBuf> = fs::read_dir(folder("scenarios", SET))?
         .map(|entry| Ok(entry?.path()))
         .collect::<Result<_>>()?;
@@ -200,6 +230,10 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
         // Our numbers for the real client's questions.
         let mut numbers: HashMap<i32, i32> = HashMap::new();
         let tree: Commands = packet(&first, "minecraft:commands")?;
+        let mut clicked = ChatOverlay::new(HashMap::new());
+        clicked.set_chat_session(0, true);
+        clicked.set_commands(tree.nodes.clone(), tree.root, &lookups, &blocks);
+        clicked.open("", Instant::now());
         chat.set_commands(tree.nodes, tree.root, &lookups, &blocks);
         let mut players = vec!["MakoOracle".to_owned()];
         if name == "10_two_players" {
@@ -308,7 +342,20 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
             let lines = strings(&real["lines"]);
             let lines: Vec<&str> = lines.iter().map(|line| place(line)).collect();
             if hints != lines {
+                wrong_keys.push(format!("{name} {line}"));
                 wrong_lines.push(format!("{name} {line:?}: {hints:?}, real {lines:?}"));
+            }
+            // A clicked command is judged by the same reader.
+            let outcome = click_command(&mut clicked, &mut drawn, &line);
+            let real_error = lines.iter().any(|line| is_error(line));
+            match (&outcome.ask_command, real_error) {
+                (Some((Doubt::Unknown, _)), true) => {}
+                (Some((doubt, _)), true) => other_reason.push(format!("{line:?} {doubt:?}")),
+                (None, true) => unasked.push(format!("{line:?} {lines:?}")),
+                (_, false) if hints.iter().any(|line| is_error(line)) => {
+                    needless.push(format!("{line:?} {hints:?}, real {lines:?}"));
+                }
+                _ => {}
             }
             let same = items.len() == count
                 && (start, end) == (range("start"), range("end"))
@@ -327,6 +374,13 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
         }
     }
     println!("{offered} lines and {asked} questions compared");
+    for (what, list) in [
+        ("run unasked", &unasked),
+        ("ask for another reason", &other_reason),
+        ("ask without need", &needless),
+    ] {
+        println!("{} commands would {what}:\n{}", list.len(), list.join("\n"));
+    }
     println!(
         "{} usage lines differ:\n{}",
         wrong_lines.len(),
@@ -339,7 +393,13 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
         failures.join("\n")
     );
     // Mostly NBT, component values and block properties, which are not checked (see the checklist).
-    assert!(wrong_lines.len() <= KNOWN_WRONG_LINES);
+    assert!(
+        wrong_keys.iter().eq(KNOWN_WRONG_LINES.lines()),
+        "the list of wrong lines is another one"
+    );
+    assert!(unasked.is_empty() && needless.is_empty());
+    // An operator command asks because it needs rights; the real client says that it is wrong.
+    assert_eq!(other_reason.len(), 76);
     assert!(offered > 800 && asked > 280, "{offered} {asked}");
     Ok(())
 }

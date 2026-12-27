@@ -400,10 +400,20 @@ fn walk(
     }
     match tag {
         Nbt::String(text) => push_legacy(text, inherited, out),
+        Nbt::Byte(number) => push_legacy(&number.to_string(), inherited, out),
+        Nbt::Short(number) => push_legacy(&number.to_string(), inherited, out),
+        Nbt::Int(number) => push_legacy(&number.to_string(), inherited, out),
+        Nbt::Long(number) => push_legacy(&number.to_string(), inherited, out),
+        Nbt::Float(number) => push_legacy(&format!("{number:?}"), inherited, out),
+        Nbt::Double(number) => push_legacy(&format!("{number:?}"), inherited, out),
         Nbt::List(items) => {
             for item in items {
                 walk(item, inherited, lang, depth + 1, out);
             }
+        }
+        // A list of mixed kinds arrives with each plain value wrapped under an empty name.
+        Nbt::Compound(entries) if matches!(entries.as_slice(), [(name, _)] if name.is_empty()) => {
+            walk(&entries[0].1, inherited, lang, depth + 1, out);
         }
         Nbt::Compound(_) => {
             let mut style = style_of(tag, inherited);
@@ -2723,6 +2733,31 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn flatten_keeps_wrapped_strings_and_numbers() {
+        let wrapped = |value: Nbt| compound(vec![("", value)]);
+        let component = compound(vec![
+            ("translate", text("swap")),
+            (
+                "with",
+                Nbt::List(vec![wrapped(text("a")), wrapped(Nbt::Int(6000))]),
+            ),
+            (
+                "extra",
+                Nbt::List(vec![
+                    wrapped(text("!")),
+                    compound(vec![("text", text("?"))]),
+                    wrapped(Nbt::Double(1.0)),
+                ]),
+            ),
+        ]);
+        let plain: String = flatten(&component, &lang())
+            .iter()
+            .map(|span| span.text.as_str())
+            .collect();
+        assert_eq!(plain, "6000 then a!?1.0");
     }
 
     #[test]

@@ -1,0 +1,28 @@
+{
+ "name": "close_held",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {"x": 0.5, "y": 4.0, "z": 0.5, "yaw": 0.0, "pitch": 0.0},
+ "settle": 20,
+ "blocks": [
+  {"from": [-8, 3, -8], "to": [8, 3, 40], "state": "minecraft:stone"},
+  {"from": [-1, 4, 3], "to": [1, 5, 3], "state": "minecraft:dirt"},
+  {"from": [0, 5, 2], "to": [0, 5, 2], "state": "minecraft:chest"}
+ ],
+ "events": [
+  {"tick": 18, "ui": {"close": "escape"}}
+ ],
+ "cleanup": ["kill @e[type=!minecraft:player]", "fill -8 4 -8 8 12 40 minecraft:air"],
+ "steps": [
+  {"ticks": 6, "keys": ""},
+  {"ticks": 1, "keys": "V"},
+  {"ticks": 1, "keys": ""},
+  {"ticks": 70, "keys": "L"},
+  {"ticks": 6, "keys": ""}
+ ],
+ "latency_ms": 100
+}

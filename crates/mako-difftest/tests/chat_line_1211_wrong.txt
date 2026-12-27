@@ -1,0 +1,88 @@
+02_selector_errors /kill a$b
+03_items /give @s diamond[custom_name={text:
+03_items /give @s diamond[damage=x]
+03_items /give @s diamond[damage=-1]
+03_items /give @s diamond[!damage,!damage]
+03_items /give @s diamond{a:1}
+03_items /give @s diamond[enchantments={foo:5}]
+03_items /give @s diamond[enchantments={sharpness:500}]
+03_items /give @s diamond[custom_data={a:}]
+03_items /give @s diamond[custom_data=x]
+03_items /give @s diamond[rarity=bad]
+03_items /give @s diamond[max_stack_size=100]
+04_blocks /setblock ~ ~ ~ oak_stairs[facing=north,half=top]{
+04_blocks /setblock ~ ~ ~ oak_stairs[facing=north,half=top]{a:1
+04_blocks /setblock ~ ~ ~ stone[a=b]
+04_blocks /setblock ~ ~ ~ oak_stairs[facing=north,facing=south]
+04_blocks /setblock ~ ~ ~ oak_stairs[FACING=north]
+04_blocks /setblock ~ ~ ~ oak_stairs[foo
+04_blocks /setblock ~ ~ ~ oak_stairs[facing=north]x
+04_blocks /setblock ~ ~ ~ oak_stairs]
+04_blocks /setblock ~ ~ ~ chest{
+04_blocks /setblock ~ ~ ~ chest{a
+04_blocks /setblock ~ ~ ~ chest{a:
+04_blocks /setblock ~ ~ ~ chest{a:}
+04_blocks /setblock ~ ~ ~ chest{a:1
+04_blocks /setblock ~ ~ ~ chest{a:1}x
+04_blocks /fill ~ ~ ~ ~ ~ ~ stone replace #nothing
+04_blocks /fill ~ ~ ~ ~ ~ ~ stone replace stone{
+05_places /tp ~1.5 ~ ^
+05_places /tp ^ ~ ~
+05_places /tp ~ ^ ~
+05_places /tp ^1 2 3
+05_places /tp 1 ^2 3
+05_places /tp @s ~ ~ ~ ^ ^
+05_places /worldborder center ^ ^
+05_places /execute rotated ~ 
+07_words /scoreboard objectives add a nothing
+07_words /tag @s add x$
+07_words /title @s title {"text":1}
+07_words /title @s title {foo:1}
+07_words /tellraw @s {text:"a",color:bad}
+08_registries /summon cow ~ ~ ~ {
+08_registries /summon cow ~ ~ ~ {a:1
+08_registries /summon #skeletons
+08_registries /particle dust{
+08_registries /particle dust{c
+08_registries /particle dust{color:
+08_registries /particle dust{color:[1,0,0]
+08_registries /particle dust{color:[1,0,0],scale:1
+08_registries /particle dust{color:x}
+08_registries /particle dust 1 0 0 1
+08_registries /particle block 
+08_registries /particle block stone
+08_registries /particle block{
+08_registries /data get entity @s a[
+08_registries /data get entity @s a[x]
+08_registries /data get entity @s a..b
+08_registries /data get entity @s "a
+08_registries /data get entity @s {
+08_registries /data merge entity @s {
+08_registries /data merge entity @s {a:
+08_registries /data merge entity @s {a:1
+08_registries /data merge entity @s {a:1}}
+08_registries /data merge entity @s {a:[1,2}
+08_registries /data merge entity @s {a b:1}
+08_registries /data merge entity @s {a:"x}
+08_registries /data merge entity @s {a:[I;x]}
+08_registries /data merge entity @s {,}
+08_registries /data merge entity @s {:1}
+08_registries /data merge entity @s a
+09_execute /execute if items entity @s weapon diamond[damage~
+09_execute /execute  as @s
+09_execute /dialog show @s {
+09_execute /dialog show @s {type:x}
+09_execute /rotate @s ~ 
+09_execute / give
+12_more /execute if items entity @s weapon diamond[damage=1  damage~
+12_more /execute if items entity @s weapon diamond[damage=1  damage~{
+12_more /execute if items entity @s weapon *[count=
+12_more /setblock ~ ~ ~ chest[facing=north]{
+12_more /title @s title [a,{a:
+12_more /data merge entity @s {a
+12_more /data merge entity @s {a:
+12_more /data merge entity @s {a:"
+12_more /data merge entity @s {a:"x
+12_more /data merge entity @s {a:"x"
+12_more /data merge entity @s {a:"x",
+12_more /data merge entity @s {a:"x",b

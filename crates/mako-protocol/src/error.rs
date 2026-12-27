@@ -92,6 +92,8 @@ pub enum Error {
     CodeOfConductRequired(String),
     #[error("configuration took too long")]
     ConfigurationTooLong,
+    #[error("The server sent an invalid packet")]
+    InvalidPacket,
     #[error("disconnected: {0}")]
     Kicked(String),
 }

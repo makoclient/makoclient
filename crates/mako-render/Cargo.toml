@@ -12,6 +12,7 @@ glam.workspace = true
 log.workspace = true
 mako-assets.workspace = true
 mako-physics.workspace = true
+mako-physics-v774.workspace = true
 pollster.workspace = true
 profiling.workspace = true
 rayon.workspace = true

@@ -3437,7 +3437,7 @@ pub fn draw_item(ui: &mut Ui, x: f32, y: f32, icon: SlotIcon) {
 }
 
 /// The stack size in the corner of a slot at `x`, `y`.
-fn draw_count(ui: &mut Ui, x: f32, y: f32, count: i32) {
+pub fn draw_count(ui: &mut Ui, x: f32, y: f32, count: i32) {
     if count > 1 {
         let mut buf = [0u8; 12];
         let text = digits(count, &mut buf);

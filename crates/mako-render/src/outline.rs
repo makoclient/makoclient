@@ -219,6 +219,11 @@ impl OutlineRenderer {
         })
     }
 
+    #[cfg(test)]
+    pub fn style(&self) -> OutlineStyle {
+        self.style
+    }
+
     pub fn set_style(&mut self, style: OutlineStyle) {
         self.style = style;
     }

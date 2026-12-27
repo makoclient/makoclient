@@ -321,6 +321,8 @@ struct Player<'a> {
     /// What the real client sends a tick after the move that caused it.
     later: Vec<Sent>,
     is_creative: bool,
+    /// The operator tab is shown.
+    operator: bool,
     binds: Binds,
 }
 
@@ -337,7 +339,12 @@ impl Player<'_> {
             return self.act_survival(ui);
         }
         if ui["open"].as_str() == Some("inventory") {
-            self.screen = Some(Creative::new(self.items, &HashMap::new()));
+            let mut screen = Creative::new(self.items, &HashMap::new());
+            screen.set_operator(self.operator);
+            if self.operator {
+                screen.resolve_variants(self.lookups, &|_| String::new());
+            }
+            self.screen = Some(screen);
             let writes = self.inventory.creative_changes();
             push(&mut out, writes);
             return Ok(out);
@@ -578,6 +585,7 @@ fn replay(set: &str) -> Result<(usize, usize)> {
         pointer: None,
         later: Vec::new(),
         is_creative: true,
+        operator: false,
         binds: Binds::default(),
     };
     let mut failures = Vec::new();
@@ -658,4 +666,59 @@ fn replay(set: &str) -> Result<(usize, usize)> {
     println!("{set}: {} scenarios, {packets} packets", names.len());
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
     Ok((names.len(), packets))
+}
+
+/// Lights and test blocks out of the operator tab carry their state (`081_operator_stacks`, oracle
+/// run 52121792510): number keys put full stacks into the hotbar.
+#[test]
+fn stacks_of_the_operator_tab_carry_their_state() -> Result {
+    const SCENE: &str = "081_operator_stacks.json";
+    const SHOTS: &str = "1.21.11-shots-item-icons";
+    // Before it the client empties what another scene had left in the inventory. The last key takes
+    // a painting, whose variants the recording does not name.
+    const TAB_CLICKED: i64 = 11;
+    const PAINTING: i64 = 30;
+    let read = |kind: &str| -> Result<Value> {
+        Ok(serde_json::from_slice(&fs::read(
+            dir(kind, SHOTS).join(SCENE),
+        )?)?)
+    };
+    let (scenario, trace) = (read("scenarios")?, read("traces")?);
+    let traces = dir("traces", SET);
+    let (items, _) = registry(&traces.join("items.json"))?;
+    let lookups = lookups(&traces.join("enchantments.json"))?;
+    let mut player = Player {
+        items: &items,
+        lookups: &lookups,
+        inventory: InventoryState::default(),
+        screen: None,
+        survival: None,
+        pointer: None,
+        later: Vec::new(),
+        is_creative: true,
+        operator: true,
+        binds: Binds::of(&scenario)?,
+    };
+    let events = scenario["events"].as_array().ok_or("events")?;
+    let (mut packets, mut states) = (0, 0);
+    for tick in trace["ticks"].as_array().ok_or("ticks")?.iter().skip(1) {
+        let number = tick["tick"].as_i64().ok_or("tick")?;
+        let mut ours = std::mem::take(&mut player.later);
+        for event in events.iter().filter(|event| event["tick"] == number) {
+            if event["ui"].is_object() {
+                ours.extend(player.act(&event["ui"])?);
+            }
+        }
+        if number <= TAB_CLICKED || number == PAINTING {
+            continue;
+        }
+        let real = recorded(tick)?;
+        assert_eq!(ours, real, "tick {number}");
+        packets += real.len();
+        let with_state =
+            |sent: &&Sent| matches!(sent, Sent::Slot(_, item) if !item.added.is_empty());
+        states += real.iter().filter(with_state).count();
+    }
+    assert_eq!((packets, states), (8, 5));
+    Ok(())
 }

@@ -623,10 +623,24 @@ pub fn number_text(v: f64) -> String {
     }
 }
 
+/// A text as it stands inside quotes: quotes, backslashes and line breaks get a backslash
+/// (`1.21.11-screens-dialogs5/escapes`, `-dialogs4/two_lines`).
+fn escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '"' | '\'' | '\\' => out.extend(['\\', c]),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 /// The text a value gives a `$(key)` in a template.
 pub fn value_text(input: &Input, value: &Value) -> String {
     match (input, value) {
-        (_, Value::Text(t)) => t.clone(),
+        (_, Value::Text(t)) => escaped(t),
         (
             Input::Boolean {
                 on_true, on_false, ..
@@ -800,6 +814,15 @@ mod tests {
             panic!()
         };
         assert_eq!(actions.len(), MAX_BUTTONS);
+    }
+
+    #[test]
+    fn typed_text_is_escaped_in_a_command() {
+        assert_eq!(
+            escaped("q\"w a'p b\\s u\u{e9} t/$"),
+            "q\\\"w a\\'p b\\\\s u\u{e9} t/$"
+        );
+        assert_eq!(escaped("a\nb"), "a\\nb");
     }
 
     #[test]

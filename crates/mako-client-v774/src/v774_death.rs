@@ -58,6 +58,9 @@ pub struct Death {
     focus: Option<usize>,
     /// The server said to respawn at once, without this screen.
     immediate: bool,
+    /// The server gave health back without a respawn: the player lives, but the screen stays until
+    /// a button or a Respawn (`1.21.11-join-dead`, `alive_again`).
+    healed: bool,
     /// The server window that was open at the death, to be closed at the respawn.
     window: Option<i32>,
     /// The server's death message (Player Combat Kill), under the title.
@@ -96,7 +99,7 @@ impl Death {
     }
 
     pub fn is_dead(&self) -> bool {
-        self.dead
+        self.dead && !self.healed
     }
 
     pub fn screen_open(&self) -> bool {
@@ -108,12 +111,17 @@ impl Death {
             PlayEvent::Health(health) => {
                 let dead = health.health <= 0.0;
                 if dead == self.dead {
+                    self.healed = false;
                     return false;
                 }
                 if dead {
                     self.dead_for = 0.0;
                     self.dead = true;
                     return true;
+                }
+                if self.screen_open() && !self.immediate {
+                    self.healed = true;
+                    return false;
                 }
                 self.dead = false;
                 self.sent = false;
@@ -173,7 +181,11 @@ impl Death {
         if !self.respawn_available() {
             return None;
         }
-        self.sent = true;
+        if self.healed {
+            self.reset();
+        } else {
+            self.sent = true;
+        }
         Some(ClientCommand {
             action: CLIENT_COMMAND_RESPAWN,
         })
@@ -446,12 +458,12 @@ mod tests {
         }]);
         death.apply_event(&health(0.0));
         assert_eq!(death.message[0].text, "Tester was slain by Zombie");
-        death.apply_event(&health(20.0));
+        death.apply_event(&PlayEvent::Respawn(Box::new(respawn_packet())));
         assert!(death.message.is_empty());
     }
 
     #[test]
-    fn health_zero_opens_the_death_screen_and_healing_releases_it() {
+    fn health_zero_opens_the_death_screen_and_healing_leaves_it() {
         let mut death = Death::default();
         assert!(!death.is_dead());
         assert!(!death.screen_open());
@@ -462,8 +474,26 @@ mod tests {
         assert!(death.screen_open());
         assert!(!death.apply_event(&health(0.0)), "no repeated death edge");
         assert!(!death.apply_event(&health(20.0)));
-        assert!(!death.is_dead());
-        assert!(!death.screen_open());
+        assert!(!death.is_dead(), "the player lives");
+        assert!(death.screen_open(), "the screen stays");
+        death.advance(ACTIVATE_SECONDS);
+        assert!(death.perform_respawn().is_some());
+        assert_eq!(death, Death::default(), "nobody waits for a Respawn");
+        // After the answer went out, health is enough: some servers send no Respawn.
+        death.apply_event(&health(0.0));
+        death.advance(ACTIVATE_SECONDS);
+        death.perform_respawn();
+        death.apply_event(&health(20.0));
+        assert!(!death.is_dead() && !death.screen_open());
+    }
+
+    #[test]
+    fn who_joins_dead_sees_the_screen_without_a_message() {
+        let mut death = Death::default();
+        death.apply_event(&joined_packet());
+        assert!(death.apply_event(&health(0.0)));
+        assert!(death.screen_open() && death.message.is_empty());
+        assert!(!death.respawn_available(), "the buttons sleep for a second");
     }
 
     #[test]

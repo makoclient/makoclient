@@ -10,7 +10,9 @@ use mako_protocol::v774::play::{
 };
 use mako_world_v774::RegistryLookups;
 
-use crate::v774_command_faults::{Fault, NOWHERE, components_end, fault, selector_end, word_fault};
+use crate::v774_command_faults::{
+    Fault, NOWHERE, Number, components_end, fault, range_end, selector_end, word_fault,
+};
 use crate::v774_offers::{Names, Offers, quote_end};
 use crate::v774_suggest::{CommandTree, GAMEMODES, MAX_DEPTH, MAX_VISITS, argument_length};
 
@@ -384,6 +386,8 @@ fn argument_end(
                 );
             }
         }
+        // `/random value 1..5`.
+        Some(39) => return range_end(line, at, Number::Whole),
         // A number and a unit. Only a wrong unit is recorded; days, seconds and ticks are not checked.
         Some(43) => {
             let digits = taken

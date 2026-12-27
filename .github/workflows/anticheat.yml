@@ -70,6 +70,8 @@ jobs:
     if: ${{ (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.21.11') || (github.event_name == 'pull_request' && github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'anticheat-1211') && (github.event.action != 'labeled' || github.event.label.name == 'anticheat' || github.event.label.name == 'anticheat-1211')) || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.versions != '1.8.9') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - uses: actions/checkout@v7
       - name: System libraries
@@ -80,6 +82,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: grim
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: rui314/setup-mold@v1
       - name: Build the client once for every shard
         run: |
           cargo build -q -p mako-client
@@ -102,7 +106,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - uses: actions/checkout@v7
       - name: Scenarios of this shard
@@ -118,9 +122,9 @@ jobs:
             for f in tools/anticheat/scenarios/*.route; do list="$list,$(basename "$f" .route)"; done
           fi
           for _ in $(seq 1 "$REPEAT"); do list="$list,hit-stand"; done
-          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 6 --index "${{ matrix.shard }}" --weights tools/anticheat/shard-weights.txt)"
+          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 9 --index "${{ matrix.shard }}" --weights tools/anticheat/shard-weights.txt)"
           echo "scenarios=$slice" >> "$GITHUB_OUTPUT"
-          echo "shard ${{ matrix.shard }} of 6: $slice"
+          echo "shard ${{ matrix.shard }} of 9: $slice"
       - name: System libraries
         if: steps.list.outputs.scenarios != ''
         run: |
@@ -219,7 +223,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@v7
       - name: Scenarios of this shard
@@ -233,9 +237,9 @@ jobs:
             for f in tools/anticheat-1211/scenarios/*.route; do list="$list,$(basename "$f" .route)"; done
             list="${list#,}"
           fi
-          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 6 --index "${{ matrix.shard }}" --weights tools/anticheat-1211/shard-weights.txt)"
+          slice="$(bash tools/anticheat-shard.sh --list "$list" --shards 8 --index "${{ matrix.shard }}" --weights tools/anticheat-1211/shard-weights.txt)"
           echo "scenarios=$slice" >> "$GITHUB_OUTPUT"
-          echo "shard ${{ matrix.shard }} of 6: $slice"
+          echo "shard ${{ matrix.shard }} of 8: $slice"
       - name: System libraries
         if: steps.list.outputs.scenarios != ''
         run: |

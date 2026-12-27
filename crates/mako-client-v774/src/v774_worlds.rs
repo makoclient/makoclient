@@ -1217,7 +1217,7 @@ fn draw_dated(ui: &mut Ui, x: f32, y: f32, line: &str) {
 }
 
 /// The grey italic word in an empty search box that does not have the keyboard.
-fn draw_hint(ui: &mut Ui, rect: Rect, text: &str) {
+pub(crate) fn draw_hint(ui: &mut Ui, rect: Rect, text: &str) {
     let hint = FlatSpan {
         events: None,
         text: text.to_owned(),

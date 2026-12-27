@@ -7,7 +7,12 @@
 //! same steps, half as thick with each and never over one. This gives every pixel of a cube, a
 //! cobweb, glass and armour stands from 6 to 40 blocks away within one of 255.
 
-use super::{Batch, EntitiesV774, EntityMeshV774, EntityVertex, MobQuad, SOLID_ALPHA, sheet_uv};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use super::{
+    Batch, EntitiesV774, EntityMeshV774, EntityVertex, MobQuad, SOLID_ALPHA, VERTEX_SIZE, sheet_uv,
+};
 use crate::deferred::Deferred;
 
 pub const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
@@ -157,9 +162,23 @@ impl EntityMeshV774 {
 
 /// The passes from the mask to the frame.
 pub(crate) struct GlowOutline {
-    pipelines: Deferred<[wgpu::RenderPipeline; 3]>,
-    layout: wgpu::BindGroupLayout,
+    color_format: wgpu::TextureFormat,
+    depth_format: wgpu::TextureFormat,
+    built: Option<Built>,
     targets: Option<Targets>,
+}
+
+/// What the passes need. It is built when something glows for the first time, which never happens
+/// on 1.8.9.
+struct Built {
+    layout: wgpu::BindGroupLayout,
+    pipelines: Deferred<Pipelines>,
+    ready: Arc<AtomicBool>,
+}
+
+struct Pipelines {
+    mask: wgpu::RenderPipeline,
+    steps: [wgpu::RenderPipeline; 3],
 }
 
 struct Targets {
@@ -168,8 +187,13 @@ struct Targets {
     steps: [(wgpu::TextureView, wgpu::BindGroup); 3],
 }
 
-impl GlowOutline {
-    pub fn new(device: &wgpu::Device, color_format: wgpu::TextureFormat) -> Self {
+impl Built {
+    fn new(
+        device: &wgpu::Device,
+        entities: &EntitiesV774,
+        color_format: wgpu::TextureFormat,
+        depth_format: wgpu::TextureFormat,
+    ) -> Self {
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("glow outline"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -183,58 +207,127 @@ impl GlowOutline {
                 count: None,
             }],
         });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("glow outline"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let device = device.clone();
-        let pipelines = Deferred::after_first_frame(move || {
-            let shader = device.create_shader_module(wgpu::include_wgsl!("glow.wgsl"));
-            let keep_alpha = wgpu::BlendState {
-                color: wgpu::BlendState::ALPHA_BLENDING.color,
-                alpha: wgpu::BlendComponent {
-                    src_factor: wgpu::BlendFactor::Zero,
-                    dst_factor: wgpu::BlendFactor::One,
-                    operation: wgpu::BlendOperation::Add,
-                },
-            };
-            [
-                ("fs_rim", MASK_FORMAT, None),
-                ("fs_across", MASK_FORMAT, None),
-                ("fs_down", color_format, Some(keep_alpha)),
-            ]
-            .map(|(fragment, format, blend)| {
-                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("glow outline"),
-                    layout: Some(&pipeline_layout),
-                    vertex: wgpu::VertexState {
-                        module: &shader,
-                        entry_point: Some("vs_main"),
-                        compilation_options: Default::default(),
-                        buffers: &[],
-                    },
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    fragment: Some(wgpu::FragmentState {
-                        module: &shader,
-                        entry_point: Some(fragment),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend,
-                            write_mask: wgpu::ColorWrites::ALL,
-                        })],
-                    }),
-                    multiview_mask: None,
-                    cache: None,
-                })
+        let [mask_layout, step_layout] = [&entities.layout, &layout].map(|layout| {
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("glow outline"),
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
             })
         });
+        let device = device.clone();
+        let ready = Arc::new(AtomicBool::new(false));
+        let done = Arc::clone(&ready);
+        let pipelines = Deferred::now(move || {
+            let pipelines = Pipelines {
+                mask: mask_pipeline(&device, &mask_layout, depth_format),
+                steps: step_pipelines(&device, &step_layout, color_format),
+            };
+            done.store(true, Ordering::Release);
+            pipelines
+        });
         Self {
-            pipelines,
             layout,
+            pipelines,
+            ready,
+        }
+    }
+}
+
+fn mask_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    depth_format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("../entities.wgsl"));
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("glow mask"),
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: &shader,
+            entry_point: Some("vs_main"),
+            compilation_options: Default::default(),
+            buffers: &[Some(wgpu::VertexBufferLayout {
+                array_stride: VERTEX_SIZE as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &wgpu::vertex_attr_array![
+                    0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Unorm8x4
+                ],
+            })],
+        },
+        primitive: Default::default(),
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: depth_format,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            stencil: Default::default(),
+            bias: Default::default(),
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader,
+            entry_point: Some("fs_glowing"),
+            compilation_options: Default::default(),
+            targets: &[Some(MASK_FORMAT.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+fn step_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    color_format: wgpu::TextureFormat,
+) -> [wgpu::RenderPipeline; 3] {
+    let shader = device.create_shader_module(wgpu::include_wgsl!("glow.wgsl"));
+    let keep_alpha = wgpu::BlendState {
+        color: wgpu::BlendState::ALPHA_BLENDING.color,
+        alpha: wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        },
+    };
+    [
+        ("fs_rim", MASK_FORMAT, None),
+        ("fs_across", MASK_FORMAT, None),
+        ("fs_down", color_format, Some(keep_alpha)),
+    ]
+    .map(|(fragment, format, blend)| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("glow outline"),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: None,
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    })
+}
+
+impl GlowOutline {
+    pub fn new(color_format: wgpu::TextureFormat, depth_format: wgpu::TextureFormat) -> Self {
+        Self {
+            color_format,
+            depth_format,
+            built: None,
             targets: None,
         }
     }
@@ -244,9 +337,25 @@ impl GlowOutline {
         self.targets = None;
     }
 
-    pub fn prepare(&mut self, device: &wgpu::Device, size: (u32, u32)) {
+    /// Whether this frame has the outline. The first time something glows its pipelines are built in
+    /// the background and the outline comes a few frames later, unless the frame has to `wait` for
+    /// it because it is saved as a picture.
+    pub fn prepare(
+        &mut self,
+        device: &wgpu::Device,
+        entities: &EntitiesV774,
+        size: (u32, u32),
+        wait: bool,
+    ) -> bool {
+        let formats = (self.color_format, self.depth_format);
+        let built = self
+            .built
+            .get_or_insert_with(|| Built::new(device, entities, formats.0, formats.1));
+        if !wait && !built.ready.load(Ordering::Acquire) {
+            return false;
+        }
         if self.targets.as_ref().is_some_and(|t| t.size == size) {
-            return;
+            return true;
         }
         let step = |label| {
             let view = device
@@ -268,7 +377,7 @@ impl GlowOutline {
                 .create_view(&Default::default());
             let read = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
-                layout: &self.layout,
+                layout: &built.layout,
                 entries: &[wgpu::BindGroupEntry {
                     binding: 0,
                     resource: wgpu::BindingResource::TextureView(&view),
@@ -280,6 +389,7 @@ impl GlowOutline {
             size,
             steps: ["glow mask", "glow rim", "glow across"].map(step),
         });
+        true
     }
 
     /// Lays the outlines over `frame`. `depth` has the frame's size and is overwritten.
@@ -290,19 +400,20 @@ impl GlowOutline {
         frame: &wgpu::TextureView,
         depth: &wgpu::TextureView,
     ) {
-        let Some(targets) = &self.targets else {
+        let (Some(targets), Some(built)) = (&self.targets, &self.built) else {
             return;
         };
+        let pipelines = &*built.pipelines;
         let [mask, rim, across] = &targets.steps;
         let mut pass = begin(encoder, &mask.0, Some(depth), true);
-        entities.draw_glowing(&mut pass);
+        entities.draw_glowing(&mut pass, &pipelines.mask);
         drop(pass);
         let steps = [
             (&mask.1, &rim.0, true),
             (&rim.1, &across.0, true),
             (&across.1, frame, false),
         ];
-        for (pipeline, (source, target, fresh)) in self.pipelines.iter().zip(steps) {
+        for (pipeline, (source, target, fresh)) in pipelines.steps.iter().zip(steps) {
             let mut pass = begin(encoder, target, None, fresh);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, source, &[]);
@@ -349,9 +460,9 @@ impl EntitiesV774 {
         self.glowing.index_count > 0
     }
 
-    fn draw_glowing(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_glowing(&self, pass: &mut wgpu::RenderPass<'_>, pipeline: &wgpu::RenderPipeline) {
         pass.set_bind_group(0, &self.bind_group, &[]);
-        pass.set_pipeline(&self.pipelines.glowing);
+        pass.set_pipeline(pipeline);
         self.glowing.draw(pass);
     }
 }
@@ -418,6 +529,40 @@ mod tests {
         assert_eq!(mesh.quad_count(), 7);
         mesh.clear();
         assert!(mesh.glow.indices.is_empty());
+    }
+
+    /// 1.8.9 never gets here: nothing of it glows.
+    #[test]
+    fn the_pipelines_are_built_when_something_glows_for_the_first_time() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::NOOP,
+            backend_options: wgpu::BackendOptions {
+                noop: wgpu::NoopBackendOptions {
+                    enable: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, _) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let color = wgpu::TextureFormat::Bgra8Unorm;
+        let depth = wgpu::TextureFormat::Depth32Float;
+        let uniforms = crate::frame_uniforms::FrameUniforms::new(&device);
+        let entities = EntitiesV774::new(&device, &uniforms, color, depth);
+        let mut outline = GlowOutline::new(color, depth);
+        outline.rest();
+        assert!(outline.built.is_none());
+        let start = std::time::Instant::now();
+        while !outline.prepare(&device, &entities, (64, 32), false) {
+            assert!(outline.targets.is_none());
+            assert!(start.elapsed().as_secs() < 20, "never ready");
+            std::thread::yield_now();
+        }
+        assert!(outline.targets.is_some());
+        let mut picture = GlowOutline::new(color, depth);
+        assert!(picture.prepare(&device, &entities, (64, 32), true));
     }
 
     #[test]
