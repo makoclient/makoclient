@@ -8,6 +8,9 @@ use std::sync::Mutex;
 
 use mako_mods::active_theme::{self, Choice};
 
+/// Whether players can open the studio: only in Dev builds, until it is ready.
+pub const AVAILABLE: bool = cfg!(feature = "dev");
+
 /// Set by the launcher when it starts the game (`mako_launcher_core::process::LAUNCHER_EXE_ENV`).
 const LAUNCHER_EXE_ENV: &str = "MAKO_LAUNCHER_EXE";
 /// Only the Slint launcher has the Theme Studio; the Tauri launcher would swallow `--theme-studio`.

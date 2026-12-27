@@ -107,7 +107,7 @@ impl EntityMesh {
         let extra = [1.0, flash(p)];
         self.living_in(p.light, |mesh| match p.kind {
             MobKind::Horse => mesh.body(p, |mesh| mesh.horse(&pose, extra)),
-            MobKind::Dragon => mesh.dragon(&pose, extra),
+            MobKind::Dragon => mesh.between_quads(true, |mesh| mesh.dragon(&pose, extra)),
             _ => mesh.common_mob(&pose, extra),
         });
     }

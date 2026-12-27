@@ -30,6 +30,8 @@ struct VertexOut {
 };
 
 const HURT_MIX: f32 = 0.3;
+// How far a flashing TNT is mixed toward white (`primed::FLASH_MIX`).
+const FLASH_MIX: f32 = 0.755;
 
 fn fog_factor(distance: f32) -> f32 {
     if fog.eye_start.w < 0.0 {
@@ -57,18 +59,23 @@ fn vs_main(v: VertexIn) -> VertexOut {
 fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     let texel = textureSample(sheet, sheet_sampler, v.uv);
     // An alpha of 2 marks a solid layer (a cape): its clear texels are drawn too.
-    let solid = v.color.a > 1.5;
-    let alpha = select(v.color.a, 1.0, solid);
+    // An alpha past 3 is 4 more than that of a see-through layer, which is drawn however faint.
+    let layer = v.color.a > 3.0;
+    let solid = v.color.a > 1.5 && !layer;
+    let alpha = select(select(v.color.a, 1.0, solid), v.color.a - 4.0, layer);
     let coverage = select(texel.a, 1.0, solid);
     // Black vertices are a ground shadow, which may be fainter than the cutoff.
     let shadow = v.color.r + v.color.g + v.color.b == 0.0;
-    if (coverage * alpha < 0.1 && !(shadow && coverage >= 0.5)) {
+    if (coverage * alpha < 0.1 && !((shadow || layer) && coverage >= 0.5)) {
         discard;
     }
     // A hurt entity's hit colour goes over the shaded texel: it is dimmed by the light, but a
     // face turned from the light gets as much of it as any other (`1.21.11-shots-flash4`).
-    let flash = clamp(fog.hit.w * HURT_MIX, 0.0, 1.0) * v.hurt.a;
-    let shaded = mix(texel.rgb * v.color.rgb, fog.hit.rgb * v.hurt.rgb, flash);
+    // A mark of a half is the white flash of a primed TNT.
+    let white = v.hurt.a > 0.25 && v.hurt.a < 0.75;
+    let flash = select(clamp(fog.hit.w * HURT_MIX, 0.0, 1.0) * v.hurt.a, FLASH_MIX, white);
+    let hit = select(fog.hit.rgb, vec3<f32>(1.0), white);
+    let shaded = mix(texel.rgb * v.color.rgb, hit * v.hurt.rgb, flash);
     let f = fog_factor(length(v.rel));
     return vec4<f32>(mix(shaded, fog.color_end.rgb, f), coverage * alpha);
 }

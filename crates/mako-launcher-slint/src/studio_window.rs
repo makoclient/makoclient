@@ -14,6 +14,9 @@ use slint::ComponentHandle;
 use crate::ui::{Page, SettingsState};
 use crate::{appearance, launcher, pages};
 
+/// Whether players can open the studio: only in Dev builds, until it is ready.
+pub const AVAILABLE: bool = mako_launcher_core::account::DEV_BUILD;
+
 pub const FLAG: &str = "--theme-studio";
 pub const THEME_FLAG: &str = "--theme";
 
@@ -193,6 +196,11 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
+    }
+
+    #[test]
+    fn the_studio_is_offered_only_in_a_dev_build() {
+        assert_eq!(AVAILABLE, cfg!(feature = "dev"));
     }
 
     #[test]

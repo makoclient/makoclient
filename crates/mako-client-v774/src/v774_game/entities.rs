@@ -5,6 +5,7 @@
 mod armour;
 mod dropped;
 mod end_crystal;
+pub(crate) mod falling;
 mod hanging;
 mod passive;
 pub(crate) mod projectiles;
@@ -53,6 +54,12 @@ use mako_physics_v774::{CollisionWorld, baby_metadata};
 use projectiles::{PROJECTILE_TEXTURES, Projectiles, thrown_item, thrown_matrix};
 
 pub const SKIN_RING_SLOTS: usize = 32;
+const EXTRA_SKIN_CELLS_LOW: usize = 12;
+const EXTRA_SKIN_CELLS_HIGH: usize = 14;
+const SKIN_CELLS: usize = SKIN_RING_SLOTS + EXTRA_SKIN_CELLS_LOW + EXTRA_SKIN_CELLS_HIGH;
+/// A cell looked up in this many of the last drawn frames is still on screen.
+const SKIN_KEEP_FRAMES: u64 = 3;
+const MAX_KNOWN_FACES: usize = 1024;
 const CULL_HALF: f32 = 1.5;
 const CULL_BELOW: f32 = 1.0;
 const CULL_ABOVE: f32 = 3.0;
@@ -856,8 +863,11 @@ const META_CUSTOM_NAME: u8 = 2;
 const HEAD_PROFILE_KEY: u128 = 1 << 100;
 
 enum SkinState {
-    Loading,
-    Ready(u16),
+    /// `body` is set when the skin takes a cell once it is loaded; a face alone takes none.
+    Loading {
+        body: bool,
+    },
+    Ready(usize),
     /// The download failed at this time; it is tried again after [`RETRY_AFTER`].
     Missing(Instant),
 }
@@ -979,12 +989,19 @@ pub struct EntityTextures {
     jobs: Option<Sender<Job>>,
     done_tx: Sender<Done>,
     done: Receiver<Done>,
-    ring: [Option<(String, u64)>; SKIN_RING_SLOTS],
-    ring_cursor: usize,
+    ring: [Option<SkinCell>; SKIN_CELLS],
+    own: Option<String>,
     frame: u64,
     cache: Option<PathBuf>,
     uploads: Vec<(u16, Image)>,
     faces: Vec<(String, Image, Image)>,
+    /// The faces of the skins already loaded, `None` for a picture without one.
+    known_faces: FxHashMap<String, Option<(Image, Image)>>,
+}
+
+struct SkinCell {
+    hash: String,
+    used: u64,
 }
 
 impl Default for EntityTextures {
@@ -995,22 +1012,39 @@ impl Default for EntityTextures {
             jobs: None,
             done_tx,
             done: rx,
-            ring: [const { None }; SKIN_RING_SLOTS],
-            ring_cursor: 0,
+            ring: [const { None }; SKIN_CELLS],
+            own: None,
             frame: 0,
             cache: cache_dir(),
             uploads: Vec::new(),
             faces: Vec::new(),
+            known_faces: FxHashMap::default(),
         }
     }
 }
 
 impl EntityTextures {
     fn ring_slot(index: usize) -> u16 {
-        skin_ring_start() + index as u16
+        let high = SKIN_RING_SLOTS + EXTRA_SKIN_CELLS_LOW;
+        if index < SKIN_RING_SLOTS {
+            skin_ring_start() + index as u16
+        } else if index < high {
+            end_crystal::beam_slot() + 1 + (index - SKIN_RING_SLOTS) as u16
+        } else {
+            dragon_slot() + 2 + (index - high) as u16
+        }
     }
 
     pub fn skin_slot(&mut self, url: &str) -> Option<u16> {
+        self.texture_slot(url, false)
+    }
+
+    /// The cell of the local player's skin, which always gets one.
+    pub fn own_skin_slot(&mut self, url: &str) -> Option<u16> {
+        let hash = texture_hash(url)?;
+        if self.own.as_deref() != Some(hash) {
+            self.own = Some(hash.to_string());
+        }
         self.texture_slot(url, false)
     }
 
@@ -1019,69 +1053,154 @@ impl EntityTextures {
         self.texture_slot(url, true)
     }
 
-    fn texture_slot(&mut self, url: &str, cape: bool) -> Option<u16> {
-        let hash = texture_hash(url)?;
-        self.frame = self.frame.wrapping_add(1);
+    /// Delivers the face of a skin that is only shown as a face; it takes no cell.
+    pub fn request_face(&mut self, url: &str) {
+        let Some(hash) = texture_hash(url) else {
+            return;
+        };
+        if let Some(known) = self.known_faces.get(hash) {
+            if let Some((face, hat)) = known {
+                self.faces
+                    .push((hash.to_string(), face.clone(), hat.clone()));
+            }
+            return;
+        }
         match self.states.get(hash) {
-            Some(SkinState::Ready(slot)) => {
-                let slot = *slot;
-                let index = usize::from(slot - skin_ring_start());
-                if let Some((_, used)) = &mut self.ring[index] {
-                    *used = self.frame;
-                }
-                Some(slot)
-            }
-            Some(SkinState::Loading) => None,
-            Some(SkinState::Missing(at)) if at.elapsed() < RETRY_AFTER => None,
-            Some(SkinState::Missing(_)) | None => {
-                if self.states.len() >= MAX_LOADED_SKINS
-                    && !matches!(self.states.get(hash), Some(SkinState::Missing(_)))
-                {
-                    return None;
-                }
-                if self.jobs.is_none() {
-                    self.jobs = spawn_worker(self.cache.clone(), &self.done_tx);
-                }
-                let job = Job {
-                    hash: hash.to_string(),
-                    url: url.to_string(),
-                    cape,
-                };
-                let sent = self.jobs.as_ref().is_some_and(|j| j.send(job).is_ok());
-                let state = if sent {
-                    SkinState::Loading
-                } else {
-                    SkinState::Missing(Instant::now())
-                };
-                self.states.insert(hash.to_string(), state);
-                None
-            }
+            Some(SkinState::Loading { .. } | SkinState::Ready(_)) => {}
+            Some(SkinState::Missing(at)) if at.elapsed() < RETRY_AFTER => {}
+            Some(SkinState::Missing(_)) | None => self.load(hash, url, false, false),
         }
     }
 
+    fn texture_slot(&mut self, url: &str, cape: bool) -> Option<u16> {
+        let hash = texture_hash(url)?;
+        let own = self.own.as_deref() == Some(hash);
+        match self.states.get(hash) {
+            Some(SkinState::Ready(index)) => {
+                let index = *index;
+                if let Some(cell) = &mut self.ring[index] {
+                    cell.used = self.frame;
+                }
+                return Some(Self::ring_slot(index));
+            }
+            Some(SkinState::Loading { body: true }) => return None,
+            Some(SkinState::Loading { body: false }) => {
+                if (own || self.has_room())
+                    && let Some(SkinState::Loading { body }) = self.states.get_mut(hash)
+                {
+                    *body = true;
+                }
+                return None;
+            }
+            Some(SkinState::Missing(at)) if at.elapsed() < RETRY_AFTER => return None,
+            Some(SkinState::Missing(_)) | None => {}
+        }
+        if own || self.has_room() {
+            self.load(hash, url, cape, true);
+        }
+        None
+    }
+
+    fn load(&mut self, hash: &str, url: &str, cape: bool, body: bool) {
+        if self.states.len() >= MAX_LOADED_SKINS && !self.states.contains_key(hash) {
+            self.states.retain(
+                |_, state| !matches!(state, SkinState::Missing(at) if at.elapsed() >= RETRY_AFTER),
+            );
+            if self.states.len() >= MAX_LOADED_SKINS && self.own.as_deref() != Some(hash) {
+                return;
+            }
+        }
+        if self.jobs.is_none() {
+            self.jobs = spawn_worker(self.cache.clone(), &self.done_tx);
+        }
+        let job = Job {
+            hash: hash.to_string(),
+            url: url.to_string(),
+            cape,
+        };
+        let sent = self.jobs.as_ref().is_some_and(|j| j.send(job).is_ok());
+        let state = if sent {
+            SkinState::Loading { body }
+        } else {
+            SkinState::Missing(Instant::now())
+        };
+        self.states.insert(hash.to_string(), state);
+    }
+
+    fn evictable(&self, index: usize) -> bool {
+        self.ring[index].as_ref().is_none_or(|cell| {
+            self.frame - cell.used > SKIN_KEEP_FRAMES
+                && self.own.as_deref() != Some(cell.hash.as_str())
+        })
+    }
+
+    /// Whether one more skin would find a cell, counting those still loading.
+    fn has_room(&self) -> bool {
+        let loading = self
+            .states
+            .values()
+            .filter(|state| matches!(state, SkinState::Loading { body: true }))
+            .count();
+        (0..SKIN_CELLS)
+            .filter(|&index| self.evictable(index))
+            .count()
+            > loading
+    }
+
+    fn claim(&self, own: bool) -> Option<usize> {
+        if let Some(free) = self.ring.iter().position(Option::is_none) {
+            return Some(free);
+        }
+        let used = |index: &usize| self.ring[*index].as_ref().map_or(0, |cell| cell.used);
+        (0..SKIN_CELLS)
+            .filter(|&index| self.evictable(index))
+            .min_by_key(used)
+            .or_else(|| own.then(|| (0..SKIN_CELLS).min_by_key(used)).flatten())
+    }
+
+    fn remember_face(&mut self, hash: &str, image: &Image) {
+        let face = crate::heads::face_layers(image);
+        if let Some((face, hat)) = &face {
+            self.faces
+                .push((hash.to_string(), face.clone(), hat.clone()));
+        }
+        if self.known_faces.len() >= MAX_KNOWN_FACES {
+            let states = &self.states;
+            self.known_faces.retain(|hash, _| states.contains_key(hash));
+        }
+        self.known_faces.insert(hash.to_string(), face);
+    }
+
+    /// Called once per drawn frame, before the frame looks its skins up.
     pub fn drain_uploads(&mut self) -> std::vec::Drain<'_, (u16, Image)> {
+        self.frame += 1;
         while let Ok(done) = self.done.try_recv() {
             let Some(image) = done.image else {
                 self.states
                     .insert(done.hash, SkinState::Missing(Instant::now()));
                 continue;
             };
-            let index = self.ring_cursor;
-            self.ring_cursor = (self.ring_cursor + 1) % SKIN_RING_SLOTS;
-            if let Some((old, _)) = &self.ring[index]
-                && *old != done.hash
-            {
-                self.states.remove(old);
+            if !done.cape {
+                self.remember_face(&done.hash, &image);
             }
-            let slot = Self::ring_slot(index);
-            if !done.cape
-                && let Some((face, hat)) = crate::heads::face_layers(&image)
-            {
-                self.faces.push((done.hash.clone(), face, hat));
+            let body = matches!(
+                self.states.get(&done.hash),
+                Some(SkinState::Loading { body: true })
+            );
+            let own = self.own.as_deref() == Some(done.hash.as_str());
+            let Some(index) = body.then(|| self.claim(own)).flatten() else {
+                self.states.remove(&done.hash);
+                continue;
+            };
+            if let Some(old) = self.ring[index].take() {
+                self.states.remove(&old.hash);
             }
-            self.ring[index] = Some((done.hash.clone(), self.frame));
-            self.states.insert(done.hash, SkinState::Ready(slot));
-            self.uploads.push((slot, image));
+            self.ring[index] = Some(SkinCell {
+                hash: done.hash.clone(),
+                used: self.frame,
+            });
+            self.states.insert(done.hash, SkinState::Ready(index));
+            self.uploads.push((Self::ring_slot(index), image));
         }
         self.uploads.drain(..)
     }
@@ -1291,6 +1410,7 @@ pub struct EntitiesV774Client {
     own_profile: OwnProfile,
     dropped: DroppedItems,
     projectiles: Projectiles,
+    falling: falling::FallingBlocks,
     hanging: Hanging,
     crystals: end_crystal::Crystals,
     trims: trims::Trims,
@@ -1345,6 +1465,24 @@ pub struct EntityScene<'a> {
     pub render_distance: u32,
     /// Where the blocks are: for the water at a swimming player and the ground under a shadow.
     pub water: Option<mako_physics_v774::WorldCollider<'a>>,
+}
+
+impl EntityScene<'_> {
+    /// What the camera sees, and how far entities are drawn.
+    fn view(&self) -> (Frustum, f32) {
+        let max_distance = self.render_distance as f32 * 16.0 + DISTANCE_MARGIN;
+        let view_proj =
+            self.camera
+                .relative_view_proj_reaching(self.aspect, Mat4::IDENTITY, max_distance);
+        (Frustum::from_view_proj(&view_proj), max_distance)
+    }
+}
+
+/// Whether a primed TNT or a falling block with its feet at `at` can be seen.
+fn falling_in_view(at: [f64; 3], camera: &Camera, frustum: &Frustum, max_distance: f32) -> bool {
+    let position = (DVec3::from_array(at) - camera.render_origin().as_dvec3()).as_vec3();
+    position.distance_squared(camera.eye_offset()) <= max_distance * max_distance
+        && frustum.intersects_aabb(position - Vec3::ONE, position + Vec3::splat(2.0))
 }
 
 /// Whether water reaches the entity's feet: the block its feet are in holds water up to that
@@ -1424,6 +1562,7 @@ impl EntitiesV774Client {
     pub fn clear(&mut self) {
         self.motions.clear();
         self.projectiles.clear();
+        self.falling.clear();
         self.hanging.clear();
         self.known_maps.clear();
     }
@@ -1438,6 +1577,33 @@ impl EntitiesV774Client {
         local: (i32, [f64; 3]),
     ) {
         self.projectiles.advance(dt, world, blocks, local);
+    }
+
+    /// Lets primed TNT and falling blocks fall, `dt` seconds on.
+    pub fn advance_falling(
+        &mut self,
+        dt: f32,
+        world: &World,
+        blocks: &impl CollisionWorld,
+        looks: falling::BlockLooks<'_>,
+    ) {
+        self.falling.advance(dt, world, blocks, looks);
+    }
+
+    /// Finds the light on the falling blocks this scene shows. Call it before [`Self::fill`].
+    pub fn light_falling(&mut self, scene: &EntityScene<'_>, looks: falling::BlockLooks<'_>) {
+        if self.falling.is_empty() {
+            return;
+        }
+        let (frustum, max_distance) = scene.view();
+        self.falling.light_in_view(scene.world, looks, |at| {
+            falling_in_view(at, scene.camera, &frustum, max_distance)
+        });
+    }
+
+    /// An entity event packet, for what it changes in the way the entity is drawn.
+    pub fn status(&mut self, world: &World, id: i32, status: i8) {
+        self.falling.event(world, id, status);
     }
 
     /// The places loyalty tridents started back since the last call, to play
@@ -1551,7 +1717,7 @@ impl EntitiesV774Client {
             .get(uuid, properties)
             .and_then(|parsed| parsed.url.as_deref())
         {
-            let _ = self.textures.skin_slot(url);
+            self.textures.request_face(url);
         }
     }
 
@@ -1802,7 +1968,7 @@ impl EntitiesV774Client {
         let parsed = player_skin_of(&mut self.skins, &mut self.own_profile, world, uuid);
         let model = parsed.map_or(SkinModel::Classic, |p| p.model);
         let url = parsed.and_then(|p| p.url.as_deref());
-        match url.and_then(|url| self.textures.skin_slot(url)) {
+        match url.and_then(|url| self.textures.own_skin_slot(url)) {
             Some(slot) => (slot, model),
             None => (default_slot(uuid), default_skin_model(uuid)),
         }
@@ -2066,10 +2232,7 @@ impl EntitiesV774Client {
             .get(scene.local_id)
             .and_then(|e| world.players.get(e.uuid))
             .is_some_and(|i| i.game_mode == 3);
-        let max_distance = scene.render_distance as f32 * 16.0 + DISTANCE_MARGIN;
-        let view_proj =
-            camera.relative_view_proj_reaching(scene.aspect, Mat4::IDENTITY, max_distance);
-        let frustum = Frustum::from_view_proj(&view_proj);
+        let (frustum, max_distance) = scene.view();
         let origin = camera.render_origin().as_dvec3();
         let eye = camera.eye_offset();
         let margin = Vec3::new(CULL_HALF, 0.0, CULL_HALF);
@@ -2109,6 +2272,21 @@ impl EntitiesV774Client {
                         position,
                         projectile_start(),
                         brightness,
+                        mesh,
+                    );
+                }
+                continue;
+            }
+            if let Some((at, look)) = self.falling.sample(entity) {
+                if !entity.is_invisible() {
+                    self.draw_falling(
+                        scene,
+                        entity.id,
+                        name,
+                        at,
+                        look,
+                        &frustum,
+                        max_distance,
                         mesh,
                     );
                 }
@@ -2268,6 +2446,68 @@ impl EntitiesV774Client {
             );
             mesh.set_light_tint(None);
         }
+    }
+
+    /// Draws a primed TNT or a falling block with its feet at `at`.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_falling(
+        &mut self,
+        scene: &EntityScene<'_>,
+        id: i32,
+        name: &str,
+        at: [f64; 3],
+        look: falling::Look,
+        frustum: &Frustum,
+        max_distance: f32,
+        mesh: &mut EntityMeshV774,
+    ) {
+        if matches!(look, falling::Look::Hidden) {
+            return;
+        }
+        let camera = scene.camera;
+        let absolute = DVec3::from_array(at);
+        let position = (absolute - camera.render_origin().as_dvec3()).as_vec3();
+        if !falling_in_view(at, camera, frustum, max_distance) {
+            return;
+        }
+        match look {
+            falling::Look::Primed { left, block } => {
+                let (level, tint) =
+                    self.light_at(scene.world, absolute.as_vec3(), falling::TNT_EYE);
+                self.dropped.draw_primed(
+                    block,
+                    falling::primed_matrix(position, left),
+                    tint.map(|c| c * level),
+                    mako_render::v774::primed::flashes(left),
+                    mesh,
+                );
+            }
+            falling::Look::Block { state } => {
+                if let Some((light, shift)) = self.falling.light(id) {
+                    self.dropped.draw_falling(
+                        state,
+                        position - Vec3::new(0.5, 0.0, 0.5) + Vec3::from(shift),
+                        camera.eye_offset(),
+                        light,
+                        &self.lighting.0,
+                        mesh,
+                    );
+                }
+            }
+            falling::Look::Hidden => {}
+        }
+        let shadow = Shadow {
+            feet: absolute,
+            radius: shadow_radius(name, false, 0),
+            strength: 1.0,
+        };
+        push_shadow(
+            shadow,
+            camera,
+            scene.water.as_ref(),
+            &mut self.shadow_boxes,
+            mesh,
+        );
     }
 
     /// Draws a block or item display: its model under the entity's position, billboard,
@@ -2518,11 +2758,18 @@ impl EntitiesV774Client {
         let mut cape_resource: Option<String> = None;
         let mut elytra_resource: Option<String> = None;
         let (slot, tex_size) = if model.name == "minecraft:player" {
+            let own = self.own_profile.uuid == Some(entity.uuid);
             let parsed = player_skin_of(&mut self.skins, &mut self.own_profile, world, entity.uuid);
             let downloaded = parsed
                 .as_ref()
                 .and_then(|parsed| parsed.url.as_deref())
-                .and_then(|url| self.textures.skin_slot(url));
+                .and_then(|url| {
+                    if own {
+                        self.textures.own_skin_slot(url)
+                    } else {
+                        self.textures.skin_slot(url)
+                    }
+                });
             cape_url = parsed.as_ref().and_then(|parsed| parsed.cape_url.clone());
             slim = match (&downloaded, &parsed) {
                 (Some(_), Some(parsed)) => parsed.model == SkinModel::Slim,
@@ -4021,6 +4268,139 @@ mod tests {
             textures.states.get(hash),
             Some(SkinState::Missing(at)) if *at == old
         ));
+    }
+
+    fn url(index: usize) -> String {
+        format!("http://textures.minecraft.net/texture/{index:04x}")
+    }
+
+    fn offline_textures() -> (EntityTextures, Receiver<Job>) {
+        let mut textures = EntityTextures::default();
+        let (jobs, rx) = channel();
+        textures.jobs = Some(jobs);
+        (textures, rx)
+    }
+
+    fn answer(textures: &EntityTextures, jobs: &Receiver<Job>) -> usize {
+        let mut answered = 0;
+        while let Ok(job) = jobs.try_recv() {
+            let done = Done {
+                hash: job.hash,
+                image: Some(Image {
+                    width: 64,
+                    height: 64,
+                    rgba: vec![255; 64 * 64 * 4],
+                }),
+                cape: job.cape,
+            };
+            assert!(textures.done_tx.send(done).is_ok());
+            answered += 1;
+        }
+        answered
+    }
+
+    fn fill_cells(textures: &mut EntityTextures, jobs: &Receiver<Job>) {
+        for index in 0..SKIN_CELLS {
+            assert!(textures.skin_slot(&url(index)).is_none());
+        }
+        assert_eq!(answer(textures, jobs), SKIN_CELLS);
+        assert_eq!(textures.drain_uploads().count(), SKIN_CELLS);
+    }
+
+    #[test]
+    fn the_skin_cells_are_apart_from_every_other_cell() {
+        let cells: std::collections::HashSet<u16> =
+            (0..SKIN_CELLS).map(EntityTextures::ring_slot).collect();
+        assert_eq!(cells.len(), SKIN_CELLS);
+        let dragon = [0, 1, 16, 17].map(|offset| dragon_slot() + offset);
+        for cell in cells {
+            assert!(cell < SHEET_SLOTS);
+            assert!(!dragon.contains(&cell));
+            assert!(cell != end_crystal::crystal_slot() && cell != end_crystal::beam_slot());
+            assert!(cell < trims::trim_start() || cell > end_crystal::beam_slot());
+            assert!(cell != held_item_slot() && cell != offhand_item_slot());
+        }
+    }
+
+    #[test]
+    fn more_skins_than_cells_settle() {
+        let (mut textures, jobs) = offline_textures();
+        let wanted = SKIN_CELLS + 20;
+        let mut sent = 0;
+        for _ in 0..50 {
+            textures.drain_uploads();
+            let ready = (0..wanted)
+                .filter(|&index| textures.skin_slot(&url(index)).is_some())
+                .count();
+            assert!(sent == 0 || ready == SKIN_CELLS);
+            sent += answer(&textures, &jobs);
+        }
+        assert_eq!(sent, SKIN_CELLS);
+    }
+
+    #[test]
+    fn a_waiting_skin_gets_the_cell_used_longest_ago() {
+        let (mut textures, jobs) = offline_textures();
+        fill_cells(&mut textures, &jobs);
+        for frame in 0..10 {
+            textures.drain_uploads();
+            for index in 0..SKIN_CELLS {
+                if index != 7 && (index != 3 || frame < 3) {
+                    assert!(textures.skin_slot(&url(index)).is_some());
+                }
+            }
+        }
+        assert!(textures.skin_slot(&url(SKIN_CELLS)).is_none());
+        assert_eq!(answer(&textures, &jobs), 1);
+        let slots: Vec<u16> = textures.drain_uploads().map(|(slot, _)| slot).collect();
+        assert_eq!(slots, vec![EntityTextures::ring_slot(7)]);
+    }
+
+    #[test]
+    fn a_face_takes_no_cell_and_loads_once() {
+        let (mut textures, jobs) = offline_textures();
+        textures.request_face(&url(1));
+        textures.request_face(&url(1));
+        assert_eq!(answer(&textures, &jobs), 1);
+        assert_eq!(textures.drain_uploads().count(), 0);
+        assert!(textures.ring.iter().all(Option::is_none));
+        assert_eq!(textures.faces.drain(..).count(), 1);
+        textures.request_face(&url(1));
+        assert_eq!(textures.faces.drain(..).count(), 1);
+        assert_eq!(answer(&textures, &jobs), 0);
+        assert!(textures.skin_slot(&url(1)).is_none());
+        assert_eq!(answer(&textures, &jobs), 1);
+        assert_eq!(textures.drain_uploads().count(), 1);
+        assert!(textures.skin_slot(&url(1)).is_some());
+    }
+
+    #[test]
+    fn a_body_takes_over_a_face_still_loading() {
+        let (mut textures, jobs) = offline_textures();
+        textures.request_face(&url(1));
+        assert!(textures.skin_slot(&url(1)).is_none());
+        assert_eq!(answer(&textures, &jobs), 1);
+        assert_eq!(textures.drain_uploads().count(), 1);
+        assert_eq!(textures.faces.len(), 1);
+    }
+
+    #[test]
+    fn the_own_skin_gets_a_cell_when_all_are_in_use() {
+        let (mut textures, jobs) = offline_textures();
+        fill_cells(&mut textures, &jobs);
+        let own = url(SKIN_CELLS);
+        assert!(textures.own_skin_slot(&own).is_none());
+        assert_eq!(answer(&textures, &jobs), 1);
+        assert_eq!(textures.drain_uploads().count(), 1);
+        for _ in 0..10 {
+            textures.drain_uploads();
+        }
+        for index in SKIN_CELLS + 1..3 * SKIN_CELLS {
+            let _ = textures.skin_slot(&url(index));
+        }
+        answer(&textures, &jobs);
+        textures.drain_uploads();
+        assert!(textures.own_skin_slot(&own).is_some());
     }
 
     #[test]

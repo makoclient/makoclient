@@ -39,6 +39,7 @@ const TONE_ERROR: i32 = 2;
 
 pub fn init(app: &AppWindow) {
     let state = app.global::<SettingsState>();
+    state.set_studio_available(crate::studio_window::AVAILABLE);
     state.set_editor_swatches(ModelRc::new(VecModel::from(
         editor::SWATCHES
             .iter()

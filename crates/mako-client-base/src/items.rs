@@ -503,6 +503,14 @@ mod tests {
     }
 
     #[test]
+    fn a_tinted_top_takes_more_than_full_light_before_it_is_cut() {
+        let green = shaded(0x64c832, 1.31);
+        assert!((green[0] - 100.0 / 255.0 * 1.31).abs() < 1e-6, "{green:?}");
+        assert_eq!(green[1], 1.0);
+        assert_eq!(shaded(WHITE, 1.31), [1.0; 4]);
+    }
+
+    #[test]
     fn tints_follow_item_kind() {
         let icons = ItemIcons {
             models: ItemModels::default(),

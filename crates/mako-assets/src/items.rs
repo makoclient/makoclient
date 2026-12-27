@@ -1945,7 +1945,7 @@ mod tests {
             .map(|face| face.quad)
             .max_by(|a, b| a.shade.total_cmp(&b.shade))
             .unwrap();
-        assert!(top.shade > 1.0);
+        assert!((1.2..1.4).contains(&top.shade), "{}", top.shade);
         let mut shades: Vec<f32> = quads.iter().map(|face| face.quad.shade).collect();
         shades.sort_by(f32::total_cmp);
         assert!(shades[0] < shades[1] && shades[1] < shades[2]);

@@ -16,6 +16,7 @@ use crate::cosmetic_animation::Animation;
 use crate::cosmetic_model::{Attach, CosmeticModel};
 use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
+use crate::entity_boxes::{BOX_LAYOUT, BOX_SIZE, BoxInstance, QUADS_PER_BOX};
 use crate::first_person::MapArms;
 use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot, ViewUniform};
@@ -295,7 +296,7 @@ const SOLID: f32 = 2.0;
 const LAYERS: usize = 12;
 
 /// Where `Living` is interrupted for a ghost: a ghost hides nothing, so what it wears has to come after it.
-/// Both count vertices.
+/// Both count quads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct GhostCut {
     living: u32,
@@ -333,19 +334,112 @@ struct EntityFrame {
 
 const ENTITY_FRAME_SIZE: u64 = std::mem::size_of::<EntityFrame>() as u64;
 
+/// Boxes drawn between the vertices of a batch.
+#[derive(Debug, Clone, Copy)]
+struct Cut {
+    /// The number of vertices drawn before them.
+    at: usize,
+    first: usize,
+    len: usize,
+}
+
+/// A run of a layer, in drawing order.
+#[derive(Debug, Clone, Copy)]
+enum Piece<'a> {
+    Quads(&'a [EntityVertex]),
+    Boxes(&'a [BoxInstance]),
+}
+
+/// Fewer boxes than this between other quads are cheaper as vertices than as a draw of their own.
+const SHORTEST_BOX_RUN: usize = 64;
+
 #[derive(Debug, Default)]
 pub(crate) struct Batch {
     pub(crate) vertices: Vec<EntityVertex>,
+    boxes: Vec<BoxInstance>,
+    cuts: Vec<Cut>,
+    /// Cuts before this one take no more boxes: meshes inserted here are drawn after them.
+    sealed: usize,
 }
 
 impl Batch {
     pub(crate) fn is_empty(&self) -> bool {
-        self.vertices.is_empty()
+        self.vertices.is_empty() && self.boxes.is_empty()
+    }
+
+    fn quads(&self) -> usize {
+        self.vertices.len() / 4 + self.boxes.len() * QUADS_PER_BOX as usize
+    }
+
+    fn push_box(&mut self, instance: BoxInstance) {
+        let at = self.vertices.len();
+        match self.cuts[self.sealed..].last_mut() {
+            Some(cut) if cut.at == at => cut.len += 1,
+            _ => self.cuts.push(Cut {
+                at,
+                first: self.boxes.len(),
+                len: 1,
+            }),
+        }
+        self.boxes.push(instance);
+    }
+
+    fn clear(&mut self) {
+        self.vertices.clear();
+        self.boxes.clear();
+        self.cuts.clear();
+        self.sealed = 0;
+    }
+
+    /// Called before quads are added. A short run of boxes before them is written as vertices
+    /// instead, as `vs_box` would make them, so a crowd that holds things does not cost a draw
+    /// call or two for each of its mobs.
+    #[inline]
+    fn before_quads(&mut self) {
+        if let Some(&cut) = self.cuts[self.sealed..].last()
+            && cut.at == self.vertices.len()
+            && cut.len < SHORTEST_BOX_RUN
+        {
+            for instance in &self.boxes[cut.first..] {
+                self.vertices.extend(instance.vertices());
+            }
+            self.boxes.truncate(cut.first);
+            self.cuts.pop();
+        }
+    }
+
+    /// The number of quads before `end`.
+    fn quads_before(&self, (vertices, cuts): (usize, usize)) -> usize {
+        let boxes: usize = self.cuts[..cuts].iter().map(|cut| cut.len).sum();
+        vertices / 4 + boxes * QUADS_PER_BOX as usize
+    }
+
+    /// Where the end of the batch is, as a number of vertices and of cuts.
+    fn end(&self) -> (usize, usize) {
+        (self.vertices.len(), self.cuts.len())
+    }
+
+    fn pieces<'a>(
+        &'a self,
+        (mut at, first_cut): (usize, usize),
+        (end, last_cut): (usize, usize),
+        each: &mut impl FnMut(Piece<'a>),
+    ) {
+        for cut in &self.cuts[first_cut..last_cut] {
+            if cut.at > at {
+                each(Piece::Quads(&self.vertices[at..cut.at]));
+                at = cut.at;
+            }
+            each(Piece::Boxes(&self.boxes[cut.first..cut.first + cut.len]));
+        }
+        if end > at {
+            each(Piece::Quads(&self.vertices[at..end]));
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn quad_count(&self) -> usize {
-        self.vertices.len() / 4
+        self.quads()
     }
 
     #[cfg(test)]
@@ -447,7 +541,7 @@ pub struct HeadItem<'a> {
 
 /// How `crown` sits on a head, `lift` above its middle.
 pub(crate) fn crown_matrix(crown: &HeadItem<'_>, lift: f32) -> Mat4 {
-    let m = head_item_lifted(crown.skull, lift);
+    let m = head_item_lifted(crown, lift);
     if crown.held.model.builtin == Builtin::Chest {
         let half = Vec3::new(0.5, 0.0, 0.5);
         m * Mat4::from_translation(half)
@@ -458,15 +552,17 @@ pub(crate) fn crown_matrix(crown: &HeadItem<'_>, lift: f32) -> Mat4 {
     }
 }
 
-pub(crate) fn head_item_lifted(skull: bool, lift: f32) -> Mat4 {
-    if skull {
+/// An item in the helmet slot, in the space of the head. A block follows the `head` display of its model, which
+/// resource packs use for hats; skulls have their own place.
+fn head_item_lifted(crown: &HeadItem<'_>, lift: f32) -> Mat4 {
+    if crown.skull {
         return Mat4::from_scale(Vec3::new(SKULL_ON_HEAD, -SKULL_ON_HEAD, -SKULL_ON_HEAD))
             * Mat4::from_translation(Vec3::new(-0.5, 0.0, -0.5));
     }
     Mat4::from_translation(Vec3::new(0.0, -lift, 0.0))
         * Mat4::from_rotation_y(std::f32::consts::PI)
         * Mat4::from_scale(Vec3::new(BLOCK_ON_HEAD, -BLOCK_ON_HEAD, -BLOCK_ON_HEAD))
-        * Mat4::from_translation(Vec3::splat(-0.5))
+        * display_matrix(&crown.held.model.head)
 }
 
 fn hidden_by_gear(
@@ -550,8 +646,8 @@ pub struct PlayerInstance {
     pub extras: PlayerExtras,
 }
 
-/// Meshes built on other threads. In every layer they are drawn after the first `at` vertices of
-/// the mesh that holds them and before the rest, so they are not copied into it.
+/// Meshes built on other threads. In every layer they are drawn after what the mesh that holds
+/// them had when they were added, up to `at`, and before the rest, so they are not copied into it.
 #[derive(Debug, Default)]
 struct Inserted {
     /// Shared with the queue while their vertices wait to be written.
@@ -559,7 +655,8 @@ struct Inserted {
     /// Parts of an earlier frame the queue still held when they were wanted again.
     held: Vec<Arc<EntityMesh>>,
     used: usize,
-    at: [usize; LAYERS],
+    /// Vertices and cuts, as `Batch::end` counts them.
+    at: [(usize, usize); LAYERS],
     /// How many ghost cuts the mesh had before them.
     cuts: usize,
 }
@@ -589,6 +686,8 @@ pub struct EntityMesh {
     /// Normals of full length, which the client only asks for around a slime.
     pub(crate) full_normals: bool,
     pub(crate) hd_capes: u8,
+    /// Whether whole boxes are sent as one record each instead of as vertices.
+    box_instances: bool,
     still_capes: bool,
     worn: Vec<WornModel>,
     /// 3D skin layers per skin slot, classic and slim (`skin_mesh`).
@@ -624,6 +723,7 @@ impl Default for EntityMesh {
             mirrored: false,
             raw_normals: false,
             full_normals: false,
+            box_instances: false,
             hd_capes: 0,
             still_capes: false,
             worn: Vec::new(),
@@ -655,6 +755,23 @@ pub(crate) fn sheet_uv(origin: (u32, u32), u: f32, v: f32) -> [f32; 2] {
 }
 
 impl EntityMesh {
+    /// A mesh that leaves the faces of whole boxes to the vertex shader.
+    pub fn with_box_instances() -> Self {
+        Self {
+            box_instances: true,
+            ..Self::default()
+        }
+    }
+
+    /// Draws something that has quads between its boxes. Its boxes are written as vertices at
+    /// once: its runs of records would be too short to be worth a draw call.
+    pub(crate) fn between_quads(&mut self, holds: bool, draw: impl FnOnce(&mut Self)) {
+        let records = self.box_instances;
+        self.box_instances &= !holds;
+        draw(self);
+        self.box_instances = records;
+    }
+
     pub fn lamp_rgb(&self) -> [f32; 3] {
         self.lamp
     }
@@ -702,10 +819,10 @@ impl EntityMesh {
         self.ghosting = true;
         draw(self);
         self.ghosting = false;
-        let vertices = |layer: Layer| self.batches[layer as usize].vertices.len() as u32;
+        let quads = |layer: Layer| self.batches[layer as usize].quads() as u32;
         self.ghost_cuts.push(GhostCut {
-            living: vertices(Layer::Living),
-            ghost_end: vertices(Layer::Ghost),
+            living: quads(Layer::Living),
+            ghost_end: quads(Layer::Ghost),
         });
     }
 
@@ -774,7 +891,7 @@ impl EntityMesh {
         self.ghost_cuts.clear();
         self.inserted.used = 0;
         for batch in &mut self.batches {
-            batch.vertices.clear();
+            batch.clear();
         }
     }
 
@@ -786,28 +903,31 @@ impl EntityMesh {
         &self.inserted.parts[..self.inserted.used]
     }
 
-    /// The own vertices of a layer that come before the inserted meshes and after them.
-    fn own_around(&self, layer: usize) -> (&[EntityVertex], &[EntityVertex]) {
-        let own = self.batches[layer].vertices.as_slice();
+    /// The runs of a layer in drawing order, each with the inserted mesh it lies in, if any.
+    fn pieces<'a>(&'a self, layer: usize, mut each: impl FnMut(Option<&'a Arc<Self>>, Piece<'a>)) {
+        let own = &self.batches[layer];
         let at = if self.inserted.used == 0 {
-            own.len()
+            own.end()
         } else {
             self.inserted.at[layer]
         };
-        own.split_at(at)
+        own.pieces((0, 0), at, &mut |piece| each(None, piece));
+        for part in self.parts() {
+            let batch = &part.batches[layer];
+            batch.pieces((0, 0), batch.end(), &mut |piece| each(Some(part), piece));
+        }
+        own.pieces(at, own.end(), &mut |piece| each(None, piece));
     }
 
-    /// The vertices of a layer in drawing order.
+    /// The vertices of a layer in drawing order, boxes turned into vertices as `vs_box` does.
     #[cfg(test)]
-    pub(crate) fn runs(&self, layer: usize) -> impl Iterator<Item = &[EntityVertex]> {
-        let (before, after) = self.own_around(layer);
-        std::iter::once(before)
-            .chain(
-                self.parts()
-                    .iter()
-                    .map(move |part| part.batches[layer].vertices.as_slice()),
-            )
-            .chain(std::iter::once(after))
+    pub(crate) fn flattened(&self, layer: usize) -> Vec<EntityVertex> {
+        let mut vertices = Vec::new();
+        self.pieces(layer, |_, piece| match piece {
+            Piece::Quads(run) => vertices.extend_from_slice(run),
+            Piece::Boxes(run) => vertices.extend(run.iter().flat_map(BoxInstance::vertices)),
+        });
+        vertices
     }
 
     /// The ghost cuts of the mesh and its inserted meshes together, in drawing order.
@@ -826,25 +946,28 @@ impl EntityMesh {
         };
         let (before, after) = self.ghost_cuts.split_at(self.inserted.cuts);
         let mut all = before.to_vec();
-        let mut start = layers.map(|layer| self.inserted.at[layer]);
+        let mut start =
+            layers.map(|layer| self.batches[layer].quads_before(self.inserted.at[layer]));
         for part in self.parts() {
             all.extend(shifted(&part.ghost_cuts, start));
             for (start, layer) in start.iter_mut().zip(layers) {
-                *start += part.batches[layer].vertices.len();
+                *start += part.batches[layer].quads();
             }
         }
-        all.extend(shifted(
-            after,
-            layers.map(|layer| self.crowd_vertices(layer)),
-        ));
+        all.extend(shifted(after, layers.map(|layer| self.crowd_quads(layer))));
         all
     }
 
-    fn crowd_vertices(&self, layer: usize) -> usize {
+    fn crowd_quads(&self, layer: usize) -> usize {
         self.parts()
             .iter()
-            .map(|part| part.batches[layer].vertices.len())
+            .map(|part| part.batches[layer].quads())
             .sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds_boxes(&self) -> bool {
+        self.batches.iter().any(|batch| !batch.boxes.is_empty())
     }
 
     #[cfg(test)]
@@ -866,6 +989,7 @@ impl EntityMesh {
         self.old_held = of.old_held;
         self.armour_hurt = of.armour_hurt;
         self.ghost = of.ghost;
+        self.box_instances = of.box_instances;
         self.eye = of.eye;
         self.origin = of.origin;
         #[cfg(test)]
@@ -895,11 +1019,14 @@ impl EntityMesh {
                 part.start_part(self);
             }
         }
+        for batch in &mut self.batches {
+            batch.sealed = batch.cuts.len();
+        }
         self.inserted = Inserted {
             parts,
             held,
             used: count,
-            at: std::array::from_fn(|layer| self.batches[layer].vertices.len()),
+            at: std::array::from_fn(|layer| self.batches[layer].end()),
             cuts: self.ghost_cuts.len(),
         };
         Some(
@@ -1087,8 +1214,10 @@ impl EntityMesh {
     }
 
     pub fn quad_count(&self) -> usize {
-        (0..LAYERS)
-            .map(|layer| (self.batches[layer].vertices.len() + self.crowd_vertices(layer)) / 4)
+        std::iter::once(&self.batches)
+            .chain(self.parts().iter().map(|part| &part.batches))
+            .flatten()
+            .map(Batch::quads)
             .sum()
     }
 
@@ -1152,9 +1281,9 @@ impl EntityMesh {
             lamp,
         };
         // A range knows its length, so the vertices are written in place after one capacity check.
-        self.batches[layer as usize]
-            .vertices
-            .extend((0..4).map(vertex));
+        let batch = &mut self.batches[layer as usize];
+        batch.before_quads();
+        batch.vertices.extend((0..4).map(vertex));
     }
 
     pub fn border_wall(&mut self, corners: [Vec3; 4], tile: [[f32; 2]; 4], color: Color) {
@@ -1270,7 +1399,9 @@ impl EntityMesh {
         self.mesh_here = self.eye.is_none_or(|eye| {
             eye.distance_squared(feet) <= crate::skin_mesh::MESH_DISTANCE.powi(2)
         });
-        self.model(player, root, Mat3::IDENTITY, held, head);
+        self.between_quads(held.is_some() || head.is_some(), |mesh| {
+            mesh.model(player, root, Mat3::IDENTITY, held, head);
+        });
         self.mesh_here = true;
     }
 
@@ -1649,6 +1780,25 @@ impl EntityMesh {
         });
         let lights = [neg_z, z, neg_x, x, neg_y, y];
         let uvs = box_uvs(b);
+        // The box pipelines exist for the layers boxes are drawn in.
+        if self.box_instances
+            && !self.mirrored
+            && matches!(layer, Layer::Model | Layer::Living | Layer::Translucent)
+            && points.iter().all(|p| p.is_finite())
+            && base.iter().all(|c| c.is_finite())
+        {
+            let instance = BoxInstance::new(
+                points,
+                b,
+                (origin, scale),
+                lights,
+                base,
+                lamp_bytes(self.lamp),
+                extra,
+            );
+            self.batches[layer as usize].push_box(instance);
+            return;
+        }
         self.batches[layer as usize].vertices.reserve(24);
         for side in DRAW_ORDER {
             let [u0, v0, u1, v1] = uvs[side].map(|c| c * scale);
@@ -2326,47 +2476,69 @@ pub struct LabelLine {
     pub color: Color,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct Range {
-    base_vertex: i32,
-    count: u32,
-}
+/// The vertices or boxes of one layer of an inserted mesh, as the queue reads them.
+struct PartVertices(Arc<EntityMesh>, usize);
 
-impl Range {
-    fn new(first_vertex: usize, vertices: usize) -> Self {
-        Self {
-            base_vertex: first_vertex as i32,
-            count: (vertices / 4 * 6) as u32,
-        }
-    }
-}
-
-/// The vertices of one layer of an inserted mesh, as the queue reads them.
-struct PartLayer(Arc<EntityMesh>, usize);
-
-impl AsRef<[u8]> for PartLayer {
+impl AsRef<[u8]> for PartVertices {
     fn as_ref(&self) -> &[u8] {
         bytemuck::cast_slice(&self.0.batches[self.1].vertices)
     }
 }
 
-/// What a stream draws. A layer is drawn in three ranges: the mesh's own vertices before its
-/// inserted meshes, the inserted meshes, and its own after them. Own vertices go through the frame
-/// arena; inserted ones are written from where they were built into a buffer of their own.
+struct PartBoxes(Arc<EntityMesh>, usize);
+
+impl AsRef<[u8]> for PartBoxes {
+    fn as_ref(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.0.batches[self.1].boxes)
+    }
+}
+
+/// One draw call: `count` vertices or boxes from `first` of the frame's own buffer or the crowd's.
+#[derive(Debug, Clone, Copy)]
+struct Draw {
+    boxes: bool,
+    crowd: bool,
+    first: u32,
+    count: u32,
+}
+
+impl Draw {
+    fn quads(self) -> u32 {
+        if self.boxes {
+            self.count * QUADS_PER_BOX
+        } else {
+            self.count / 4
+        }
+    }
+}
+
+/// What a stream draws. Own vertices and boxes go through the frame arena; those of inserted
+/// meshes are written from where they were built into buffers of their own.
 #[derive(Clone, Default)]
 struct Geometry {
     own: Option<ArenaSlice>,
+    own_boxes: Option<ArenaSlice>,
     crowd: Option<wgpu::Buffer>,
-    ranges: [[Range; 3]; LAYERS],
+    crowd_boxes: Option<wgpu::Buffer>,
+    draws: Vec<Draw>,
+    /// Where in `draws` each layer ends.
+    ends: [usize; LAYERS],
     ghost_cuts: Vec<GhostCut>,
 }
 
 impl Geometry {
     fn is_empty(&self) -> bool {
-        self.ranges.iter().flatten().all(|r| r.count == 0)
+        self.draws.is_empty()
     }
 
-    /// Returns the most quads any one range draws.
+    fn clear(&mut self) {
+        self.own = None;
+        self.own_boxes = None;
+        self.draws.clear();
+        self.ends = [0; LAYERS];
+    }
+
+    /// Returns the most quads any one draw takes from the index buffer.
     fn upload(
         &mut self,
         device: &wgpu::Device,
@@ -2374,72 +2546,128 @@ impl Geometry {
         arena: &mut FrameArena,
         mesh: &EntityMesh,
     ) -> u32 {
-        self.ranges = [[Range::default(); 3]; LAYERS];
-        self.own = None;
+        self.clear();
         self.ghost_cuts = mesh.all_ghost_cuts();
-        let crowd: usize = (0..LAYERS).map(|layer| mesh.crowd_vertices(layer)).sum();
-        let own: usize = mesh.batches.iter().map(|b| b.vertices.len()).sum();
+        let bytes = |batches: &[Batch; LAYERS]| {
+            batches.iter().fold((0, 0), |(vertices, boxes), batch| {
+                (
+                    vertices + (batch.vertices.len() * VERTEX_SIZE) as u64,
+                    boxes + (batch.boxes.len() * BOX_SIZE) as u64,
+                )
+            })
+        };
+        let (crowd, crowd_boxes) = mesh.parts().iter().fold((0, 0), |sum, part| {
+            let (vertices, boxes) = bytes(&part.batches);
+            (sum.0 + vertices, sum.1 + boxes)
+        });
+        let (own, own_boxes) = bytes(&mesh.batches);
         // As when the arena cannot hold a frame, one too large for any buffer is not drawn.
-        if (crowd * VERTEX_SIZE) as u64 > device.limits().max_buffer_size {
+        if crowd.max(crowd_boxes) > device.limits().max_buffer_size {
             return 0;
         }
+        // Both are asked for even if the first does not fit, so the arena grows for the two at once.
         if own > 0 {
-            let Some(slice) = arena.reserve((own * VERTEX_SIZE) as u64) else {
-                return 0;
-            };
-            self.own = Some(slice);
+            self.own = arena.reserve(own);
+        }
+        if own_boxes > 0 {
+            self.own_boxes = arena.reserve(own_boxes);
+        }
+        if (own > 0 && self.own.is_none()) || (own_boxes > 0 && self.own_boxes.is_none()) {
+            return 0;
         }
         if crowd > 0 {
-            self.reserve_crowd(device, (crowd * VERTEX_SIZE) as u64);
+            reserve_crowd(&mut self.crowd, device, crowd);
         }
-        let mut own_at = 0usize;
-        let mut crowd_at = 0usize;
+        if crowd_boxes > 0 {
+            reserve_crowd(&mut self.crowd_boxes, device, crowd_boxes);
+        }
+        // Vertices and boxes written so far, to the own buffers and to the crowd's.
+        let mut own_at = [0usize; 2];
+        let mut crowd_at = [0usize; 2];
         let mut max_quads = 0u32;
-        for (layer, ranges) in self.ranges.iter_mut().enumerate() {
-            let (before, after) = mesh.own_around(layer);
-            for (i, run) in [(0, before), (2, after)] {
-                if let Some(slice) = &self.own
-                    && !run.is_empty()
-                {
-                    let at = (own_at * VERTEX_SIZE) as u64;
-                    arena.write(slice, at, bytemuck::cast_slice(run));
-                    ranges[i] = Range::new(own_at, run.len());
-                    own_at += run.len();
+        for layer in 0..LAYERS {
+            let start = self.draws.len();
+            mesh.pieces(layer, |part, piece| {
+                let (boxes, data, count): (bool, &[u8], usize) = match piece {
+                    Piece::Quads(run) => (false, bytemuck::cast_slice(run), run.len()),
+                    Piece::Boxes(run) => (true, bytemuck::cast_slice(run), run.len()),
+                };
+                let size = if boxes { BOX_SIZE } else { VERTEX_SIZE };
+                let crowd = part.is_some();
+                let written = if crowd { &mut crowd_at } else { &mut own_at };
+                let first = written[usize::from(boxes)];
+                written[usize::from(boxes)] += count;
+                if !crowd {
+                    let slice = if boxes { &self.own_boxes } else { &self.own };
+                    if let Some(slice) = slice {
+                        arena.write(slice, (first * size) as u64, data);
+                    }
                 }
+                let (first, count) = (first as u32, count as u32);
+                match self.draws[start..].last_mut() {
+                    Some(last)
+                        if last.boxes == boxes
+                            && last.crowd == crowd
+                            && last.first + last.count == first =>
+                    {
+                        last.count += count;
+                    }
+                    _ => self.draws.push(Draw {
+                        boxes,
+                        crowd,
+                        first,
+                        count,
+                    }),
+                }
+            });
+            self.ends[layer] = self.draws.len();
+            for draw in &self.draws[start..] {
+                max_quads = max_quads.max(if draw.boxes {
+                    QUADS_PER_BOX
+                } else {
+                    draw.count / 4
+                });
             }
-            let first = crowd_at;
+        }
+        // An inserted mesh's vertices and boxes are each drawn in the order it holds them, so
+        // they are handed to the queue whole.
+        let mut crowd_at = [0u64; 2];
+        for layer in 0..LAYERS {
             for part in mesh.parts() {
-                let len = part.batches[layer].vertices.len();
+                let batch = &part.batches[layer];
                 if let Some(buffer) = &self.crowd
-                    && len > 0
+                    && !batch.vertices.is_empty()
                 {
-                    let at = (crowd_at * VERTEX_SIZE) as u64;
-                    queue.write_buffer_shared(buffer, at, Box::new(PartLayer(part.clone(), layer)));
-                    crowd_at += len;
+                    let data = Box::new(PartVertices(part.clone(), layer));
+                    queue.write_buffer_shared(buffer, crowd_at[0], data);
+                    crowd_at[0] += (batch.vertices.len() * VERTEX_SIZE) as u64;
+                }
+                if let Some(buffer) = &self.crowd_boxes
+                    && !batch.boxes.is_empty()
+                {
+                    let data = Box::new(PartBoxes(part.clone(), layer));
+                    queue.write_buffer_shared(buffer, crowd_at[1], data);
+                    crowd_at[1] += (batch.boxes.len() * BOX_SIZE) as u64;
                 }
             }
-            ranges[CROWD] = Range::new(first, crowd_at - first);
-            max_quads = ranges
-                .iter()
-                .fold(max_quads, |most, r| most.max(r.count / 6));
         }
         max_quads
     }
+}
 
-    fn reserve_crowd(&mut self, device: &wgpu::Device, size: u64) {
-        if self.crowd.as_ref().is_some_and(|b| b.size() >= size) {
-            return;
-        }
-        let size = size
-            .next_power_of_two()
-            .min(device.limits().max_buffer_size);
-        self.crowd = Some(device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("entity crowd"),
-            size,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | read_back_in_tests(),
-            mapped_at_creation: false,
-        }));
+fn reserve_crowd(buffer: &mut Option<wgpu::Buffer>, device: &wgpu::Device, size: u64) {
+    if buffer.as_ref().is_some_and(|b| b.size() >= size) {
+        return;
     }
+    let size = size
+        .next_power_of_two()
+        .min(device.limits().max_buffer_size);
+    *buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("entity crowd"),
+        size,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST | read_back_in_tests(),
+        mapped_at_creation: false,
+    }));
 }
 
 pub(crate) fn read_back_in_tests() -> wgpu::BufferUsages {
@@ -2449,9 +2677,6 @@ pub(crate) fn read_back_in_tests() -> wgpu::BufferUsages {
         wgpu::BufferUsages::empty()
     }
 }
-
-/// The index of the middle range, which reads from the crowd buffer.
-const CROWD: usize = 1;
 
 struct Stream {
     bind_group: wgpu::BindGroup,
@@ -2518,8 +2743,7 @@ impl Stream {
         mesh: &EntityMesh,
         glint_time: f32,
     ) -> u32 {
-        self.geometry.ranges = [[Range::default(); 3]; LAYERS];
-        self.geometry.own = None;
+        self.geometry.clear();
         if mesh.is_empty() {
             return 0;
         }
@@ -2533,7 +2757,7 @@ impl Stream {
 
     fn draw(
         &self,
-        pipelines: &Deferred<[wgpu::RenderPipeline; LAYERS]>,
+        pipelines: &Deferred<[wgpu::RenderPipeline; PIPELINES]>,
         indices: &wgpu::Buffer,
         pass: &mut wgpu::RenderPass<'_>,
     ) {
@@ -2544,34 +2768,47 @@ impl Stream {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         let part = |pass: &mut wgpu::RenderPass<'_>, layer: usize, quads: std::ops::Range<u32>| {
-            pass.set_pipeline(&pipelines[layer]);
+            let start = layer.checked_sub(1).map_or(0, |below| geometry.ends[below]);
             let mut first = 0;
-            for (i, range) in geometry.ranges[layer].iter().enumerate() {
-                let end = first + range.count;
-                let indices = quads.start.max(first)..quads.end.min(end);
-                let vertices = if i == CROWD {
-                    geometry.crowd.as_ref().map(|b| b.slice(..))
-                } else {
-                    geometry.own.as_ref().map(ArenaSlice::slice)
-                };
-                if let Some(vertices) = vertices
-                    && !indices.is_empty()
-                {
-                    pass.set_vertex_buffer(0, vertices);
-                    let indices = indices.start - first..indices.end - first;
-                    pass.draw_indexed(indices, range.base_vertex, 0..1);
-                }
+            for draw in &geometry.draws[start..geometry.ends[layer]] {
+                let end = first + draw.quads();
+                let run = quads.start.max(first)..quads.end.min(end);
+                let skipped = run.start - first;
                 first = end;
+                let vertices = match (draw.boxes, draw.crowd) {
+                    (false, false) => geometry.own.as_ref().map(ArenaSlice::slice),
+                    (true, false) => geometry.own_boxes.as_ref().map(ArenaSlice::slice),
+                    (false, true) => geometry.crowd.as_ref().map(|b| b.slice(..)),
+                    (true, true) => geometry.crowd_boxes.as_ref().map(|b| b.slice(..)),
+                };
+                let Some(vertices) = vertices else { continue };
+                if run.is_empty() {
+                    continue;
+                }
+                pass.set_vertex_buffer(0, vertices);
+                if draw.boxes {
+                    pass.set_pipeline(&pipelines[box_pipeline(layer)]);
+                    // A run is cut between boxes only.
+                    let from = draw.first + skipped / QUADS_PER_BOX;
+                    let instances = from..from + (run.end - run.start) / QUADS_PER_BOX;
+                    // The first six quads of the index buffer are the faces of one box.
+                    pass.draw_indexed(0..QUADS_PER_BOX * 6, 0, instances);
+                } else {
+                    pass.set_pipeline(&pipelines[layer]);
+                    let indices = skipped * 6..(skipped + run.end - run.start) * 6;
+                    pass.draw_indexed(indices, draw.first as i32, 0..1);
+                }
             }
         };
         let (living, ghost) = (Layer::Living as usize, Layer::Ghost as usize);
-        for (layer, ranges) in geometry.ranges.iter().enumerate() {
-            let count: u32 = ranges.iter().map(|range| range.count).sum();
+        let mut start = 0;
+        for (layer, &end) in geometry.ends.iter().enumerate() {
+            let count: u32 = geometry.draws[start..end].iter().map(|d| d.quads()).sum();
             let mut drawn = 0;
             if layer == living {
                 let mut ghosts = 0;
                 for cut in &geometry.ghost_cuts {
-                    let [until, ghost_end] = [cut.living, cut.ghost_end].map(|at| at / 4 * 6);
+                    let [until, ghost_end] = [cut.living, cut.ghost_end];
                     if until > drawn {
                         part(pass, living, drawn..until);
                     }
@@ -2584,12 +2821,27 @@ impl Stream {
             if layer != ghost && count > drawn {
                 part(pass, layer, drawn..count);
             }
+            start = end;
         }
     }
 }
 
+/// The pipelines of the layers, then those that draw boxes in the model, living and translucent
+/// layers.
+const PIPELINES: usize = LAYERS + 3;
+
+fn box_pipeline(layer: usize) -> usize {
+    if layer == Layer::Model as usize {
+        LAYERS
+    } else if layer == Layer::Living as usize {
+        LAYERS + 1
+    } else {
+        LAYERS + 2
+    }
+}
+
 pub struct EntityRenderer {
-    pipelines: Deferred<[wgpu::RenderPipeline; LAYERS]>,
+    pipelines: Deferred<[wgpu::RenderPipeline; PIPELINES]>,
     depth_reset: Deferred<wgpu::RenderPipeline>,
     sheet: wgpu::Texture,
     quad_indices: QuadIndices,
@@ -2710,27 +2962,40 @@ impl EntityRenderer {
         let pipelines = {
             let device = device.clone();
             Deferred::after_first_frame(move || {
-                let shader = device.create_shader_module(wgpu::include_wgsl!("entities.wgsl"));
-                let make_full = |label,
-                                 cull,
-                                 compare,
-                                 depth_write,
-                                 entry: &str,
-                                 blend: wgpu::BlendState| {
-                    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                    label: Some("entities"),
+                    source: wgpu::ShaderSource::Wgsl(
+                        concat!(
+                            include_str!("entities.wgsl"),
+                            include_str!("entity_boxes.wgsl")
+                        )
+                        .into(),
+                    ),
+                });
+                let vertices = wgpu::VertexBufferLayout {
+                    array_stride: VERTEX_SIZE as u64,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &wgpu::vertex_attr_array![
+                        0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x2,
+                        4 => Unorm8x4
+                    ],
+                };
+                let make_full =
+                    |label,
+                     cull,
+                     compare,
+                     depth_write,
+                     entry: &str,
+                     blend: wgpu::BlendState,
+                     (vertex_entry, buffer): (&str, &wgpu::VertexBufferLayout<'_>)| {
+                        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                     label: Some(label),
                     layout: Some(&pipeline_layout),
                     vertex: wgpu::VertexState {
                         module: &shader,
-                        entry_point: Some("vs_main"),
+                        entry_point: Some(vertex_entry),
                         compilation_options: Default::default(),
-                        buffers: &[Some(wgpu::VertexBufferLayout {
-                            array_stride: VERTEX_SIZE as u64,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![
-                                0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x2, 4 => Unorm8x4
-                            ],
-                        })],
+                        buffers: &[Some(buffer.clone())],
                     },
                     primitive: wgpu::PrimitiveState {
                         cull_mode: cull,
@@ -2766,6 +3031,18 @@ impl EntityRenderer {
                         depth_write,
                         "fs_main",
                         wgpu::BlendState::ALPHA_BLENDING,
+                        ("vs_main", &vertices),
+                    )
+                };
+                let make_box = |label, cull, depth_write| {
+                    make_full(
+                        label,
+                        cull,
+                        wgpu::CompareFunction::LessEqual,
+                        depth_write,
+                        "fs_main",
+                        wgpu::BlendState::ALPHA_BLENDING,
+                        ("vs_box", &BOX_LAYOUT),
                     )
                 };
                 let additive = wgpu::BlendState {
@@ -2819,6 +3096,7 @@ impl EntityRenderer {
                         false,
                         "fs_glint",
                         additive,
+                        ("vs_main", &vertices),
                     ),
                     make_full(
                         "emissive",
@@ -2827,6 +3105,7 @@ impl EntityRenderer {
                         true,
                         "fs_emissive",
                         additive,
+                        ("vs_main", &vertices),
                     ),
                     make_full(
                         "auras",
@@ -2835,6 +3114,7 @@ impl EntityRenderer {
                         false,
                         "fs_emissive",
                         additive,
+                        ("vs_main", &vertices),
                     ),
                     make_full(
                         "world border",
@@ -2843,6 +3123,7 @@ impl EntityRenderer {
                         false,
                         "fs_border",
                         wgpu::BlendState::ALPHA_BLENDING,
+                        ("vs_main", &vertices),
                     ),
                     make_full(
                         "ghosts",
@@ -2851,6 +3132,7 @@ impl EntityRenderer {
                         false,
                         "fs_ghost",
                         wgpu::BlendState::ALPHA_BLENDING,
+                        ("vs_main", &vertices),
                     ),
                     make_full(
                         "flares",
@@ -2859,7 +3141,11 @@ impl EntityRenderer {
                         false,
                         "fs_emissive",
                         additive,
+                        ("vs_main", &vertices),
                     ),
+                    make_box("entity model boxes", Some(wgpu::Face::Back), true),
+                    make_box("living entity boxes", None, true),
+                    make_box("translucent entity boxes", None, false),
                 ]
             })
         };
@@ -3298,6 +3584,53 @@ impl Region {
 mod tests {
     use super::*;
     use mako_world::SKIN_PARTS_ALL;
+
+    /// The size and place compared with pictures of the real client wearing a hat from a resource pack.
+    #[test]
+    fn a_block_on_the_head_follows_the_head_display_of_its_model() {
+        let on_head = |head: mako_assets::ItemDisplay, skull| {
+            let model = HeldModel {
+                quads: Vec::new(),
+                block: true,
+                builtin: Builtin::None,
+                third_person: Default::default(),
+                first_person: Default::default(),
+                head,
+            };
+            let crown = HeadItem {
+                held: HeldItem {
+                    model: &model,
+                    enchanted: false,
+                    uv_shift: [0.0; 2],
+                    skull_skin: None,
+                    tints: [[1.0; 4]; 5],
+                },
+                skull,
+            };
+            crown_matrix(&crown, HEAD_ITEM_LIFT)
+        };
+        let plain = mako_assets::ItemDisplay::default();
+        let grown = mako_assets::ItemDisplay {
+            scale: [1.6; 3],
+            ..plain
+        };
+        let moved = mako_assets::ItemDisplay {
+            translation: [3.0 / 16.0, 5.0 / 16.0, -4.0 / 16.0],
+            ..plain
+        };
+        let centre = |display| on_head(display, false).transform_point3(Vec3::splat(0.5));
+        let width = |display| on_head(display, false).transform_vector3(Vec3::X).length();
+        assert!((width(plain) - 0.625).abs() < 1e-5);
+        assert!((width(grown) - 1.0).abs() < 1e-5);
+        assert!((centre(plain) - Vec3::new(0.0, -0.25, 0.0)).length() < 1e-5);
+        assert!((centre(grown) - centre(plain)).length() < 1e-5);
+        let shift = centre(moved) - centre(plain);
+        assert!(
+            (shift - 1.25 * Vec3::new(-3.0, -5.0, -4.0) / 16.0).length() < 1e-5,
+            "{shift}"
+        );
+        assert_eq!(on_head(plain, true), on_head(moved, true));
+    }
 
     fn player(model: SkinModel, textured: bool) -> PlayerInstance {
         PlayerInstance {
@@ -4883,6 +5216,56 @@ mod tests {
     }
 
     #[test]
+    fn a_worn_hat_stays_put_on_the_head_in_every_pose() {
+        let on_head = |pose: PlayerPose, position: Vec3, body_yaw: f32| {
+            let wearer = PlayerInstance {
+                pose,
+                position,
+                body_yaw,
+                ..player(SkinModel::Classic, true)
+            };
+            let mut bare = EntityMesh::default();
+            bare.player(&wearer);
+            let bare: Vec<Vec3> = bare.positions().collect();
+            let mut mesh = EntityMesh::default();
+            mesh.wear(hat(false, 0));
+            mesh.player(&wearer);
+            let feet = render_feet(position, pose.sneaking);
+            let head = root_matrix(feet, body_yaw, pose.sneaking)
+                * pose
+                    .skeleton(SkinModel::Classic)
+                    .joint(PartKind::Head)
+                    .matrix();
+            let to_head = head.inverse();
+            mesh.positions()
+                .filter(|corner| !bare.contains(corner))
+                .map(|corner| to_head.transform_point3(corner))
+                .collect::<Vec<Vec3>>()
+        };
+        let rest = on_head(PlayerPose::default(), Vec3::ZERO, 0.0);
+        assert!(!rest.is_empty());
+        for step in 0..300 {
+            let t = step as f32;
+            let pose = PlayerPose {
+                head_yaw: (t * 0.7).sin() * 75.0,
+                head_pitch: (t * 0.31).cos() * 90.0,
+                limb_swing: t * 0.4,
+                limb_amount: (t % 11.0) / 10.0,
+                age: t,
+                swing: (t % 7.0) / 7.0,
+                sneaking: step % 3 == 0,
+                sitting: step % 5 == 0,
+                ..PlayerPose::default()
+            };
+            let moved = on_head(pose, Vec3::new(t * 0.1, 3.0, -t * 0.05), t * 17.0);
+            assert_eq!(moved.len(), rest.len(), "step {step}");
+            for (now, then) in moved.iter().zip(&rest) {
+                assert!((*now - *then).length() < 2e-4, "step {step}: {now} {then}");
+            }
+        }
+    }
+
+    #[test]
     fn a_preview_draws_the_model_at_the_given_matrix() {
         let model = CosmeticModel::parse(HAT.as_bytes(), Attach::Head, (32, 32)).unwrap();
         let mut mesh = EntityMesh::default();
@@ -4941,29 +5324,41 @@ mod tests {
 
     /// The bytes the draws of each layer would read, in the order they are drawn.
     fn uploaded(device: &wgpu::Device, queue: &GatedQueue, geometry: &Geometry) -> Vec<Vec<u8>> {
-        let own = geometry.own.as_ref().map(|own| {
-            let bytes = read_back(device, queue, own.buffer());
-            (bytes, own.offset() as usize)
-        });
-        let crowd = geometry
-            .crowd
-            .as_ref()
-            .map(|crowd| (read_back(device, queue, crowd), 0));
+        let arena = |slice: &Option<ArenaSlice>| {
+            slice.as_ref().map(|s| {
+                let bytes = read_back(device, queue, s.buffer());
+                bytes[s.offset() as usize..].to_vec()
+            })
+        };
+        let crowd =
+            |buffer: &Option<wgpu::Buffer>| buffer.as_ref().map(|b| read_back(device, queue, b));
+        let sources = [
+            [arena(&geometry.own), arena(&geometry.own_boxes)],
+            [crowd(&geometry.crowd), crowd(&geometry.crowd_boxes)],
+        ];
+        let mut start = 0;
         geometry
-            .ranges
+            .ends
             .iter()
-            .map(|ranges| {
+            .map(|&end| {
                 let mut layer = Vec::new();
-                for (i, range) in ranges.iter().enumerate() {
-                    if range.count == 0 {
-                        continue;
+                for draw in &geometry.draws[start..end] {
+                    let bytes = sources[usize::from(draw.crowd)][usize::from(draw.boxes)]
+                        .as_ref()
+                        .unwrap();
+                    let size = if draw.boxes { BOX_SIZE } else { VERTEX_SIZE };
+                    let from = draw.first as usize * size;
+                    let run = &bytes[from..from + draw.count as usize * size];
+                    if draw.boxes {
+                        let boxes: Vec<BoxInstance> = bytemuck::pod_collect_to_vec(run);
+                        for vertices in boxes.iter().map(BoxInstance::vertices) {
+                            layer.extend_from_slice(bytemuck::cast_slice(&vertices));
+                        }
+                    } else {
+                        layer.extend_from_slice(run);
                     }
-                    let source = if i == CROWD { &crowd } else { &own };
-                    let (bytes, start) = source.as_ref().unwrap();
-                    let from = start + range.base_vertex as usize * VERTEX_SIZE;
-                    let len = range.count as usize / 6 * 4 * VERTEX_SIZE;
-                    layer.extend_from_slice(&bytes[from..from + len]);
                 }
+                start = end;
                 layer
             })
             .collect()
@@ -4994,11 +5389,7 @@ mod tests {
 
     fn expected(mesh: &EntityMesh) -> Vec<Vec<u8>> {
         (0..LAYERS)
-            .map(|layer| {
-                mesh.runs(layer)
-                    .flat_map(|run| bytemuck::cast_slice::<_, u8>(run).to_vec())
-                    .collect()
-            })
+            .map(|layer| bytemuck::cast_slice(&mesh.flattened(layer)).to_vec())
             .collect()
     }
 
@@ -5076,6 +5467,36 @@ mod tests {
         assert!(mesh.quad_count() * 4 * VERTEX_SIZE > 1 << 20);
         assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
         assert!(geometry.is_empty());
+    }
+
+    #[test]
+    fn a_crowd_that_holds_things_costs_few_draws() {
+        let (device, queue) = noop_device();
+        let mut arena = FrameArena::new(&device);
+        let model = sword();
+        let held = HeldItem {
+            model: &model,
+            enchanted: false,
+            uv_shift: [0.0; 2],
+            skull_skin: None,
+            tints: [[1.0; 4]; 5],
+        };
+        for every in [1, 2, 12, usize::MAX] {
+            let mut crowd = mobs(1000, 0.0);
+            for mob in crowd.iter_mut().step_by(every) {
+                mob.held = Some(held);
+            }
+            let mut mesh = EntityMesh::with_box_instances();
+            crate::MobCrowd::with_threads(4).draw(&mut mesh, &crowd);
+            for _ in 0..30 {
+                mesh.player_held(&player(SkinModel::Classic, true), Some(&held));
+            }
+            let mut geometry = Geometry::default();
+            geometry.upload(&device, &queue, &mut arena, &mesh);
+            arena.flush(&device, &queue);
+            let draws = geometry.draws.len();
+            assert!(draws < 200, "one in {every} armed: {draws} draws");
+        }
     }
 
     #[test]

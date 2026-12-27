@@ -167,6 +167,16 @@ pub struct Loader {
 
 impl Loader {
     pub fn poll(&mut self, wanted: Option<Wanted>) -> Option<Change> {
+        self.ask(wanted).or_else(|| self.take())
+    }
+
+    /// A picture is on screen or on its way.
+    pub fn asked(&self) -> bool {
+        self.wanted.is_some()
+    }
+
+    /// Starts a load when the wish changed; only "no picture" is an answer at once.
+    pub fn ask(&mut self, wanted: Option<Wanted>) -> Option<Change> {
         if wanted != self.wanted {
             self.wanted = wanted;
             self.pending = None;
@@ -181,6 +191,10 @@ impl Loader {
                 }
             }
         }
+        None
+    }
+
+    fn take(&mut self) -> Option<Change> {
         let (key, picture) = self.pending.as_ref()?.try_recv().ok()?;
         self.pending = None;
         if Some(key) != self.wanted {
@@ -195,8 +209,14 @@ impl Loader {
         }
     }
 
-    pub fn set_visible(&mut self, aspect: Option<f32>, now: Instant) {
-        self.visible = aspect.map(|aspect| (aspect, now));
+    /// The picture is on screen from `now` on and fades in; `at_once` skips the fade (the first frame of the game,
+    /// where there is nothing to fade from).
+    pub fn set_visible(&mut self, aspect: Option<f32>, now: Instant, at_once: bool) {
+        let since = at_once
+            .then(|| now.checked_sub(FADE))
+            .flatten()
+            .unwrap_or(now);
+        self.visible = aspect.map(|aspect| (aspect, since));
     }
 
     pub fn view(&self, now: Instant) -> Option<(f32, f32)> {
@@ -209,6 +229,40 @@ impl Loader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_asked_for_early_is_taken_over_later_without_a_second_load() {
+        let wanted = Some(Wanted {
+            key: "graphite",
+            blurred: true,
+        });
+        let mut loader = Loader::default();
+        assert!(!loader.asked());
+        assert!(loader.ask(wanted).is_none());
+        assert!(loader.asked());
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let taken = loop {
+            if let Some(change) = loader.poll(wanted) {
+                break change;
+            }
+            assert!(Instant::now() < deadline, "the picture never came");
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        assert!(matches!(taken, Change::Show(_)));
+        assert!(loader.poll(wanted).is_none());
+        assert!(matches!(loader.poll(None), Some(Change::Clear)));
+    }
+
+    #[test]
+    fn a_picture_on_the_first_frame_does_not_fade_in() {
+        let mut loader = Loader::default();
+        let now = Instant::now() + FADE;
+        loader.set_visible(Some(1.5), now, true);
+        assert_eq!(loader.view(now), Some((1.5, 1.0)));
+        loader.set_visible(Some(1.5), now, false);
+        assert_eq!(loader.view(now), Some((1.5, 0.0)));
+        assert_eq!(loader.view(now + FADE), Some((1.5, 1.0)));
+    }
 
     #[test]
     fn every_wallpaper_is_bundled_and_decodes() {

@@ -64,6 +64,9 @@ fn main() -> Result<()> {
     }
     let list: Vec<String> = std::env::args().skip(1).collect();
     if let Some(theme) = studio_window::parse(&list)? {
+        if !studio_window::AVAILABLE {
+            bail!("the Theme Studio is not available in this build");
+        }
         return studio_window::run(theme);
     }
     match parse_args(list.into_iter())? {

@@ -196,6 +196,8 @@ export global SettingsState {
     callback editor-test-sound(int);
     callback editor-use-sound(int, string);
     callback editor-clear-sound(int);
+    /// Shows the ways into the Theme Studio. Off outside Dev builds.
+    in property <bool> studio-available;
     /// The chosen theme is an installed file the Studio can open.
     in property <bool> theme-editable;
     callback theme-edit();
@@ -1375,7 +1377,7 @@ export component SettingsPage inherits Rectangle {
                             current: SettingsState.theme-index;
                             picked(index) => { SettingsState.theme-picked(index); }
                         }
-                        if SettingsState.theme-editable: Row {
+                        if SettingsState.studio-available && SettingsState.theme-editable: Row {
                             name: "Edit this theme";
                             tip: "Opens the theme in the Theme Studio. Save theme there replaces it here and in the game.";
 
@@ -1461,7 +1463,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if SettingsState.section == 1: Section {
+                    if SettingsState.studio-available && SettingsState.section == 1: Section {
                         title: "Make a theme";
 
                         Row {

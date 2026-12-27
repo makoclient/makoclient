@@ -166,7 +166,7 @@ pub enum Change {
 }
 
 /// The launcher theme's file, if the launcher shows one.
-fn chosen_file() -> Option<PathBuf> {
+pub fn chosen_file() -> Option<PathBuf> {
     let dir = active_theme::launcher_config_dir()?;
     Choice::read(&dir).path(&dir)
 }
@@ -286,14 +286,29 @@ impl Loader {
         self.generation
     }
 
-    /// Reads the launcher's choice again on a worker thread, for example after the Theme Studio saved.
+    /// Reads the launcher's choice again on a worker thread, for example after the Theme Studio saved. A load that
+    /// is still running is kept: it read the choice a moment ago, and a new window gets its focus event while the
+    /// first theme is being decoded.
     pub fn reload(&mut self) {
-        self.asked = None;
+        if self.pending.is_none() {
+            self.asked = None;
+        }
+    }
+
+    /// The first theme is still being decoded and nothing stands in for it.
+    pub fn waiting(&self) -> bool {
+        self.pending.is_some() && self.shown.is_none()
+    }
+
+    /// Starts a load when the wish changed and hands over a finished one. Call once a frame; it only compares a
+    /// few numbers when nothing changed.
+    pub fn poll(&mut self, want: Want<'_>) -> Option<Change> {
+        self.ask(want).or_else(|| self.take())
     }
 
     /// Starts a load when the wish changed (on or off, the soft picture, or a window larger than the decoded
-    /// one) and hands over a finished load. Call once a frame; it only compares a few numbers when nothing changed.
-    pub fn poll(&mut self, want: Want<'_>) -> Option<Change> {
+    /// one). Only a theme that was switched off is an answer at once.
+    pub fn ask(&mut self, want: Want<'_>) -> Option<Change> {
         if want.enabled {
             if self
                 .watch
@@ -375,6 +390,10 @@ impl Loader {
                 .ok()?;
             self.pending = Some(receiver);
         }
+        None
+    }
+
+    fn take(&mut self) -> Option<Change> {
         let loaded = match self.pending.as_ref()?.try_recv() {
             Ok(loaded) => loaded,
             Err(TryRecvError::Empty) => return None,
@@ -655,6 +674,32 @@ fn pack(parts: &[(u32, u32, &[u8])]) -> Option<(Picture, Vec<Part>)> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn a_reload_keeps_the_load_that_is_still_running() {
+        let missing = std::path::Path::new("/no/such/theme.makotheme");
+        let want = || Want {
+            enabled: true,
+            file: Some(missing),
+            size: (1280, 720),
+            blurred: false,
+            dark: true,
+        };
+        let mut loader = Loader::default();
+        assert!(!loader.waiting());
+        assert!(loader.ask(want()).is_none());
+        assert!(loader.waiting());
+        loader.reload();
+        assert!(loader.asked.is_some());
+        let deadline = Instant::now() + std::time::Duration::from_secs(20);
+        while loader.waiting() {
+            assert!(loader.poll(want()).is_none());
+            assert!(Instant::now() < deadline, "the load never ended");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        loader.reload();
+        assert!(loader.asked.is_none());
+    }
 
     #[test]
     fn a_replaced_request_stops_before_decoding() {
