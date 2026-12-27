@@ -70,7 +70,7 @@ fn vs_box(@builtin(vertex_index) index: u32, b: BoxIn) -> VertexOut {
     if face < 4u {
         v = select(b.u_high_v.w, b.v_extra.x, corner >= 2u);
     } else {
-        v = select(b.u_high_v.z, b.u_high_v.w, corner >= 2u);
+        v = select(b.u_high_v.z, b.u_high_v.w, (corner >= 2u) != (face == 5u));
     }
     let lit = min(b.color.rgb * lights[face], vec3<f32>(1.0));
     return placed(

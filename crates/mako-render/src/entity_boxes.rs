@@ -88,8 +88,7 @@ impl BoxInstance {
             let v = match (face < 4, corner >= 2) {
                 (true, false) => self.v[1],
                 (true, true) => self.v_end,
-                (false, false) => self.v[0],
-                (false, true) => self.v[1],
+                (false, far) => self.v[usize::from(far != (face == 5))],
             };
             let [r, g, b, a] = self.color;
             let [r, g, b] = [r, g, b].map(|c| (c * self.light[face]).min(1.0));
