@@ -345,6 +345,32 @@ def menus():
     client.stop()
 
 
+def chat(server):
+    client = Client("chat", ["--connect", "localhost:25565"])
+    start = len(server.seen)
+    server.wait("joined the game", 120, start)
+    time.sleep(3)
+    focus()
+    click()
+    server(f"op {NAME}")
+    server(f"tp {NAME} 8 120 8 0 10")
+    server('tellraw @a {text:"A",color:"gold",extra:[" plain ",{text:"styled",color:"aqua"}," end"]}')
+    server('tellraw @a {translate:"chat.type.announcement",with:["Plain",{text:"Styled",color:"green"}]}')
+    server(f'give {NAME} minecraft:compass[custom_name=[{{text:"Server ",color:"gold",italic:false}},"Selector"],lore=[["line ",{{text:"one",color:"red"}}]]]')
+    server(f'title {NAME} title ["Big ",{{text:"Title",color:"red"}}]')
+    shot("c1-chat", 1)
+    key("e")
+    xdo("mousemove", "424", "556")
+    shot("c2-tooltip", 2)
+    key("e")
+    key("F3")
+    shot("c3-f3", 1)
+    key("F3")
+    server(f"kick {NAME} Please rejoin in a minute")
+    shot("c4-kicked", 3)
+    client.stop()
+
+
 def direct(server):
     client = Client("direct", [])
     time.sleep(12)
@@ -456,16 +482,12 @@ def play(server):
 
 def main():
     out.mkdir(parents=True, exist_ok=True)
-    stage = os.environ.get("STAGE", "play menu").split()
-    if "menu" in stage and modern:
-        menus()
+    stage = os.environ.get("STAGE", "chat").split()
     server = make_server()
     try:
         if "tour" in stage:
             tour(server)
-        if "play" in stage and modern:
-            play(server)
-            direct(server)
+        chat(server)
         if "frames" in stage:
             frames(server, "frames-turn", False)
             frames(server, "frames-loading", True)
