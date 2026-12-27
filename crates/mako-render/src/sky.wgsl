@@ -11,6 +11,10 @@ struct Sky {
     fog: vec4<f32>,
     void_color: vec4<f32>,
     params: vec4<f32>,
+    // Of 1.8.9: start, end or density, whether it is a density.
+    sky_fog: vec4<f32>,
+    // The height of the horizon from the eyes, and the place of the feet from the camera.
+    horizon: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> sky: Sky;
@@ -83,6 +87,48 @@ fn fs_plane(v: VertexOut) -> @location(0) vec4<f32> {
     let reach = select(0.79, 1.13, up) * sky.params.y;
     let f = clamp((length(hit) + 6.0) / (reach + 6.0), 0.0, 1.0);
     return vec4<f32>(mix(base, sky.fog.rgb, f), 1.0);
+}
+
+// The planes of the 1.8.9 sky. uv: whether it lies at the horizon, and its paint.
+@vertex
+fn vs_ground(v: VertexIn) -> VertexOut {
+    var out: VertexOut;
+    out.pos = v.pos + vec3<f32>(0.0, v.uv.x * sky.horizon.x, 0.0);
+    out.clip = behind_everything(sky.view_proj * vec4<f32>(out.pos, 1.0));
+    // The client works out the distance at the corners.
+    out.uv = vec2<f32>(length(out.pos + sky.horizon.yzw), v.uv.y);
+    out.color = v.color;
+    return out;
+}
+
+// The 1.8.9 sky ends at twice the view distance.
+fn cut_far(clip: vec4<f32>) {
+    if 1.0 / clip.w > sky.params.y * 2.0 {
+        discard;
+    }
+}
+
+@fragment
+fn fs_ground(v: VertexOut) -> @location(0) vec4<f32> {
+    cut_far(v.clip);
+    let distance = v.uv.x;
+    let fog = sky.sky_fog;
+    let linear = (distance - fog.x) / max(fog.y - fog.x, 0.001);
+    let f = clamp(select(linear, 1.0 - exp(-distance * fog.y), fog.z > 0.5), 0.0, 1.0);
+    let paint = select(select(sky.sky.rgb, sky.void_color.rgb, v.uv.y > 0.5), vec3<f32>(0.0), v.uv.y > 1.5);
+    return vec4<f32>(mix(paint, sky.fog.rgb, f), 1.0);
+}
+
+@fragment
+fn fs_classic_star(v: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(sky.params.x * sky.params.z);
+}
+
+@fragment
+fn fs_end(v: VertexOut) -> @location(0) vec4<f32> {
+    let texel = textureSample(body, body_sampler, v.uv);
+    cut_far(v.clip);
+    return vec4<f32>(texel.rgb * v.color.rgb, 1.0);
 }
 
 @fragment

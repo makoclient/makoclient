@@ -48,6 +48,7 @@ pub fn from_nbt(kind: TileKind, nbt: &Nbt) -> TileData {
         },
         TileKind::Spawner => TileData::Spawner {
             mob: nbt.str("EntityId").map(short).unwrap_or_default(),
+            delay: nbt.int("Delay").unwrap_or(0),
         },
         TileKind::FlowerPot => TileData::FlowerPot {
             contents: pot_item(nbt).map_or(0, |item| {
@@ -228,7 +229,10 @@ mod tests {
                 TileKind::Spawner,
                 &compound(vec![("EntityId", Nbt::String("Pig".into()))])
             ),
-            TileData::Spawner { mob: "Pig".into() }
+            TileData::Spawner {
+                mob: "Pig".into(),
+                delay: 0,
+            }
         );
         assert_eq!(
             from_nbt(TileKind::Banner, &compound(vec![])),

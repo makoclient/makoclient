@@ -10,6 +10,7 @@ Status (2026-11-23): The 1.8.9 client is playable online. Real-account sign-in a
 | [03-architecture.md](03-architecture.md) | Engine design, crates, libraries |
 | [04-compatibility-and-performance.md](04-compatibility-and-performance.md) | Anticheat, differential tests, benchmarks |
 | [anticheat-testing.md](anticheat-testing.md) | Grim test run results and missing bot scenarios |
+| [block-mesh-oracle.md](block-mesh-oracle.md) | Check that blocks look exactly like in the real 1.8.9 client |
 | [packet-recorder.md](packet-recorder.md) | Record what a server sends and replay it locally (founder guide) |
 | [performance-recording.md](performance-recording.md) | Record frame timings while you play and find what slows the game (local only) |
 | [05-security.md](05-security.md) | Tokens, updates, signing, backend, mods |

@@ -1,7 +1,8 @@
-use mako_render::{ARMOUR_SLOTS, ArmPose, Armour, HeadItem};
+use mako_render::{ARMOUR_SLOTS, ArmPose, Armour, HeadItem, HeldItem};
 use mako_world::item_data::{ITEM_BOW, ITEM_SKULL, armour_material, is_sword};
 use mako_world::{EQUIPMENT_SLOTS, Inventory, SLOT_HELD, Worn};
 
+use crate::hand::{self, ITEM_FISHING_ROD};
 use crate::items::ItemIcons;
 
 const PLAYER_ARMOUR_FIRST_SLOT: usize = 5;
@@ -40,6 +41,32 @@ pub fn arm_pose(held: Option<&Worn>, using: bool) -> ArmPose {
         Some(worn) if using && is_sword(worn.item) => ArmPose::Blocking,
         Some(worn) if using && worn.item == ITEM_BOW => ArmPose::Bow,
         Some(_) => ArmPose::Holding,
+    }
+}
+
+/// Where the head of a sleeper points, by the state of the bed.
+pub fn bed_head(meta: u16) -> [f32; 2] {
+    match meta & 3 {
+        0 => [0.0, 1.0],
+        1 => [-1.0, 0.0],
+        2 => [0.0, -1.0],
+        _ => [1.0, 0.0],
+    }
+}
+
+/// What a player shows in the hand. `drawn`: ticks since they began to use it. With a line out it
+/// is always a plain rod.
+pub fn in_hand<'a>(
+    icons: &'a ItemIcons,
+    worn: Option<&Worn>,
+    drawn: Option<f32>,
+    casting: bool,
+) -> Option<HeldItem<'a>> {
+    let worn = worn?;
+    match drawn {
+        _ if casting => icons.held_named(hand::ROD_CAST_MODEL, &Worn::plain(ITEM_FISHING_ROD)),
+        Some(drawn) if worn.item == ITEM_BOW => icons.held_named(hand::bow_model(drawn), worn),
+        _ => icons.held(worn),
     }
 }
 

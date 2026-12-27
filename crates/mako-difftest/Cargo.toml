@@ -7,6 +7,7 @@ license.workspace = true
 publish.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
 glam.workspace = true
 mako-assets.workspace = true
 mako-audio.workspace = true
@@ -23,10 +24,14 @@ mako-protocol.workspace = true
 mako-render.workspace = true
 mako-world.workspace = true
 mako-world-v774.workspace = true
+png.workspace = true
+pollster.workspace = true
+rayon.workspace = true
 serde_json.workspace = true
 winit.workspace = true
 sha1 = "0.11"
 tempfile = "3"
+wgpu.workspace = true
 
 [lints]
 workspace = true

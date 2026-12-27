@@ -1,16 +1,22 @@
 use std::collections::HashMap;
 
+use mako_particles::living::{self, Body};
+use mako_particles::spawns::Spawn;
 use mako_physics::{
-    Aabb, DroppedItem, EntityHit, HitBox, Projectile, ProjectileKind, ProjectileSample, entity_box,
+    Aabb, DroppedItem, EntityHit, HitBox, JavaRandom, Projectile, ProjectileKind, ProjectileSample,
+    entity_box,
 };
 use mako_world::{Entities, Entity, EntityKind, OBJECT_ARMOR_STAND, OBJECT_ITEM, World};
 
 use crate::debug_screen::hitbox_size;
+use crate::entity_particles::touches_water;
 use crate::sim::TICK_SECONDS;
 
 const MAX_CATCH_UP_TICKS: u32 = 10;
 const MAX_IMPACTS: usize = 256;
 const MAX_TRAILS: usize = 256;
+const MAX_SPAWNS: usize = 1024;
+const DROP_SIZE: f32 = 0.25;
 const PLAYER_HALF_EYE: f64 = 0.81;
 const OBJECT_ARROW: u8 = 60;
 const OBJECT_BOBBER: u8 = 90;
@@ -91,10 +97,6 @@ fn hit_boxes(entities: &Entities, own: Option<HitBox>, out: &mut Vec<HitBox>) {
     }
 }
 
-pub fn shaken_pitch(sample: &ProjectileSample) -> f32 {
-    sample.pitch - (sample.shake * 3.0).sin() * sample.shake
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Seen {
     velocity: u8,
@@ -119,6 +121,7 @@ struct Tracked {
     object: u8,
     projectile: Projectile,
     seen: Seen,
+    wet: Option<bool>,
 }
 
 impl Tracked {
@@ -148,7 +151,20 @@ impl Tracked {
             object: kind,
             projectile,
             seen: Seen::of(entity),
+            wet: None,
         })
+    }
+
+    fn body(&self) -> Body {
+        let (width, height) = mako_world::object_size(self.object)
+            .map_or((DROP_SIZE, DROP_SIZE), |size| (size.width, size.height));
+        Body {
+            pos: self.projectile.position(),
+            motion: self.projectile.motion(),
+            width,
+            height,
+            ..Body::default()
+        }
     }
 
     fn sync(&mut self, entity: &Entity) {
@@ -167,6 +183,29 @@ impl Tracked {
     }
 }
 
+/// What a projectile gives off in a tick.
+fn trail(object: u8, critical: bool, wet: bool, before: &Body, after: &Body, out: &mut Vec<Spawn>) {
+    let kind = ProjectileKind::of_object(object);
+    if object == OBJECT_ARROW && critical {
+        living::arrow_sparks(before, out);
+    }
+    if wet
+        && matches!(
+            kind,
+            Some(
+                ProjectileKind::Arrow
+                    | ProjectileKind::Thrown { .. }
+                    | ProjectileKind::Fireball { .. }
+            )
+        )
+    {
+        living::trail_bubbles(after, out);
+    }
+    if object == OBJECT_TNT || matches!(kind, Some(ProjectileKind::Fireball { .. })) {
+        living::fuse_smoke(after, out);
+    }
+}
+
 fn is_dropped_item(entity: &Entity) -> bool {
     matches!(
         entity.kind,
@@ -181,6 +220,7 @@ fn is_dropped_item(entity: &Entity) -> bool {
 struct TrackedDrop {
     item: DroppedItem,
     seen: Seen,
+    wet: Option<bool>,
 }
 
 impl TrackedDrop {
@@ -198,6 +238,7 @@ impl TrackedDrop {
         Self {
             item,
             seen: Seen::of(entity),
+            wet: None,
         }
     }
 
@@ -224,6 +265,8 @@ pub struct Projectiles {
     boxes: Vec<HitBox>,
     impacts: Vec<(u8, [f64; 3])>,
     trails: Vec<([f64; 3], [f64; 3])>,
+    spawns: Vec<Spawn>,
+    random: Option<JavaRandom>,
 }
 
 impl Projectiles {
@@ -232,6 +275,7 @@ impl Projectiles {
         self.drops.clear();
         self.impacts.clear();
         self.trails.clear();
+        self.spawns.clear();
         self.accumulator = 0.0;
     }
 
@@ -241,6 +285,11 @@ impl Projectiles {
 
     pub fn drain_trails(&mut self) -> std::vec::Drain<'_, ([f64; 3], [f64; 3])> {
         self.trails.drain(..)
+    }
+
+    /// What flew through the air or water gave off.
+    pub fn drain_spawns(&mut self) -> std::vec::Drain<'_, Spawn> {
+        self.spawns.drain(..)
     }
 
     pub fn sync(&mut self, entities: &Entities) {
@@ -306,7 +355,14 @@ impl Projectiles {
                 break;
             }
             hit_boxes(&world.entities, own_box, &mut self.boxes);
-            for tracked in self.by_id.values_mut() {
+            let random = self.random.get_or_insert(JavaRandom::new(1));
+            for (id, tracked) in &mut self.by_id {
+                let before = tracked.body();
+                let wet = touches_water(world, before.pos, (before.width, before.height));
+                if tracked.wet.replace(wet) == Some(false) && wet {
+                    living::splash(&before, random, &mut self.spawns);
+                }
+                let flies = !tracked.projectile.is_stuck() && !tracked.projectile.is_removed();
                 tracked
                     .projectile
                     .tick(world, &self.boxes, &mut self.scratch);
@@ -314,6 +370,24 @@ impl Projectiles {
                     && self.impacts.len() < MAX_IMPACTS
                 {
                     self.impacts.push((tracked.object, at));
+                }
+                let critical = world
+                    .entities
+                    .get(*id)
+                    .is_some_and(|e| e.meta_int(16) & 1 != 0);
+                if flies && self.spawns.len() < MAX_SPAWNS {
+                    let after = Body {
+                        motion: before.motion,
+                        ..tracked.body()
+                    };
+                    trail(
+                        tracked.object,
+                        critical,
+                        wet,
+                        &before,
+                        &after,
+                        &mut self.spawns,
+                    );
                 }
                 if tracked.object == OBJECT_FIREWORK && self.trails.len() < MAX_TRAILS {
                     self.trails
@@ -326,6 +400,17 @@ impl Projectiles {
                     .is_orb()
                     .then(|| nearest_player(world, own, tracked.item.position()))
                     .flatten();
+                let body = Body {
+                    pos: tracked.item.position(),
+                    motion: tracked.item.motion(),
+                    width: DROP_SIZE,
+                    height: DROP_SIZE,
+                    ..Body::default()
+                };
+                let wet = touches_water(world, body.pos, (DROP_SIZE, DROP_SIZE));
+                if tracked.wet.replace(wet) == Some(false) && wet {
+                    living::splash(&body, random, &mut self.spawns);
+                }
                 tracked.item.tick_pulled(world, &mut self.scratch, pull);
             }
         }
@@ -690,17 +775,5 @@ mod tests {
         assert!(flown >= 3, "{flown}");
         assert!(closest < 2.5, "{closest}");
         assert!(survival.vitals().health() < 20.0);
-    }
-
-    #[test]
-    fn a_shaking_arrow_wobbles_its_pitch() {
-        let sample = |shake| ProjectileSample {
-            position: [0.0; 3],
-            yaw: 0.0,
-            pitch: 10.0,
-            shake,
-        };
-        assert_eq!(shaken_pitch(&sample(0.0)), 10.0);
-        assert!((shaken_pitch(&sample(6.5)) - 10.0).abs() > 1.0);
     }
 }

@@ -3,6 +3,8 @@ struct Frame {
     light: vec4<f32>,
     extra: vec4<f32>,
     origin: vec4<f32>,
+    // Where the textures of beams, portal skies and portal stars are in the sheet.
+    glow: array<vec4<f32>, 3>,
 };
 
 struct Fog {
@@ -43,13 +45,17 @@ fn lightmap(sky: f32, block: f32) -> vec3<f32> {
     let s_rg = s * (sun * 0.65 + 0.35);
     let warm = vec3<f32>(b, b * ((b * 0.6 + 0.4) * 0.6 + 0.4), b * (b * b * 0.6 + 0.4));
     var c = (vec3<f32>(s_rg, s_rg, s) + warm) * 0.96 + 0.03;
-    // 1.8.9 night vision scales the sum by its largest channel before anything is cut to 1
-    // (measured on the real client); 1.21.11 cuts first.
-    if frame.extra.w > 0.0 {
-        c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    // See light_texture.rs for the real 1.8.9 light.
+    let modern = frame.extra.w > 0.0;
+    if frame.extra.x > 0.5 && !modern {
+        c = vec3<f32>(0.22, 0.28, 0.25) + warm * 0.75;
     }
-    if frame.extra.x > 0.5 {
-        c = clamp(vec3<f32>(0.22, 0.28, 0.25) + clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * 0.75, vec3<f32>(0.0), vec3<f32>(1.0));
+    if frame.extra.y < 0.0 {
+        c = mix(c, c / max(c.r, max(c.g, c.b)), -frame.extra.y);
+    }
+    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if frame.extra.x > 0.5 && modern {
+        c = clamp(vec3<f32>(0.22, 0.28, 0.25) + c * 0.75, vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if frame.extra.y > 0.0 {
         let peak = max(c.r, max(c.g, c.b));
@@ -88,11 +94,11 @@ fn vs_main(v: VertexIn) -> VertexOut {
 }
 
 @vertex
-fn vs_beam(v: VertexIn) -> VertexOut {
+fn vs_glow(v: VertexIn) -> VertexOut {
     var out: VertexOut;
     out.clip = frame.view_proj * vec4<f32>(v.pos - frame.origin.xyz, 1.0);
     out.uv = v.uv;
-    out.color = v.color;
+    out.color = vec4<f32>(v.color.rgb * lightmap(v.light.x, v.light.y), v.color.a);
     out.light = v.light;
     out.rel = v.pos - frame.origin.xyz - fog.eye_start.xyz;
     return out;
@@ -107,11 +113,25 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(apply_fog(texel.rgb * v.color.rgb, v.rel), 1.0);
 }
 
+fn repeated(place: vec4<f32>, uv: vec2<f32>) -> vec4<f32> {
+    return textureSampleLevel(sheet, sheet_sampler, place.xy + fract(uv) * place.zw, 0.0);
+}
+
 @fragment
 fn fs_beam(v: VertexOut) -> @location(0) vec4<f32> {
-    let along = fract(v.uv.y * 0.5 - frame.light.w * 0.25);
-    let uv = vec2<f32>(v.uv.x, v.light.x + along * v.light.y);
-    let texel = textureSampleLevel(sheet, sheet_sampler, uv, 0.0);
-    let alpha = texel.a * v.color.a;
-    return vec4<f32>(apply_fog(texel.rgb * v.color.rgb, v.rel), alpha);
+    let color = repeated(frame.glow[0], v.uv) * v.color;
+    if color.a < 0.1 {
+        discard;
+    }
+    return color;
+}
+
+@fragment
+fn fs_portal_sky(v: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(apply_fog(repeated(frame.glow[1], v.uv).rgb * v.color.rgb, v.rel), 1.0);
+}
+
+@fragment
+fn fs_portal_stars(v: VertexOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(apply_fog(repeated(frame.glow[2], v.uv).rgb * v.color.rgb, v.rel), 1.0);
 }

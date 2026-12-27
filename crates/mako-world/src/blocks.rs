@@ -71,7 +71,18 @@ pub mod tint {
     pub const BIRCH: u8 = 5;
     pub const LILY: u8 = 6;
     pub const DYNAMIC: u8 = 7;
+    /// Biome colours of the block's own column, where the others are averages with its neighbours.
+    pub const OWN_GRASS: u8 = 8;
+    pub const OWN_FOLIAGE: u8 = 9;
     pub const COUNT: usize = 16;
+
+    pub const fn blended(kind: u8) -> u8 {
+        match kind {
+            OWN_GRASS => GRASS,
+            OWN_FOLIAGE => FOLIAGE,
+            kind => kind,
+        }
+    }
 
     pub fn wire_color(power: u8) -> [u8; 3] {
         let f = f32::from(power.min(15)) / 15.0;
@@ -382,6 +393,7 @@ pub struct RenderTables {
     states: Vec<StateRender>,
     names: Vec<String>,
     double_plant_top: [(u16, u8); 6],
+    snowy: StateRender,
 }
 
 impl RenderTables {
@@ -406,8 +418,20 @@ impl RenderTables {
             .and_then(|i| u16::try_from(i).ok())
     }
 
-    pub fn double_plant_top(&self, lower_meta: u8) -> (u16, u8) {
-        self.double_plant_top[usize::from(lower_meta.min(5))]
+    /// What grass, podzol and mycelium look like under snow.
+    pub fn under_snow(&self, state: BlockState, above: BlockState) -> Option<&StateRender> {
+        let turns_white = matches!((state.id(), state.meta()), (2 | 110, _) | (3, 2));
+        (turns_white && matches!(above.id(), 78 | 80)).then_some(&self.snowy)
+    }
+
+    /// The upper half takes its kind from the block below and is a peony without one.
+    pub fn double_plant_top(&self, below: BlockState) -> (u16, u8) {
+        let kind = match (below.id(), usize::from(below.meta())) {
+            (175, 6 | 7) => 0,
+            (175, kind) => kind.min(5),
+            _ => 5,
+        };
+        self.double_plant_top[kind]
     }
 }
 
@@ -561,7 +585,11 @@ fn horizontal_facing(meta: u8) -> usize {
 fn dispenser(t: &mut impl FnMut(&str) -> u16, prefix: &str, meta: u8) -> Look {
     let top = t("furnace_top");
     let side = t("furnace_side");
-    let mut look = Look::column(top, side, top);
+    let mut look = if meta & 7 < 2 {
+        Look::all(top)
+    } else {
+        Look::column(top, side, top)
+    };
     let horizontal = t(&format!("{prefix}_front_horizontal"));
     let vertical = t(&format!("{prefix}_front_vertical"));
     match meta & 7 {
@@ -573,7 +601,7 @@ fn dispenser(t: &mut impl FnMut(&str) -> u16, prefix: &str, meta: u8) -> Look {
         }
     }
     if look.particle == 0 {
-        look.particle = side;
+        look.particle = top;
     }
     look
 }
@@ -645,7 +673,11 @@ fn mushroom_block(t: &mut impl FnMut(&str) -> u16, skin: &str, meta: u8) -> Look
 
 fn sandstone(t: &mut impl FnMut(&str) -> u16, prefix: &str, meta: u8) -> Look {
     let top = t(&format!("{prefix}_top"));
-    let bottom = t(&format!("{prefix}_bottom"));
+    let bottom = t(&if meta == 0 {
+        format!("{prefix}_bottom")
+    } else {
+        format!("{prefix}_top")
+    });
     let side = match meta {
         1 => t(&format!("{prefix}_carved")),
         2 => t(&format!("{prefix}_smooth")),
@@ -675,16 +707,17 @@ fn quartz(t: &mut impl FnMut(&str) -> u16, meta: u8) -> Look {
 }
 
 fn double_slab(t: &mut impl FnMut(&str) -> u16, meta: u8) -> Look {
-    match meta {
-        1 => sandstone(t, "sandstone", 0),
-        2 => Look::all(t("planks_oak")),
-        3 => Look::all(t("cobblestone")),
-        4 => Look::all(t("brick")),
-        5 => Look::all(t("stonebrick")),
-        6 => Look::all(t("nether_brick")),
-        7 => quartz(t, 0),
-        9 => Look::all(t("sandstone_top")),
-        8 => Look::all(t("stone_slab_top")),
+    match (meta & 7, meta) {
+        (0, 8) => Look::all(t("stone_slab_top")),
+        (1, 9) => Look::all(t("sandstone_top")),
+        (7, 15) => Look::all(t("quartz_block_top")),
+        (1, _) => sandstone(t, "sandstone", 0),
+        (2, _) => Look::all(t("planks_oak")),
+        (3, _) => Look::all(t("cobblestone")),
+        (4, _) => Look::all(t("brick")),
+        (5, _) => Look::all(t("stonebrick")),
+        (6, _) => Look::all(t("nether_brick")),
+        (7, _) => quartz(t, 0),
         _ => Look::column(
             t("stone_slab_top"),
             t("stone_slab_side"),
@@ -782,8 +815,8 @@ fn look(b: &mut Interner, id: u16, meta: u8) -> Look {
         25 => Look::all(t("noteblock")),
         30 => Look::all(t("web")),
         31 => match meta {
-            1 => Look::all(t("tallgrass")).tinted(tint::GRASS),
-            2 => Look::all(t("fern")).tinted(tint::GRASS),
+            1 => Look::all(t("tallgrass")).tinted(tint::OWN_GRASS),
+            2 => Look::all(t("fern")).tinted(tint::OWN_GRASS),
             _ => Look::all(t("deadbush")),
         },
         32 => Look::all(t("deadbush")),
@@ -836,7 +869,7 @@ fn look(b: &mut Interner, id: u16, meta: u8) -> Look {
         79 => Look::all(t("ice")),
         80 => Look::all(t("snow")),
         82 => Look::all(t("clay")),
-        83 => Look::all(t("reeds")).tinted(tint::GRASS),
+        83 => Look::all(t("reeds")).tinted(tint::OWN_GRASS),
         84 => {
             let side = t("jukebox_side");
             Look::column(t("jukebox_top"), side, side)
@@ -882,7 +915,7 @@ fn look(b: &mut Interner, id: u16, meta: u8) -> Look {
         129 => Look::all(t("emerald_ore")),
         133 => Look::all(t("emerald_block")),
         137 => Look::all(t("command_block")),
-        138 => Look::all(t("beacon")),
+        138 => Look::all(t("beacon")).with_particle(t("glass")),
         152 => Look::all(t("redstone_block")),
         153 => Look::all(t("quartz_ore")),
         155 => quartz(&mut t, meta),
@@ -977,8 +1010,17 @@ fn build_tables() -> RenderTables {
         };
         double_plant_top[i] = (interner.id(&format!("double_plant_{kind}_top")), tint);
     }
+    let side = interner.id("grass_side_snowed");
+    let [top, bottom] = ["grass_top", "dirt"].map(|name| interner.id(name));
+    let snowy = StateRender {
+        tex: [top, bottom, side, side, side, side],
+        overlay: [0; 6],
+        tint: [tint::NONE; 6],
+        ..states[2 * 16]
+    };
     RenderTables {
         states,
+        snowy,
         names: interner.names,
         double_plant_top,
     }
@@ -1074,7 +1116,7 @@ mod tests {
         assert_eq!(leaf(1), tint::SPRUCE);
         assert_eq!(leaf(2), tint::BIRCH);
         assert_eq!(t.state(BlockState::new(9, 0)).tint[0], tint::WATER);
-        assert_eq!(t.state(BlockState::new(31, 1)).tint[0], tint::GRASS);
+        assert_eq!(t.state(BlockState::new(31, 1)).tint[0], tint::OWN_GRASS);
         assert_eq!(t.state(BlockState::new(1, 0)).tint[0], tint::NONE);
         assert_eq!(tint::color(tint::GRASS), [0x91, 0xBD, 0x59]);
         assert_eq!(tint::color(tint::FOLIAGE), [0x77, 0xAB, 0x2F]);
@@ -1173,7 +1215,7 @@ mod tests {
             assert_eq!(particle(23, facing), "dispenser_front_horizontal");
             assert_eq!(particle(158, facing), "dropper_front_horizontal");
         }
-        assert_eq!(particle(23, 0), "furnace_side");
+        assert_eq!(particle(23, 0), "furnace_top");
         assert_eq!(particle(86, 0), "pumpkin_face_off");
         assert_eq!(particle(91, 2), "pumpkin_face_on");
         assert_eq!(particle(99, 14), "mushroom_block_inside");
@@ -1208,10 +1250,10 @@ mod tests {
         assert_eq!(name(175, 2, Face::North), "double_plant_grass_bottom");
         assert!(t.state(BlockState::new(175, 8)).top_half);
         assert!(!t.state(BlockState::new(175, 2)).top_half);
-        let (tex, tint) = t.double_plant_top(2);
+        let (tex, tint) = t.double_plant_top(BlockState::new(175, 2));
         assert_eq!(t.texture_name(tex), "double_plant_grass_top");
         assert_eq!(tint, tint::GRASS);
-        let (tex, tint) = t.double_plant_top(0);
+        let (tex, tint) = t.double_plant_top(BlockState::new(175, 0));
         assert_eq!(t.texture_name(tex), "double_plant_sunflower_top");
         assert_eq!(tint, tint::NONE);
     }

@@ -34,13 +34,17 @@ fn lightmap(sky: f32, block: f32) -> vec3<f32> {
     let s_rg = s * (sun * 0.65 + 0.35);
     let warm = vec3<f32>(b, b * ((b * 0.6 + 0.4) * 0.6 + 0.4), b * (b * b * 0.6 + 0.4));
     var c = (vec3<f32>(s_rg, s_rg, s) + warm) * 0.96 + 0.03;
-    // 1.8.9 night vision scales the sum by its largest channel before anything is cut to 1
-    // (measured on the real client); 1.21.11 cuts first.
-    if frame.extra.w > 0.0 {
-        c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    // See light_texture.rs for the real 1.8.9 light.
+    let modern = frame.extra.w > 0.0;
+    if frame.extra.x > 0.5 && !modern {
+        c = vec3<f32>(0.22, 0.28, 0.25) + warm * 0.75;
     }
-    if frame.extra.x > 0.5 {
-        c = clamp(vec3<f32>(0.22, 0.28, 0.25) + clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * 0.75, vec3<f32>(0.0), vec3<f32>(1.0));
+    if frame.extra.y < 0.0 {
+        c = mix(c, c / max(c.r, max(c.g, c.b)), -frame.extra.y);
+    }
+    c = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    if frame.extra.x > 0.5 && modern {
+        c = clamp(vec3<f32>(0.22, 0.28, 0.25) + c * 0.75, vec3<f32>(0.0), vec3<f32>(1.0));
     }
     if frame.extra.y > 0.0 {
         let peak = max(c.r, max(c.g, c.b));

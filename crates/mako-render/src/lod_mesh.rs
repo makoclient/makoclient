@@ -364,6 +364,7 @@ fn texture_stats(atlas: &BlockAtlas, name: &str) -> Option<([u8; 3], f32)> {
 }
 
 pub(crate) fn tint_color(kind: u8, biome: u8) -> [u8; 3] {
+    let kind = tint::blended(kind);
     let biome_kind = match kind {
         tint::NONE => return [255; 3],
         tint::GRASS => Kind::Grass,

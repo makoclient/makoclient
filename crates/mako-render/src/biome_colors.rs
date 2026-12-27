@@ -64,6 +64,10 @@ impl JavaRandom {
         (high + i64::from(self.next(27))) as f64 * (1.0 / (1u64 << 53) as f64)
     }
 
+    pub(crate) fn next_float(&mut self) -> f32 {
+        self.next(24) as f32 / (1 << 24) as f32
+    }
+
     pub(crate) fn next_int(&mut self, bound: i32) -> i32 {
         if bound & bound.wrapping_neg() == bound {
             return ((i64::from(bound) * i64::from(self.next(31))) >> 31) as i32;

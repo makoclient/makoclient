@@ -11,6 +11,7 @@ use crate::smoothing::Smoothed;
 pub const MAX_ENTITIES: usize = 1 << 16;
 pub const FLAG_BURNING: u8 = 0x01;
 pub const FLAG_SNEAKING: u8 = 0x02;
+const FLAG_SPRINTING: u8 = 0x08;
 pub const FLAG_USING_ITEM: u8 = 0x10;
 pub const FLAG_INVISIBLE: u8 = 0x20;
 pub const EQUIPMENT_SLOTS: usize = 5;
@@ -136,6 +137,7 @@ pub struct Entity {
     pub moves: u8,
     pub looks: u8,
     pub teleports: u8,
+    pub head_looks: u8,
     pub bed: Option<[i32; 3]>,
     pub owner: Option<u128>,
     pub smooth: Smoothed,
@@ -171,6 +173,7 @@ impl Entity {
             moves: 0,
             looks: 0,
             teleports: 0,
+            head_looks: 0,
             bed: None,
             owner: None,
             smooth: Smoothed::at(pos, yaw, pitch),
@@ -228,6 +231,10 @@ impl Entity {
 
     pub fn is_sneaking(&self) -> bool {
         self.flags & FLAG_SNEAKING != 0
+    }
+
+    pub fn is_sprinting(&self) -> bool {
+        self.flags & FLAG_SPRINTING != 0
     }
 
     pub fn is_invisible(&self) -> bool {
@@ -293,6 +300,10 @@ pub fn painting_motive(title: &str) -> Option<u8> {
 pub fn angle_degrees(angle: i8) -> f32 {
     f32::from(angle) * 360.0 / 256.0
 }
+
+const MOB_PIG: u8 = 90;
+/// Riders on riders that are still seated.
+const MAX_STACK: usize = 64;
 
 /// The id an Attach Entity packet uses for "nobody". Other negative ids are real: entity ids are
 /// var ints on the wire, so ids above 2^31 arrive as negative `i32`s (antibot servers use them).
@@ -407,13 +418,14 @@ impl Entities {
     }
 
     pub fn teleport(&mut self, id: i32, pos: FixedPos, yaw: i8, pitch: i8, on_ground: bool) {
+        let ridden = self.riders.contains_key(&id);
         if let Some(e) = self.by_id.get_mut(&id) {
             e.pos = pos;
             e.yaw = yaw;
             e.pitch = pitch;
             e.on_ground = on_ground;
             e.teleports = e.teleports.wrapping_add(1);
-            e.server_teleport([yaw, pitch]);
+            e.server_teleport([yaw, pitch], ridden);
         }
     }
 
@@ -442,6 +454,46 @@ impl Entities {
                 *ticks = (*ticks - 1).max(0);
             }
         }
+        self.seat_riders();
+    }
+
+    /// From the ground up, because a rider may carry another.
+    fn seat_riders(&mut self) {
+        for &lowest in self.riders.keys() {
+            if self.by_id.get(&lowest).is_none_or(|e| e.vehicle.is_some()) {
+                continue;
+            }
+            let mut vehicle = lowest;
+            for _ in 0..MAX_STACK {
+                let Some(&rider) = self.riders.get(&vehicle) else {
+                    break;
+                };
+                // The client keeps the player on a pig from turning, but for the head.
+                let on_pig = self
+                    .by_id
+                    .get(&vehicle)
+                    .is_some_and(|e| matches!(e.kind, EntityKind::Mob { kind: MOB_PIG }));
+                let at = self
+                    .by_id
+                    .get(&vehicle)
+                    .zip(self.by_id.get(&rider))
+                    .map(|(vehicle, rider)| crate::seats::seat(vehicle, rider));
+                if let Some((at, e)) = at.zip(self.by_id.get_mut(&rider)) {
+                    e.smooth.pos = at;
+                    if on_pig && matches!(e.kind, EntityKind::Player { .. }) {
+                        [e.smooth.yaw, e.smooth.pitch] = e.smooth.before.1;
+                    }
+                }
+                vehicle = rider;
+            }
+        }
+    }
+
+    /// Puts an entity somewhere without a glide.
+    pub fn place(&mut self, id: i32, pos: [f64; 3], yaw: f32, pitch: f32) {
+        if let Some(e) = self.by_id.get_mut(&id) {
+            e.place(pos, yaw, pitch);
+        }
     }
 
     pub fn set_driven(&mut self, id: Option<i32>) {
@@ -467,6 +519,7 @@ impl Entities {
     pub fn head_look(&mut self, id: i32, head_yaw: i8) {
         if let Some(e) = self.by_id.get_mut(&id) {
             e.head_yaw = head_yaw;
+            e.head_looks = e.head_looks.wrapping_add(1);
         }
     }
 

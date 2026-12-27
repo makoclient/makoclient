@@ -1,3 +1,4 @@
+use crate::spawner::{RESTART_DELAY, SpawnerSpin};
 use rustc_hash::FxHashMap;
 
 use crate::{BlockState, ColumnPos, SECTION_SIZE, Section, SkullOwner};
@@ -79,6 +80,8 @@ pub enum TileData {
     },
     Spawner {
         mob: String,
+        /// Ticks until it spawns the next mobs.
+        delay: i32,
     },
     FlowerPot {
         contents: u8,
@@ -159,10 +162,14 @@ fn sound_origin(tiles: &FxHashMap<[i32; 3], Tile>, at: [i32; 3]) -> Option<[f64;
     Some(centre)
 }
 
+/// A spawner works while a player is this close.
+const SPAWNER_RANGE: f64 = 16.0;
+
 #[derive(Debug, Default)]
 pub struct Tiles {
     tiles: FxHashMap<[i32; 3], Tile>,
     lids: FxHashMap<[i32; 3], Lid>,
+    spins: FxHashMap<[i32; 3], SpawnerSpin>,
     by_column: FxHashMap<ColumnPos, Vec<[i32; 3]>>,
     sounds: Vec<ChestSound>,
     version: u64,
@@ -239,6 +246,9 @@ impl Tiles {
                 if !has_lid(kind) {
                     self.lids.remove(&at);
                 }
+                if kind == TileKind::Spawner {
+                    self.spins.entry(at).or_default();
+                }
                 self.version += 1;
                 true
             }
@@ -264,7 +274,39 @@ impl Tiles {
         removed
     }
 
+    pub fn spin(&self, at: [i32; 3]) -> SpawnerSpin {
+        self.spins.get(&at).copied().unwrap_or_default()
+    }
+
+    pub fn spawner_spawned(&mut self, at: [i32; 3]) {
+        self.spins.entry(at).or_default().delay = RESTART_DELAY;
+    }
+
+    /// Turns the mobs in the spawners that have a player in reach, and names those to `on_turn`.
+    pub fn tick_spawners(&mut self, players: &[[f64; 3]], mut on_turn: impl FnMut([i32; 3])) {
+        let in_reach = |centre: [f64; 3]| {
+            players.iter().any(|at| {
+                let away: f64 = at.iter().zip(centre).map(|(a, b)| (a - b).powi(2)).sum();
+                away < SPAWNER_RANGE * SPAWNER_RANGE
+            })
+        };
+        let tiles = &self.tiles;
+        self.spins
+            .retain(|at, _| tiles.get(at).is_some_and(|t| t.kind == TileKind::Spawner));
+        for (at, spin) in &mut self.spins {
+            if in_reach(at.map(|v| f64::from(v) + 0.5)) {
+                spin.tick();
+                on_turn(*at);
+            }
+        }
+    }
+
     pub fn set_data(&mut self, at: [i32; 3], data: TileData) -> bool {
+        if let TileData::Spawner { delay, .. } = data
+            && self.tiles.get(&at).is_some_and(|tile| tile.data != data)
+        {
+            self.spins.entry(at).or_default().delay = delay;
+        }
         match self.tiles.get_mut(&at) {
             Some(tile) if tile.data != data => {
                 tile.data = data;

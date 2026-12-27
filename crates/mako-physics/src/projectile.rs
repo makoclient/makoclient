@@ -5,7 +5,8 @@ use crate::combat::{
     Point, intercept, trace_any_block_hit, trace_any_block_point, trace_block_hit,
 };
 use crate::dropped::collide;
-use crate::math::{JavaRandom, atan2, floor_double};
+use crate::java_random::JavaRandom;
+use crate::math::{atan2, floor_double};
 use crate::shapes::is_water;
 
 const VELOCITY_SCALE: f64 = 8000.0;

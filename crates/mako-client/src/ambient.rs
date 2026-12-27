@@ -1,24 +1,16 @@
+use mako_particles::noises::Noise;
 use mako_physics::blocks_movement;
+use mako_world::World;
 use mako_world::biome::{Precipitation, precipitation};
-use mako_world::{Column, ColumnPos, WORLD_HEIGHT, World};
 
 const RAIN_SAMPLES: f32 = 100.0;
 const RAIN_SPREAD: i32 = 10;
 const RAIN_BAND: i32 = 10;
 const RAIN_SOUND_UNDER: (f32, f32) = (0.2, 1.0);
 const RAIN_SOUND_ABOVE: (f32, f32) = (0.1, 0.5);
-const PORTAL_SAMPLES: usize = 1000;
-const PORTAL_SPREAD: i32 = 16;
-const PORTAL_BLOCK: u16 = 90;
-const PORTAL_VOLUME: f32 = 0.5;
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct AmbientSound {
-    pub event: &'static str,
-    pub at: [f64; 3],
-    pub volume: f32,
-    pub pitch: f32,
-}
+/// Weaker rain makes nothing wet.
+const RAINING: f32 = 0.2;
 
 #[derive(Debug, Default)]
 pub struct Ambient {
@@ -33,6 +25,15 @@ fn stops_rain(id: u16) -> bool {
     blocks_movement(id) || matches!(id, 8..=11)
 }
 
+/// Whether rain of strength `rain` falls on `cell`.
+pub fn rains_on(world: &World, rain: f32, [x, y, z]: [i32; 3]) -> bool {
+    rain > RAINING
+        && world
+            .precipitation_height(x, z, stops_rain)
+            .is_some_and(|top| top <= y)
+        && precipitation(world.biome_at(x, z), y) == Precipitation::Rain
+}
+
 impl Ambient {
     pub fn clear(&mut self) {
         self.rain_counter = 0;
@@ -44,13 +45,12 @@ impl Ambient {
         player: [f64; 3],
         rain: f32,
         rng: &mut dyn FnMut() -> f32,
-        out: &mut Vec<AmbientSound>,
+        out: &mut Vec<Noise>,
     ) {
         let cell = player.map(|v| v.floor() as i32);
         if rain > 0.0 {
             self.rain(world, player, cell, rain, rng, out);
         }
-        portal(world, cell, rng, out);
     }
 
     fn rain(
@@ -60,7 +60,7 @@ impl Ambient {
         cell: [i32; 3],
         rain: f32,
         rng: &mut dyn FnMut() -> f32,
-        out: &mut Vec<AmbientSound>,
+        out: &mut Vec<Noise>,
     ) {
         let attempts = (RAIN_SAMPLES * rain * rain) as i32;
         let mut hits = 0;
@@ -104,57 +104,11 @@ impl Ambient {
         } else {
             RAIN_SOUND_UNDER
         };
-        out.push(AmbientSound {
+        out.push(Noise {
             event: "ambient.weather.rain",
             at,
             volume,
             pitch,
-        });
-    }
-}
-
-fn portal(
-    world: &World,
-    cell: [i32; 3],
-    rng: &mut dyn FnMut() -> f32,
-    out: &mut Vec<AmbientSound>,
-) {
-    let min_cx = (cell[0] - (PORTAL_SPREAD - 1)) >> 4;
-    let min_cz = (cell[2] - (PORTAL_SPREAD - 1)) >> 4;
-    let mut cols: [[Option<&Column>; 3]; 3] = [[None; 3]; 3];
-    for (ix, row) in cols.iter_mut().enumerate() {
-        for (iz, slot) in row.iter_mut().enumerate() {
-            *slot = world.column(ColumnPos {
-                x: min_cx + ix as i32,
-                z: min_cz + iz as i32,
-            });
-        }
-    }
-    for _ in 0..PORTAL_SAMPLES {
-        let x = cell[0] + below(rng, PORTAL_SPREAD) - below(rng, PORTAL_SPREAD);
-        let y = cell[1] + below(rng, PORTAL_SPREAD) - below(rng, PORTAL_SPREAD);
-        let z = cell[2] + below(rng, PORTAL_SPREAD) - below(rng, PORTAL_SPREAD);
-        let hit = (0..WORLD_HEIGHT).contains(&y)
-            && cols
-                .get(((x >> 4) - min_cx) as usize)
-                .and_then(|row| row.get(((z >> 4) - min_cz) as usize))
-                .and_then(|c| *c)
-                .and_then(|col| col.sections.get((y >> 4) as usize).and_then(|s| s.as_ref()))
-                .filter(|section| !section.is_empty())
-                .is_some_and(|section| {
-                    section
-                        .get((x & 15) as usize, (y & 15) as usize, (z & 15) as usize)
-                        .id()
-                        == PORTAL_BLOCK
-                });
-        if !hit || below(rng, 100) != 0 {
-            continue;
-        }
-        out.push(AmbientSound {
-            event: "portal.portal",
-            at: [f64::from(x) + 0.5, f64::from(y) + 0.5, f64::from(z) + 0.5],
-            volume: PORTAL_VOLUME,
-            pitch: rng() * 0.4 + 0.8,
         });
     }
 }
@@ -193,7 +147,7 @@ mod tests {
         world
     }
 
-    fn rain_sounds(world: &World, rain: f32, ticks: usize) -> Vec<AmbientSound> {
+    fn rain_sounds(world: &World, rain: f32, ticks: usize) -> Vec<Noise> {
         let mut ambient = Ambient::default();
         let mut rng = rng_from(7);
         let mut out = Vec::new();
@@ -239,36 +193,5 @@ mod tests {
         }
         let out = rain_sounds(&world, 1.0, 300);
         assert!(out.iter().any(|s| s.volume == 0.1 && s.pitch == 0.5));
-    }
-
-    #[test]
-    fn nearby_portals_hum_sometimes() {
-        let mut world = floor_world(1);
-        world.set_block(2, 49, 2, BlockState::new(90, 0));
-        let mut ambient = Ambient::default();
-        let mut rng = rng_from(11);
-        let mut out = Vec::new();
-        for _ in 0..4000 {
-            ambient.tick(&world, [0.5, 49.0, 0.5], 0.0, &mut rng, &mut out);
-        }
-        assert!(!out.is_empty());
-        for sound in &out {
-            assert_eq!(sound.event, "portal.portal");
-            assert_eq!(sound.at, [2.5, 49.5, 2.5]);
-            assert_eq!(sound.volume, 0.5);
-            assert!((0.8..=1.2).contains(&sound.pitch));
-        }
-    }
-
-    #[test]
-    fn a_world_without_portals_stays_silent() {
-        let world = floor_world(1);
-        let mut ambient = Ambient::default();
-        let mut rng = rng_from(3);
-        let mut out = Vec::new();
-        for _ in 0..50 {
-            ambient.tick(&world, [0.5, 49.0, 0.5], 0.0, &mut rng, &mut out);
-        }
-        assert!(out.is_empty());
     }
 }

@@ -30,6 +30,15 @@ const LEGACY_LIMBS: [Mirror; 12] = [
     mirror((52, 20), (44, 52), (4, 12)),
 ];
 
+/// Outer legs, jacket and sleeves, which the client hides when they have no holes.
+const OUTER_PARTS: [(u32, u32, u32, u32); 5] = [
+    (0, 32, 16, 48),
+    (16, 32, 40, 48),
+    (40, 32, 56, 48),
+    (0, 48, 16, 64),
+    (48, 48, 64, 64),
+];
+
 fn check_bytes(bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_TEXTURE_BYTES {
         return Err(Error::UnsupportedImage(format!(
@@ -52,6 +61,34 @@ fn check_layout(image: &Image) -> Result<()> {
 pub fn player_skin(bytes: &[u8]) -> Result<Image> {
     check_bytes(bytes)?;
     convert_skin(decode_png(bytes)?)
+}
+
+/// A skin with its colours and outer parts as the 1.8.9 client shows them.
+pub fn player_skin_189(bytes: &[u8]) -> Result<Image> {
+    check_bytes(bytes)?;
+    convert_skin_189(decode_png(bytes)?)
+}
+
+pub fn convert_skin_189(mut image: Image) -> Result<Image> {
+    for [r, g, b, a] in image.rgba.as_chunks_mut::<4>().0 {
+        for channel in [r, g, b] {
+            *channel = drawn_by_java(*channel, *a);
+        }
+    }
+    let mut skin = convert_skin(image)?;
+    for (x0, y0, x1, y1) in OUTER_PARTS {
+        clear_if_opaque(&mut skin, x0, y0, x1, y1);
+    }
+    Ok(skin)
+}
+
+/// The client draws a skin onto an empty image first, which loses colour where the skin is see-through.
+fn drawn_by_java(channel: u8, alpha: u8) -> u8 {
+    let (channel, alpha) = (u32::from(channel), u32::from(alpha));
+    let faded = (channel * alpha + 127) / 255;
+    (faded * 255 + alpha / 2)
+        .checked_div(alpha)
+        .map_or(0, |back| back.min(255) as u8)
 }
 
 pub fn convert_skin(image: Image) -> Result<Image> {
@@ -158,6 +195,19 @@ mod tests {
     fn at(image: &Image, x: u32, y: u32) -> [u8; 4] {
         let i = pixel(image, x, y);
         image.rgba[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn the_old_client_hides_outer_parts_without_holes() {
+        let solid = convert_skin_189(image(64, 64, |_, _| [9, 9, 9, 255])).unwrap();
+        for (x, y) in [(40, 5), (0, 32), (20, 40), (50, 40), (3, 60), (60, 60)] {
+            assert_eq!(at(&solid, x, y)[3], 0, "{x} {y}");
+        }
+        assert_eq!(at(&solid, 20, 20), [9, 9, 9, 255]);
+        let holed = convert_skin_189(image(64, 64, |x, y| [9, 9, 9, ((x + y) % 2 * 255) as u8]));
+        let holed = holed.unwrap();
+        assert_eq!(at(&holed, 21, 40), [9, 9, 9, 255]);
+        assert_eq!(at(&holed, 20, 20), [0, 0, 0, 255]);
     }
 
     #[test]

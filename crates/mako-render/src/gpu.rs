@@ -1462,13 +1462,14 @@ impl Renderer {
         self.sky_state = state;
         self.world.set_end_light(state.dimension == Dimension::End);
         self.world
-            .set_nether_faces(state.modern_water_fog && state.dimension == Dimension::Nether);
+            .set_nether_faces(state.modern && state.dimension == Dimension::Nether);
         self.world.set_night_vision(state.night_vision);
+        self.world.set_boss_darkness(state.boss_darkness);
         Self::apply_sun(
             &mut self.world,
             celestial_angle(state.time),
             self.weather,
-            state.modern_water_fog,
+            state.modern,
         );
     }
 
@@ -1508,6 +1509,10 @@ impl Renderer {
 
     pub fn set_sky_textures(&mut self, sun: &Image, moon_phases: &Image) -> bool {
         self.sky.set_textures(sun, moon_phases)
+    }
+
+    pub fn set_end_sky_texture(&mut self, image: &Image) -> bool {
+        self.sky.set_end_texture(image)
     }
 
     pub fn set_pack_sky(&mut self, layers: &[crate::custom_sky::PackLayer]) {
@@ -1561,7 +1566,7 @@ impl Renderer {
     }
 
     pub fn set_cloud_texture(&mut self, image: &Image) -> bool {
-        self.clouds.set_mask(image)
+        self.clouds.set_mask(&self.frame_uniforms, image)
     }
 
     pub fn set_cloud_layer(&mut self, layer: Option<CloudLayer>) {
@@ -1798,7 +1803,12 @@ impl Renderer {
     }
 
     pub fn advance_block_animations(&mut self, seconds: f64, all: bool) {
-        self.world.advance_animations(seconds, all);
+        let (queue, ui, entities) = (&self.queue, &self.ui_renderer, &self.entity_renderer);
+        self.world
+            .advance_animations(seconds, all, |[x, y], size, rgba| {
+                ui.write_gui_region(queue, [x, y, size, size], rgba);
+                entities.set_icon(queue, [x, y], size, rgba);
+            });
     }
 
     pub fn set_outline(&mut self, target: Option<(Vec3, Vec3)>) {
@@ -1840,14 +1850,13 @@ impl Renderer {
 
     /// `origin` is the integer block the tile vertices (static and the
     /// dynamic ones that follow) are relative to; zero for absolute positions.
-    pub fn set_tiles_static(
-        &mut self,
-        opaque: &[TileVertex],
-        beams: &[TileVertex],
-        origin: glam::IVec3,
-    ) {
+    pub fn set_tiles_static(&mut self, opaque: &[TileVertex], origin: glam::IVec3) {
         self.tiles
-            .upload_static(&self.device, &self.queue, (opaque, beams), origin);
+            .upload_static(&self.device, &self.queue, opaque, origin);
+    }
+
+    pub fn set_tiles_glow(&mut self, glow: &crate::GlowMesh) {
+        self.tiles.upload_glow(&self.device, &self.queue, glow);
     }
 
     pub fn set_tiles_dynamic(&mut self, vertices: &[TileVertex]) {
@@ -2141,7 +2150,7 @@ impl Renderer {
             &mut self.world,
             environment.angle,
             environment.weather,
-            self.sky_state.modern_water_fog,
+            self.sky_state.modern,
         );
         // The fog eye is relative to the render origin, like every world
         // position the shaders compare it with.
@@ -2172,12 +2181,13 @@ impl Renderer {
         self.tiles.prepare(
             &mut self.frame_uniforms,
             &view_proj,
-            [lit, gamma, ambient, self.started.elapsed().as_secs_f32()],
+            [lit, gamma, ambient, 0.0],
             self.world.light_extra(),
         );
         self.sky.prepare(
             &mut self.frame_uniforms,
-            &camera.sky_view_proj_with(aspect, SKY_NEAR, SKY_FAR, bob),
+            &(camera.sky_view_proj_with(aspect, SKY_NEAR, SKY_FAR, bob)
+                * Mat4::from_translation(environment.sky_drop.into())),
             &environment,
             self.sky_state.time,
             self.started.elapsed().as_secs_f32(),
@@ -2188,9 +2198,17 @@ impl Renderer {
             self.started.elapsed().as_secs_f32(),
             (self.config.width, self.config.height),
         );
+        let cloud_view_proj = if environment.classic {
+            let far = environment.far * crate::clouds::CLASSIC_FAR;
+            camera.relative_view_proj_reaching(aspect, bob, far)
+        } else {
+            view_proj
+        };
+        // 1.8.9 draws clouds first, unless the eyes are above them.
+        let clouds_first = environment.classic && camera.position.y < crate::clouds::HEIGHT as f32;
         self.clouds.prepare(
             &mut self.frame_uniforms,
-            &view_proj,
+            &cloud_view_proj,
             camera.position,
             &environment,
             self.cloud_ticks,
@@ -2443,6 +2461,10 @@ impl Renderer {
                 self.sky.draw_behind(&mut pass);
                 timer.mark(&mut pass, Section::Sky);
             }
+            if clouds_first {
+                self.clouds.draw(&mut pass);
+                timer.mark(&mut pass, Section::Clouds);
+            }
             self.box_renderer.draw(&mut pass);
             if self.entity_shadows {
                 self.shadow_renderer.draw(&mut pass);
@@ -2452,7 +2474,8 @@ impl Renderer {
             self.entities_v774_renderer.draw(&mut pass);
             self.entity_renderer.draw(&mut pass);
             timer.mark(&mut pass, Section::Entities);
-            self.tiles.draw_opaque(&mut pass);
+            self.tiles.draw(&mut pass);
+            self.world.draw_moving(&mut pass);
             if let Some(cracks) = &self.cracks {
                 cracks.draw(&mut pass);
             }
@@ -2463,10 +2486,11 @@ impl Renderer {
             timer.mark(&mut pass, Section::Translucent);
             self.weather_renderer.draw(&mut pass);
             timer.mark(&mut pass, Section::Weather);
-            self.clouds.draw(&mut pass);
+            if !clouds_first {
+                self.clouds.draw(&mut pass);
+            }
             timer.mark(&mut pass, Section::Clouds);
             self.particles.draw(&mut pass);
-            self.tiles.draw_beams(&mut pass);
             timer.mark(&mut pass, Section::Particles);
             if merge_overlay {
                 if self.entity_renderer.has_hand() || self.entities_v774_renderer.has_hand() {

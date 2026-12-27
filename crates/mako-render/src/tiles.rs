@@ -6,6 +6,7 @@ use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
 use crate::frame_uniforms::{FrameUniforms, Slot};
 use crate::queue_gate::GatedQueue;
+use crate::tile_glow::{GlowMesh, SEGMENT_PART};
 use crate::tile_mesh::TileVertex;
 
 const VERTEX_SIZE: u64 = std::mem::size_of::<TileVertex>() as u64;
@@ -17,6 +18,7 @@ struct FrameUniform {
     light: [f32; 4],
     extra: [f32; 4],
     origin: [f32; 4],
+    glow: [[f32; 4]; 3],
 }
 
 struct Stream {
@@ -73,7 +75,10 @@ impl Stream {
 
 struct Pipelines {
     opaque: wgpu::RenderPipeline,
-    beams: wgpu::RenderPipeline,
+    beam: wgpu::RenderPipeline,
+    haze: wgpu::RenderPipeline,
+    sky: wgpu::RenderPipeline,
+    stars: wgpu::RenderPipeline,
 }
 
 pub struct TileRenderer {
@@ -84,6 +89,9 @@ pub struct TileRenderer {
     statics: Stream,
     dynamics: Stream,
     beams: Stream,
+    portal_sky: Stream,
+    portal_stars: Stream,
+    glow_textures: [[f32; 4]; 3],
     /// The integer block all tile vertices are relative to (`StaticMesh::origin`).
     origin: IVec3,
 }
@@ -187,7 +195,7 @@ impl TileRenderer {
             let device = device.clone();
             Deferred::after_first_frame(move || {
                 let shader = device.create_shader_module(wgpu::include_wgsl!("tiles.wgsl"));
-                let make = |label, vertex, fragment, blend, depth_write| {
+                let make = |label, vertex, fragment, blend, depth_write, cull_mode| {
                     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                         label: Some(label),
                         layout: Some(&pipeline_layout),
@@ -203,7 +211,10 @@ impl TileRenderer {
                                 ],
                             })],
                         },
-                        primitive: wgpu::PrimitiveState::default(),
+                        primitive: wgpu::PrimitiveState {
+                            cull_mode,
+                            ..Default::default()
+                        },
                         depth_stencil: Some(wgpu::DepthStencilState {
                             format: depth_format,
                             depth_write_enabled: Some(depth_write),
@@ -226,15 +237,41 @@ impl TileRenderer {
                         cache: None,
                     })
                 };
-                let opaque = make("tile entities", "vs_main", "fs_main", None, true);
-                let beams = make(
-                    "beacon beams",
-                    "vs_beam",
+                let opaque = make("tile entities", "vs_main", "fs_main", None, true, None);
+                let beam = make("beacon beams", "vs_glow", "fs_beam", None, true, None);
+                let haze = make(
+                    "haze of beacon beams",
+                    "vs_glow",
                     "fs_beam",
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     false,
+                    None,
                 );
-                Pipelines { opaque, beams }
+                let sum = wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                };
+                let back = Some(wgpu::Face::Back);
+                let sky = make("end portals", "vs_glow", "fs_portal_sky", None, true, back);
+                let stars = make(
+                    "stars of end portals",
+                    "vs_glow",
+                    "fs_portal_stars",
+                    Some(wgpu::BlendState {
+                        color: sum,
+                        alpha: sum,
+                    }),
+                    true,
+                    back,
+                );
+                Pipelines {
+                    opaque,
+                    beam,
+                    haze,
+                    sky,
+                    stars,
+                }
             })
         };
         Self {
@@ -245,6 +282,9 @@ impl TileRenderer {
             statics: Stream::new(),
             dynamics: Stream::new(),
             beams: Stream::new(),
+            portal_sky: Stream::new(),
+            portal_stars: Stream::new(),
+            glow_textures: [[0.0; 4]; 3],
             origin: IVec3::ZERO,
         }
     }
@@ -323,12 +363,11 @@ impl TileRenderer {
         &mut self,
         device: &wgpu::Device,
         queue: &GatedQueue,
-        (opaque, beams): (&[TileVertex], &[TileVertex]),
+        opaque: &[TileVertex],
         origin: IVec3,
     ) {
         self.origin = origin;
         self.statics.upload(device, queue, "tile entities", opaque);
-        self.beams.upload(device, queue, "beacon beams", beams);
     }
 
     pub fn upload_dynamic(
@@ -341,6 +380,21 @@ impl TileRenderer {
             .upload(device, queue, "animated tile entities", vertices);
     }
 
+    pub fn upload_glow(&mut self, device: &wgpu::Device, queue: &GatedQueue, glow: &GlowMesh) {
+        self.glow_textures = glow.textures;
+        self.beams
+            .upload(device, queue, "beacon beams", &glow.beams);
+        self.portal_sky
+            .upload(device, queue, "end portals", &glow.sky);
+        self.portal_stars
+            .upload(device, queue, "stars of end portals", &glow.stars);
+    }
+
+    fn is_empty(&self) -> bool {
+        let streams = [&self.statics, &self.dynamics, &self.beams, &self.portal_sky];
+        streams.iter().all(|stream| stream.count == 0)
+    }
+
     pub fn prepare(
         &self,
         uniforms: &mut FrameUniforms,
@@ -348,7 +402,7 @@ impl TileRenderer {
         light: [f32; 4],
         extra: [f32; 4],
     ) {
-        if self.statics.count == 0 && self.dynamics.count == 0 && self.beams.count == 0 {
+        if self.is_empty() {
             return;
         }
         let uniform = FrameUniform {
@@ -356,26 +410,40 @@ impl TileRenderer {
             light,
             extra,
             origin: uniforms.offset(self.origin).extend(0.0).to_array(),
+            glow: self.glow_textures,
         };
         uniforms.set(Slot::Tiles, bytemuck::bytes_of(&uniform));
     }
 
-    pub fn draw_opaque(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.statics.count == 0 && self.dynamics.count == 0 {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        if self.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipelines.opaque);
         pass.set_bind_group(0, &self.bind_group, &[]);
-        self.statics.draw(pass);
-        self.dynamics.draw(pass);
+        for (pipeline, streams) in [
+            (&self.pipelines.opaque, &[&self.statics, &self.dynamics][..]),
+            (&self.pipelines.sky, &[&self.portal_sky]),
+            (&self.pipelines.stars, &[&self.portal_stars]),
+        ] {
+            pass.set_pipeline(pipeline);
+            for stream in streams {
+                stream.draw(pass);
+            }
+        }
+        self.draw_beams(pass);
     }
 
-    pub fn draw_beams(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.beams.count == 0 {
+    /// Each segment lies over the haze of those below it.
+    fn draw_beams(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let Some(buffer) = self.beams.buffer.as_ref().filter(|_| self.beams.count > 0) else {
             return;
+        };
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        for start in (0..self.beams.count).step_by(2 * SEGMENT_PART as usize) {
+            pass.set_pipeline(&self.pipelines.beam);
+            pass.draw(start..start + SEGMENT_PART, 0..1);
+            pass.set_pipeline(&self.pipelines.haze);
+            pass.draw(start + SEGMENT_PART..start + 2 * SEGMENT_PART, 0..1);
         }
-        pass.set_pipeline(&self.pipelines.beams);
-        pass.set_bind_group(0, &self.bind_group, &[]);
-        self.beams.draw(pass);
     }
 }

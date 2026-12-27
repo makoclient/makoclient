@@ -1,45 +1,35 @@
-use std::f32::consts::{FRAC_PI_2, PI, TAU};
+use std::f32::consts::{PI, TAU};
 
 use bytemuck::{Pod, Zeroable};
 use glam::{IVec3, Mat4, Vec3};
-use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::mob_model;
-use crate::player_model::entity_shade;
 use mako_assets::{
-    Glyph, Image, SheetRect, TILE_GLYPH_SLOTS, TILE_SHEET_HEIGHT, TILE_SHEET_WIDTH, TileSheet,
-    UnicodeFont, bold_offset, glyph_advance, glyph_for, tile_banner_rect, tile_glyph_rect,
+    Image, SheetRect, TILE_SHEET_HEIGHT, TILE_SHEET_WIDTH, TileSheet, UnicodeFont, tile_banner_rect,
 };
 use mako_world::item_data::PLAYER_SKULL;
 use mako_world::light::light_tables;
-use mako_world::mob_size;
 use mako_world::tiles::{STANDING_BANNER, STANDING_SIGN, WALL_BANNER, WALL_SIGN};
 use mako_world::{BlockState, TileData, TileKind, World, tiles::lid_rotation};
 
-pub const MAX_SIGN_WIDTH: f32 = 90.0;
+use crate::player_model::entity_shade;
+use crate::sign_text::{self, SignFont, SignGlyphs};
+use crate::tile_glow::{Beam, Portal};
+
 const SIGN_SCALE: f32 = 0.666_666_7;
 // One sign pixel is 1/64 of the board scale: measured against the real client, 1/60 drew the text 7 % too big.
 const TEXT_SCALE: f32 = 0.015_625 * SIGN_SCALE;
 const BEAM_TOP: i32 = 256;
 const PIG: u8 = 90;
 const SPAWNER_MOB_SCALE: f32 = 0.4375;
-const SPAWNER_SPIN: f32 = 16.6;
 const SPAWNER_LIFT: f32 = 0.4;
 const SPAWNER_TILT: f32 = -30.0;
 const SWING_PERIOD: f32 = 100.0;
 const SWING_REST: f32 = -0.0125;
 const SWING_REACH: f32 = 0.01;
 const CLOTH_PIVOT: Vec3 = Vec3::new(0.0, -2.0, 0.0);
-const SHEET_W: f32 = TILE_SHEET_WIDTH as f32;
-const SHEET_H: f32 = TILE_SHEET_HEIGHT as f32;
-const PAGE_INSET: f32 = 0.02;
-const PAGE_HEIGHT: f32 = 7.99;
-const SIGN_TEXT_COLORS: [u32; 16] = [
-    0x000000, 0x0000aa, 0x00aa00, 0x00aaaa, 0xaa0000, 0xaa00aa, 0xffaa00, 0xaaaaaa, 0x555555,
-    0x5555ff, 0x55ff55, 0x55ffff, 0xff5555, 0xff55ff, 0xffff55, 0xffffff,
-];
-
+pub(crate) const SHEET_W: f32 = TILE_SHEET_WIDTH as f32;
+pub(crate) const SHEET_H: f32 = TILE_SHEET_HEIGHT as f32;
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub struct TileVertex {
@@ -65,7 +55,8 @@ pub struct StaticMesh {
     /// `heads` (`at`) stay absolute block positions.
     pub origin: IVec3,
     pub opaque: Vec<TileVertex>,
-    pub beams: Vec<TileVertex>,
+    pub beams: Vec<Beam>,
+    pub portals: Vec<Portal>,
     pub books: Vec<[i32; 3]>,
     pub spawners: Vec<([i32; 3], u8)>,
     pub banners: Vec<BannerCloth>,
@@ -78,12 +69,19 @@ impl StaticMesh {
         self.beacons = 0;
         self.opaque.clear();
         self.beams.clear();
+        self.portals.clear();
         self.books.clear();
         self.spawners.clear();
         self.banners.clear();
         self.heads.clear();
     }
 }
+
+/// Map colours of the dyes, which banners use, not the brighter ones of fireworks.
+const DYE_RGB: [u32; 16] = [
+    0x191919, 0x993333, 0x667F33, 0x664C33, 0x334CB2, 0x7F3FB2, 0x4C7F99, 0x999999, 0x4C4C4C,
+    0xF27FA5, 0x7FCC19, 0xE5E533, 0x6699D8, 0xB24CD8, 0xD87F33, 0xFFFFFF,
+];
 
 const GLASS_RGB: [[f32; 3]; 16] = [
     [1.0, 1.0, 1.0],
@@ -104,7 +102,7 @@ const GLASS_RGB: [[f32; 3]; 16] = [
     [0.1, 0.1, 0.1],
 ];
 
-const PATTERN_FILES: [(&str, &str); 38] = [
+const PATTERN_FILES: [(&str, &str); 39] = [
     ("b", "base"),
     ("bs", "stripe_bottom"),
     ("ts", "stripe_top"),
@@ -122,9 +120,9 @@ const PATTERN_FILES: [(&str, &str); 38] = [
     ("bts", "triangles_bottom"),
     ("tts", "triangles_top"),
     ("ld", "diagonal_left"),
-    ("rd", "diagonal_right"),
+    ("rd", "diagonal_up_right"),
     ("lud", "diagonal_up_left"),
-    ("rud", "diagonal_up_right"),
+    ("rud", "diagonal_right"),
     ("mc", "circle"),
     ("mr", "rhombus"),
     ("vh", "half_vertical"),
@@ -143,9 +141,10 @@ const PATTERN_FILES: [(&str, &str); 38] = [
     ("cre", "creeper"),
     ("sku", "skull"),
     ("flo", "flower"),
+    ("moj", "mojang"),
 ];
 
-const MOB_NAMES: [(&str, u8); 31] = [
+const MOB_NAMES: [(&str, u8); 32] = [
     ("Creeper", 50),
     ("Skeleton", 51),
     ("Spider", 52),
@@ -176,6 +175,7 @@ const MOB_NAMES: [(&str, u8); 31] = [
     ("Ozelot", 98),
     ("VillagerGolem", 99),
     ("EntityHorse", 100),
+    ("Rabbit", 101),
     ("Villager", 120),
 ];
 
@@ -186,21 +186,18 @@ pub fn mob_id(name: &str) -> u8 {
         .map_or(PIG, |(_, id)| *id)
 }
 
-pub fn spawner_transform(at: [i32; 3], id: u8, time: f32) -> Mat4 {
-    let (width, height) = mob_size(id).map_or((0.6, 1.8), |s| (s.width, s.height));
-    let biggest = width.max(height);
-    let scale = if biggest > 1.0 {
-        SPAWNER_MOB_SCALE / biggest
-    } else {
-        SPAWNER_MOB_SCALE
-    };
-    Mat4::from_translation(Vec3::new(
-        at[0] as f32 + 0.5,
-        at[1] as f32 + SPAWNER_LIFT,
-        at[2] as f32 + 0.5,
-    )) * rotation_y(time * SPAWNER_SPIN)
+/// How the client hangs a small mob into a spawner, from the middle of the floor of the block.
+pub fn spawner_cage(degrees: f32) -> Mat4 {
+    Mat4::from_translation(Vec3::Y * SPAWNER_LIFT)
+        * Mat4::from_rotation_y(degrees.to_radians())
         * Mat4::from_rotation_x(SPAWNER_TILT.to_radians())
-        * Mat4::from_scale(Vec3::splat(scale))
+        * Mat4::from_translation(Vec3::NEG_Y * SPAWNER_LIFT)
+        * Mat4::from_scale(Vec3::splat(SPAWNER_MOB_SCALE))
+}
+
+pub fn spawner_transform(at: [i32; 3], degrees: f32) -> Mat4 {
+    let floor = IVec3::from_array(at).as_vec3() + Vec3::new(0.5, 0.0, 0.5);
+    Mat4::from_translation(floor) * spawner_cage(degrees)
 }
 
 pub fn banner_swing(at: [i32; 3], time: f32) -> f32 {
@@ -213,93 +210,6 @@ pub fn banner_swing(at: [i32; 3], time: f32) -> f32 {
     (SWING_REST + SWING_REACH * (phase * TAU).cos()) * PI
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-struct SignStyle {
-    color: [f32; 3],
-    bold: bool,
-}
-
-impl SignStyle {
-    fn apply(&mut self, code: char) {
-        match code.to_ascii_lowercase() {
-            'r' => *self = Self::default(),
-            'l' => self.bold = true,
-            code => {
-                if let Some(index) = code.to_digit(16) {
-                    let rgb = SIGN_TEXT_COLORS[index as usize];
-                    self.color = [
-                        ((rgb >> 16) & 255) as f32 / 255.0,
-                        ((rgb >> 8) & 255) as f32 / 255.0,
-                        (rgb & 255) as f32 / 255.0,
-                    ];
-                    self.bold = false;
-                }
-            }
-        }
-    }
-}
-
-/// Fits a sign line like the game's string trimming: the width of the part that fits the board and its byte end.
-fn sign_line_fit(line: &str, widths: &[u8; 256], unicode: Option<&UnicodeFont>) -> (f32, usize) {
-    let mut style = SignStyle::default();
-    let mut width = 0.0;
-    let mut chars = line.char_indices();
-    while let Some((index, c)) = chars.next() {
-        if c == '§' {
-            if let Some((_, code)) = chars.next() {
-                style.apply(code);
-            }
-            continue;
-        }
-        let advance = glyph_advance(glyph_for(c, unicode), widths, unicode, style.bold);
-        if width + advance > MAX_SIGN_WIDTH + 1.0 {
-            return (width, index);
-        }
-        width += advance;
-    }
-    (width, line.len())
-}
-
-/// Sheet slots of the unicode page glyphs already uploaded for the sign strip. A slot keeps its glyph until the
-/// font changes, so a glyph is copied to the GPU once, when a sign that uses it is first meshed.
-#[derive(Debug, Default)]
-struct SignGlyphs {
-    font: u32,
-    slots: HashMap<u16, usize>,
-}
-
-impl SignGlyphs {
-    fn rect(
-        &mut self,
-        unicode: &UnicodeFont,
-        point: u16,
-        upload: &mut impl FnMut(SheetRect, &Image) -> bool,
-    ) -> Option<SheetRect> {
-        if self.font != unicode.id() {
-            self.font = unicode.id();
-            self.slots.clear();
-        }
-        if let Some(&slot) = self.slots.get(&point) {
-            return tile_glyph_rect(slot);
-        }
-        let slot = self.slots.len();
-        if slot >= TILE_GLYPH_SLOTS {
-            return None;
-        }
-        let rect = tile_glyph_rect(slot)?;
-        let image = Image {
-            width: rect.width,
-            height: rect.height,
-            rgba: unicode.cell(point)?.to_vec(),
-        };
-        if !upload(rect, &image) {
-            return None;
-        }
-        self.slots.insert(point, slot);
-        Some(rect)
-    }
-}
-
 pub fn pattern_file(code: &str) -> Option<&'static str> {
     PATTERN_FILES
         .iter()
@@ -308,9 +218,13 @@ pub fn pattern_file(code: &str) -> Option<&'static str> {
 }
 
 /// The colour of a banner dye, numbered as banners and dye items number them (0 black, 15 white).
-/// Measured on the real client: banners take the 16 colours of sheep wool.
 pub fn dye_color(index: u8) -> [f32; 3] {
-    mob_model::dye_color(15 - (index & 15))
+    let rgb = DYE_RGB[usize::from(index & 15)];
+    [
+        ((rgb >> 16) & 255) as f32 / 255.0,
+        ((rgb >> 8) & 255) as f32 / 255.0,
+        (rgb & 255) as f32 / 255.0,
+    ]
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -322,6 +236,9 @@ pub struct BeamSegment {
 
 const BEACON_BASE_BLOCKS: [u16; 4] = [41, 42, 57, 133];
 const BEACON_MAX_LEVELS: i32 = 4;
+const STAINED_GLASS: u16 = 95;
+const STAINED_PANE: u16 = 160;
+const BEDROCK: u16 = 7;
 
 pub fn beacon_levels(world: &World, at: [i32; 3]) -> u8 {
     let mut levels = 0;
@@ -342,42 +259,41 @@ pub fn beacon_levels(world: &World, at: [i32; 3]) -> u8 {
     levels as u8
 }
 
+/// The first segment starts in the beacon itself. Empty if something blocks the beam.
 pub fn beam_segments(world: &World, at: [i32; 3]) -> Vec<BeamSegment> {
     let tables = light_tables();
-    let mut segments: Vec<BeamSegment> = Vec::new();
-    let mut color = [1.0, 1.0, 1.0];
-    let mut start = at[1] + 1;
+    let mut segments = vec![BeamSegment {
+        from: at[1],
+        to: at[1] + 1,
+        color: GLASS_RGB[0],
+    }];
+    let mut tinted = false;
     for y in at[1] + 1..BEAM_TOP {
         let state = world.block(at[0], y, at[2]);
         let id = state.id();
-        if id == 95 || id == 160 {
+        let last = segments.len() - 1;
+        let beam = &mut segments[last];
+        if matches!(id, STAINED_GLASS | STAINED_PANE) {
             let glass = GLASS_RGB[usize::from(state.meta() & 15)];
-            if y > start {
+            let color = if tinted {
+                std::array::from_fn(|i| (beam.color[i] + glass[i]) / 2.0)
+            } else {
+                glass
+            };
+            tinted = true;
+            if color != beam.color {
                 segments.push(BeamSegment {
-                    from: start,
-                    to: y,
+                    from: y,
+                    to: y + 1,
                     color,
                 });
+                continue;
             }
-            color = if segments.is_empty() && y == at[1] + 1 {
-                glass
-            } else {
-                [
-                    (color[0] + glass[0]) * 0.5,
-                    (color[1] + glass[1]) * 0.5,
-                    (color[2] + glass[2]) * 0.5,
-                ]
-            };
-            start = y;
-        } else if id != 7 && tables.opacity(state) >= 15 {
+        } else if id != BEDROCK && tables.opacity(state) >= 15 {
             return Vec::new();
         }
+        beam.to = y + 1;
     }
-    segments.push(BeamSegment {
-        from: start,
-        to: BEAM_TOP,
-        color,
-    });
     segments
 }
 
@@ -386,7 +302,6 @@ struct Painter<'a> {
     light: [f32; 2],
     tint: [f32; 4],
     sheet: SheetRect,
-    texture: (f32, f32),
 }
 
 impl Painter<'_> {
@@ -488,22 +403,18 @@ impl Painter<'_> {
         self.region(
             matrix,
             [p(x0, y1, z0), p(x1, y1, z0), p(x1, y1, z1), p(x0, y1, z1)],
-            (tu + dz + dx, tv, dx, dz),
+            (tu + dz + dx, tv + dz, dx, -dz),
             centre,
         );
     }
 }
 
-/// Light factor of a block entity face. The real client lights block entities like entities, not
-/// like blocks. The direction is the one away from the box centre `centre` (world space), so it
-/// does not depend on the winding or on a mirrored matrix.
+/// The light of the real client's two lamps on a face that looks away from the box centre `centre` (world
+/// space), so it does not depend on the winding or on a mirrored matrix.
 fn face_shade(corners: &[Vec3; 4], centre: Vec3) -> f32 {
-    let mut normal = (corners[1] - corners[0]).cross(corners[3] - corners[0]);
+    let normal = (corners[1] - corners[0]).cross(corners[3] - corners[0]);
     let middle = (corners[0] + corners[2]) * 0.5;
-    if normal.dot(middle - centre) < 0.0 {
-        normal = -normal;
-    }
-    entity_shade(normal)
+    entity_shade(normal * normal.dot(middle - centre).signum())
 }
 
 fn rotation_y(degrees: f32) -> Mat4 {
@@ -511,6 +422,7 @@ fn rotation_y(degrees: f32) -> Mat4 {
 }
 
 pub const TILE_RANGE: f32 = 128.0;
+const BEAM_RANGE: f32 = 256.0;
 
 /// `at` relative to `origin`: the block position the geometry is built at.
 fn placed(at: [i32; 3], origin: IVec3) -> [i32; 3] {
@@ -521,6 +433,12 @@ pub fn in_range(at: [i32; 3], eye: [f32; 3]) -> bool {
     let dx = at[0] as f32 + 0.5 - eye[0];
     let dz = at[2] as f32 + 0.5 - eye[2];
     dx * dx + dz * dz <= TILE_RANGE * TILE_RANGE
+}
+
+/// The beams of beacons are seen from further away than other tile entities.
+fn beam_in_range(at: [i32; 3], eye: [f32; 3]) -> bool {
+    let away: f32 = (0..3).map(|i| (at[i] as f32 + 0.5 - eye[i]).powi(2)).sum();
+    away < BEAM_RANGE * BEAM_RANGE
 }
 
 fn light_at(world: &World, at: [i32; 3]) -> [f32; 2] {
@@ -582,12 +500,6 @@ fn chest_matrix(at: [i32; 3], side: Side, double_axis_z: Option<bool>) -> Mat4 {
     )
 }
 
-struct SignFont<'a, U> {
-    unicode: Option<&'a UnicodeFont>,
-    glyphs: &'a mut SignGlyphs,
-    upload: &'a mut U,
-}
-
 pub struct TileBuilder {
     sheet: TileSheet,
     glyphs: Mutex<SignGlyphs>,
@@ -637,7 +549,7 @@ impl TileBuilder {
             upload: &mut glyph_region,
         };
         for (&at, tile) in world.tiles.iter() {
-            if !in_range(at, eye) {
+            if !in_range(at, eye) && !(tile.kind == TileKind::Beacon && beam_in_range(at, eye)) {
                 continue;
             }
             let place = placed(at, origin);
@@ -698,18 +610,19 @@ impl TileBuilder {
                 TileKind::Beacon => {
                     mesh.beacons += 1;
                     if beacon_levels(world, at) > 0 {
-                        self.beam(world, at, origin, &mut mesh.beams);
+                        mesh.beams.push(Beam {
+                            at,
+                            light,
+                            segments: beam_segments(world, at),
+                        });
                     }
                 }
-                TileKind::EnchantingTable => {
-                    self.table(place, light, &mut mesh.opaque);
-                    mesh.books.push(at);
-                }
-                TileKind::EndPortal => self.portal(at, place, &mut mesh.opaque),
+                TileKind::EnchantingTable => mesh.books.push(at),
+                TileKind::EndPortal => mesh.portals.push(Portal { at, light }),
                 TileKind::FlowerPot => {}
                 TileKind::Spawner => {
                     let id = match &tile.data {
-                        TileData::Spawner { mob } => mob_id(mob),
+                        TileData::Spawner { mob, .. } => mob_id(mob),
                         _ => PIG,
                     };
                     mesh.spawners.push((at, id));
@@ -820,7 +733,7 @@ impl TileBuilder {
             * Mat4::from_rotation_x(-rotation)
             * Mat4::from_translation(-lid_pivot / 16.0);
         painter.cuboid(&lid, [1.0, 2.0, 1.0], [width, 5.0, 14.0], (0.0, 0.0), 0.0);
-        let knob_x = if double.is_some() { 15.0 } else { 8.0 };
+        let knob_x = if double.is_some() { 16.0 } else { 8.0 };
         let knob_pivot = Vec3::new(knob_x, 7.0, 15.0);
         let knob = matrix
             * Mat4::from_translation(knob_pivot / 16.0)
@@ -881,99 +794,7 @@ impl TileBuilder {
         let text = frame
             * Mat4::from_translation(Vec3::new(0.0, 0.5 * SIGN_SCALE, 0.07 * SIGN_SCALE))
             * Mat4::from_scale(Vec3::new(TEXT_SCALE, -TEXT_SCALE, TEXT_SCALE));
-        self.text(&text, lines, light, out, font);
-    }
-
-    fn text(
-        &self,
-        matrix: &Mat4,
-        lines: &[String; 4],
-        light: [f32; 2],
-        out: &mut Vec<TileVertex>,
-        font: &mut SignFont<'_, impl FnMut(SheetRect, &Image) -> bool>,
-    ) {
-        let Some(ascii) = self.sheet.rect("font") else {
-            return;
-        };
-        let cell = ascii.width as f32 / 16.0;
-        let widths = &self.sheet.font_widths;
-        let unicode = font.unicode;
-        for (row, line) in lines.iter().enumerate() {
-            let (width, end) = sign_line_fit(line, widths, unicode);
-            let mut pen = -(width - 1.0).max(0.0) / 2.0;
-            let top = row as f32 * 10.0 - 20.0;
-            let mut style = SignStyle::default();
-            let mut chars = line.get(..end).unwrap_or_default().chars();
-            while let Some(c) = chars.next() {
-                if c == '§' {
-                    if let Some(code) = chars.next() {
-                        style.apply(code);
-                    }
-                    continue;
-                }
-                let glyph = glyph_for(c, unicode);
-                // Source rectangle in the sheet and the quad size in sign pixels, as the GUI font draws it: sheet
-                // glyphs are 8 pixels square, unicode page glyphs half of their ink width.
-                let drawn = match glyph {
-                    Glyph::Sheet(code) => Some((
-                        [
-                            ascii.x as f32 + f32::from(code % 16) * cell,
-                            ascii.y as f32 + f32::from(code / 16) * cell,
-                            cell,
-                            cell,
-                        ],
-                        (8.0, 8.0, 0.0),
-                    )),
-                    Glyph::Page(point) => unicode.and_then(|unicode| {
-                        let rect = font.glyphs.rect(unicode, point, &mut *font.upload)?;
-                        let sizes = unicode.sizes();
-                        let ink = sizes.ink_width(point) as f32 - PAGE_INSET;
-                        Some((
-                            [
-                                rect.x as f32 + sizes.start(point) as f32,
-                                rect.y as f32,
-                                ink,
-                                rect.height as f32 - PAGE_INSET,
-                            ],
-                            (ink / 2.0, PAGE_HEIGHT, 0.002),
-                        ))
-                    }),
-                    Glyph::Space | Glyph::Empty => None,
-                };
-                if let Some((src, (w, h, drop))) = drawn {
-                    let uv = |u: f32, v: f32| [(src[0] + u) / SHEET_W, (src[1] + v) / SHEET_H];
-                    let uvs = [
-                        uv(0.0, 0.0),
-                        uv(src[2], 0.0),
-                        uv(src[2], src[3]),
-                        uv(0.0, src[3]),
-                    ];
-                    let [r, g, b] = style.color;
-                    let echo = [0.0, bold_offset(glyph)];
-                    let shifts: &[f32] = if style.bold { &echo } else { &echo[..1] };
-                    for shift in shifts {
-                        let x = pen + shift;
-                        let y = top + drop;
-                        let corners = [
-                            Vec3::new(x, y, 0.0),
-                            Vec3::new(x + w, y, 0.0),
-                            Vec3::new(x + w, y + h, 0.0),
-                            Vec3::new(x, y + h, 0.0),
-                        ]
-                        .map(|corner| matrix.transform_point3(corner));
-                        for index in [0, 1, 2, 0, 2, 3] {
-                            out.push(TileVertex {
-                                position: corners[index].to_array(),
-                                uv: uvs[index],
-                                color: [r, g, b, 1.0],
-                                light,
-                            });
-                        }
-                    }
-                }
-                pen += glyph_advance(glyph, widths, unicode, style.bold);
-            }
-        }
+        sign_text::draw(&self.sheet, &text, lines, light, out, font);
     }
 
     fn skull(&self, matrix: &Mat4, kind: u8, light: [f32; 2], out: &mut Vec<TileVertex>) {
@@ -1026,178 +847,6 @@ impl TileBuilder {
             0.0,
         );
     }
-
-    fn table(&self, at: [i32; 3], light: [f32; 2], out: &mut Vec<TileVertex>) {
-        let (x, y, z) = (at[0] as f32, at[1] as f32, at[2] as f32);
-        let top = 0.75;
-        let faces: [(&str, [Vec3; 4], f32); 6] = [
-            (
-                "block/enchanting_table_top",
-                [
-                    Vec3::new(x, y + top, z),
-                    Vec3::new(x + 1.0, y + top, z),
-                    Vec3::new(x + 1.0, y + top, z + 1.0),
-                    Vec3::new(x, y + top, z + 1.0),
-                ],
-                1.0,
-            ),
-            (
-                "block/enchanting_table_bottom",
-                [
-                    Vec3::new(x, y, z + 1.0),
-                    Vec3::new(x + 1.0, y, z + 1.0),
-                    Vec3::new(x + 1.0, y, z),
-                    Vec3::new(x, y, z),
-                ],
-                0.5,
-            ),
-            (
-                "block/enchanting_table_side",
-                [
-                    Vec3::new(x, y + top, z),
-                    Vec3::new(x + 1.0, y + top, z),
-                    Vec3::new(x + 1.0, y, z),
-                    Vec3::new(x, y, z),
-                ],
-                0.8,
-            ),
-            (
-                "block/enchanting_table_side",
-                [
-                    Vec3::new(x + 1.0, y + top, z + 1.0),
-                    Vec3::new(x, y + top, z + 1.0),
-                    Vec3::new(x, y, z + 1.0),
-                    Vec3::new(x + 1.0, y, z + 1.0),
-                ],
-                0.8,
-            ),
-            (
-                "block/enchanting_table_side",
-                [
-                    Vec3::new(x, y + top, z + 1.0),
-                    Vec3::new(x, y + top, z),
-                    Vec3::new(x, y, z),
-                    Vec3::new(x, y, z + 1.0),
-                ],
-                0.6,
-            ),
-            (
-                "block/enchanting_table_side",
-                [
-                    Vec3::new(x + 1.0, y + top, z),
-                    Vec3::new(x + 1.0, y + top, z + 1.0),
-                    Vec3::new(x + 1.0, y, z + 1.0),
-                    Vec3::new(x + 1.0, y, z),
-                ],
-                0.6,
-            ),
-        ];
-        for (name, corners, shade) in faces {
-            let Some(mut painter) = self.painter(out, name, light, [1.0; 4]) else {
-                continue;
-            };
-            let (w, h) = painter.texture;
-            let side = name.ends_with("side");
-            let v1 = if side { h * top } else { h };
-            let uvs = [
-                painter.uv(0.0, 0.0),
-                painter.uv(w, 0.0),
-                painter.uv(w, v1),
-                painter.uv(0.0, v1),
-            ];
-            let uvs = if side {
-                uvs
-            } else {
-                [
-                    uvs[0],
-                    uvs[1],
-                    [uvs[1][0], uvs[2][1]],
-                    [uvs[0][0], uvs[3][1]],
-                ]
-            };
-            painter.face(corners, uvs, shade);
-        }
-    }
-
-    fn portal(&self, at: [i32; 3], place: [i32; 3], out: &mut Vec<TileVertex>) {
-        let Some(mut painter) = self.painter(out, "end_sky", [1.0, 1.0], [0.35, 0.55, 0.5, 1.0])
-        else {
-            return;
-        };
-        let (x, y, z) = (place[0] as f32, place[1] as f32 + 0.75, place[2] as f32);
-        let (w, h) = painter.texture;
-        let window = |n: i32| (n.rem_euclid(4) as f32) / 4.0;
-        let (u0, v0) = (window(at[0]) * w, window(at[2]) * h);
-        let (u1, v1) = (u0 + w / 4.0, v0 + h / 4.0);
-        let uvs = [
-            painter.uv(u0, v0),
-            painter.uv(u1, v0),
-            painter.uv(u1, v1),
-            painter.uv(u0, v1),
-        ];
-        painter.face(
-            [
-                Vec3::new(x, y, z),
-                Vec3::new(x + 1.0, y, z),
-                Vec3::new(x + 1.0, y, z + 1.0),
-                Vec3::new(x, y, z + 1.0),
-            ],
-            uvs,
-            1.0,
-        );
-    }
-
-    fn beam(&self, world: &World, at: [i32; 3], origin: IVec3, out: &mut Vec<TileVertex>) {
-        let Some(rect) = self.sheet.rect("beam") else {
-            return;
-        };
-        let u0 = rect.x as f32 / SHEET_W;
-        let u1 = (rect.x + rect.width) as f32 / SHEET_W;
-        let v_origin = rect.y as f32 / SHEET_H;
-        let v_size = rect.height as f32 / SHEET_H;
-        let place = placed(at, origin);
-        let center = Vec3::new(place[0] as f32 + 0.5, 0.0, place[2] as f32 + 0.5);
-        for segment in beam_segments(world, at) {
-            let (y0, y1) = (
-                (segment.from - origin.y) as f32,
-                (segment.to - origin.y) as f32,
-            );
-            let height = y1 - y0;
-            let layers: [(f32, f32, f32); 2] = [(0.2, 0.0, 0.9), (0.25, FRAC_PI_2 / 2.0, 0.125)];
-            for (radius, turn, alpha) in layers {
-                let corners: Vec<Vec3> = (0..4)
-                    .map(|i| {
-                        let angle = turn + FRAC_PI_2 * i as f32 + FRAC_PI_2 / 2.0;
-                        center
-                            + Vec3::new(
-                                angle.cos() * radius * 1.414,
-                                0.0,
-                                angle.sin() * radius * 1.414,
-                            )
-                    })
-                    .collect();
-                for i in 0..4 {
-                    let a = corners[i];
-                    let b = corners[(i + 1) % 4];
-                    let vertex = |p: Vec3, y: f32, u: f32, v: f32| TileVertex {
-                        position: [p.x, y, p.z],
-                        uv: [u, v],
-                        color: [segment.color[0], segment.color[1], segment.color[2], alpha],
-                        light: [v_origin, v_size],
-                    };
-                    let quad = [
-                        vertex(a, y0, u0, height),
-                        vertex(b, y0, u1, height),
-                        vertex(b, y1, u1, 0.0),
-                        vertex(a, y1, u0, 0.0),
-                    ];
-                    for index in [0, 1, 2, 0, 2, 3] {
-                        out.push(quad[index]);
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn painter_on(
@@ -1211,7 +860,6 @@ fn painter_on(
         light,
         tint,
         sheet,
-        texture: (sheet.width as f32, sheet.height as f32),
     }
 }
 
@@ -1301,9 +949,13 @@ mod tests {
     fn dye_colors_follow_dye_order() {
         assert_eq!(dye_color(15), [1.0; 3]);
         assert_eq!(dye_color(31), dye_color(15));
-        assert_eq!(dye_color(0), [0.1; 3]);
-        assert_eq!(dye_color(1), [0.6, 0.2, 0.2]);
-        assert_eq!(dye_color(14), [0.85, 0.5, 0.2]);
+        for (index, rgb) in [(0, [0.1; 3]), (1, [0.6, 0.2, 0.2]), (14, [0.85, 0.5, 0.2])] {
+            let color = dye_color(index);
+            assert!(
+                (0..3).all(|i| (color[i] - rgb[i]).abs() < 0.005),
+                "{color:?}"
+            );
+        }
     }
 
     fn world_with_column() -> World {
@@ -1322,7 +974,7 @@ mod tests {
         world.set_block(1, 10, 1, BlockState::new(138, 0));
         let open = beam_segments(&world, [1, 10, 1]);
         assert_eq!(open.len(), 1);
-        assert_eq!((open[0].from, open[0].to), (11, BEAM_TOP));
+        assert_eq!((open[0].from, open[0].to), (10, BEAM_TOP));
         world.set_block(1, 40, 1, BlockState::new(1, 0));
         assert!(beam_segments(&world, [1, 10, 1]).is_empty());
     }
@@ -1372,12 +1024,13 @@ mod tests {
         world.set_block(1, 10, 1, BlockState::new(138, 0));
         world.set_block(1, 11, 1, BlockState::new(95, 14));
         let segments = beam_segments(&world, [1, 10, 1]);
-        assert_eq!(segments.len(), 1);
-        assert_eq!(segments[0].color, GLASS_RGB[14]);
+        assert_eq!(segments.len(), 2);
+        assert_eq!((segments[0].from, segments[0].to), (10, 11));
+        assert_eq!(segments[1].color, GLASS_RGB[14]);
         world.set_block(1, 20, 1, BlockState::new(95, 3));
         let split = beam_segments(&world, [1, 10, 1]);
-        assert_eq!(split.len(), 2);
-        assert_ne!(split[1].color, split[0].color);
+        assert_eq!(split.len(), 3);
+        assert_ne!(split[2].color, split[1].color);
     }
 
     #[test]
@@ -1434,6 +1087,7 @@ mod tests {
             [4, 5, 4],
             TileData::Spawner {
                 mob: "Spider".into(),
+                delay: 0,
             },
         );
         world.set_block(6, 5, 6, BlockState::new(116, 0));
@@ -1454,20 +1108,17 @@ mod tests {
     }
 
     #[test]
-    fn spawner_mobs_fit_the_cage_and_spin() {
-        let height = |id: u8| {
-            let m = spawner_transform([0, 0, 0], id, 0.0);
-            let size = mob_size(id).unwrap();
-            (m.transform_point3(Vec3::new(0.0, size.height, 0.0)) - m.transform_point3(Vec3::ZERO))
-                .length()
-        };
-        assert!(height(54) <= SPAWNER_MOB_SCALE + 1e-4);
-        assert!(height(93) < height(54));
-        let a = spawner_transform([3, 4, 5], 90, 0.0).transform_point3(Vec3::X);
-        let b = spawner_transform([3, 4, 5], 90, 3.0).transform_point3(Vec3::X);
-        assert_ne!(a, b);
-        let centre = spawner_transform([3, 4, 5], 90, 7.0).transform_point3(Vec3::ZERO);
-        assert!((centre - Vec3::new(3.5, 4.4, 5.5)).length() < 1e-4);
+    fn spawner_mobs_turn_around_the_middle_of_the_cage() {
+        let hub = Vec3::Y * SPAWNER_LIFT / SPAWNER_MOB_SCALE;
+        let [a, b] = [0.0, 90.0].map(|degrees| spawner_transform([3, 4, 5], degrees));
+        assert_ne!(a.transform_point3(Vec3::X), b.transform_point3(Vec3::X));
+        for m in [a, b] {
+            let middle = m.transform_point3(hub);
+            assert!(
+                (middle - Vec3::new(3.5, 4.4, 5.5)).length() < 1e-4,
+                "{middle}"
+            );
+        }
     }
 
     #[test]
@@ -1563,21 +1214,6 @@ mod tests {
         assert_ne!(a, banner_swing([2, 64, 1], 12.5));
     }
 
-    #[test]
-    fn sign_lines_skip_colour_codes_and_stop_at_the_board_width() {
-        let widths = [5u8; 256];
-        assert_eq!(sign_line_fit("ab", &widths, None), (12.0, 2));
-        assert_eq!(
-            sign_line_fit("§ca§lb", &widths, None),
-            (13.0, "§ca§lb".len())
-        );
-        let long = "x".repeat(40);
-        let (width, end) = sign_line_fit(&long, &widths, None);
-        assert_eq!(end, 15);
-        assert!(width <= MAX_SIGN_WIDTH + 1.0);
-        assert_eq!(sign_line_fit("§", &widths, None), (0.0, "§".len()));
-    }
-
     fn unicode_font(entries: &[(u16, u8)]) -> UnicodeFont {
         let mut bytes = vec![0u8; mako_assets::GLYPH_COUNT];
         for &(point, value) in entries {
@@ -1593,44 +1229,6 @@ mod tests {
     }
 
     const SAMPLE_SIZES: [(u16, u8); 3] = [(0x0160, 0x0f), (0x0159, 0x07), (0x0416, 0x1d)];
-
-    #[test]
-    fn sign_lines_measure_extended_and_unicode_glyphs_like_the_gui_font() {
-        let widths = [5u8; 256];
-        let font = unicode_font(&SAMPLE_SIZES);
-        let fit = |line: &str| sign_line_fit(line, &widths, Some(&font)).0;
-        // A with acute is on the ascii sheet: 5 + 1.
-        assert_eq!(fit("Á"), 6.0);
-        // S with caron: ink 16 at half size, plus the gap.
-        assert_eq!(fit("Š"), 9.0);
-        assert_eq!(fit("ř"), 5.0);
-        assert_eq!(fit("Ж"), 7.5);
-        // An emoji is two blank UTF-16 halves: no advance at all.
-        assert_eq!(fit("a😀b"), 12.0);
-        // Colour codes cost nothing, bold adds half a pixel to a page glyph and a pixel to a sheet one.
-        assert_eq!(fit("§cŠ§lŠá"), 9.0 + 9.5 + 7.0);
-        // Without the unicode font the game falls back to a question mark.
-        assert_eq!(sign_line_fit("Š", &widths, None).0, 6.0);
-    }
-
-    #[test]
-    fn the_forced_unicode_option_moves_sheet_characters_to_the_pages() {
-        let widths = [5u8; 256];
-        let font = unicode_font(&[(0x00c1, 0x0f)]);
-        assert_eq!(sign_line_fit("Á", &widths, Some(&font)).0, 6.0);
-        font.set_forced(true);
-        assert_eq!(sign_line_fit("Á", &widths, Some(&font)).0, 9.0);
-    }
-
-    #[test]
-    fn long_unicode_lines_stop_at_the_board_width() {
-        let widths = [5u8; 256];
-        let font = unicode_font(&SAMPLE_SIZES);
-        let line = "Š".repeat(30);
-        let (width, end) = sign_line_fit(&line, &widths, Some(&font));
-        assert_eq!(end, 10 * "Š".len());
-        assert_eq!(width, 90.0);
-    }
 
     #[test]
     fn unicode_sign_glyphs_are_uploaded_once_and_drawn_from_the_glyph_strip() {
@@ -1702,21 +1300,6 @@ mod tests {
     }
 
     #[test]
-    fn sign_styles_follow_legacy_codes() {
-        let mut style = SignStyle::default();
-        style.apply('c');
-        assert_eq!(style.color, [1.0, 85.0 / 255.0, 85.0 / 255.0]);
-        style.apply('L');
-        assert!(style.bold);
-        style.apply('a');
-        assert!(!style.bold);
-        style.apply('z');
-        assert_eq!(style.color, [85.0 / 255.0, 1.0, 85.0 / 255.0]);
-        style.apply('r');
-        assert_eq!(style, SignStyle::default());
-    }
-
-    #[test]
     fn coloured_sign_text_is_tinted_per_glyph() {
         let mut world = world_with_column();
         world.set_block(1, 5, 1, BlockState::new(STANDING_SIGN, 0));
@@ -1740,7 +1323,7 @@ mod tests {
         assert_eq!(mesh.opaque.len(), 6 * 4);
         let colors: Vec<[f32; 4]> = mesh.opaque.chunks(6).map(|q| q[0].color).collect();
         assert_eq!(colors[0], [0.0, 0.0, 0.0, 1.0]);
-        assert_eq!(colors[1], [170.0 / 255.0, 0.0, 0.0, 1.0]);
+        assert_eq!(colors[1], [0.4 * (170.0 / 255.0), 0.0, 0.0, 1.0]);
         assert_eq!(colors[2], colors[3]);
     }
 
@@ -1794,7 +1377,7 @@ mod tests {
     }
 
     #[test]
-    fn block_entity_faces_are_lit_like_entities() {
+    fn faces_are_lit_by_the_side_they_look_to() {
         let up = [Vec3::ZERO, Vec3::Z, Vec3::new(1.0, 0.0, 1.0), Vec3::X];
         let below = Vec3::new(0.5, -0.5, 0.5);
         assert_eq!(face_shade(&up, below), 1.0);

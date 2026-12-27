@@ -9,10 +9,6 @@ const OPEN_STEP: f32 = 0.2;
 const FLIP_LIMIT: f32 = 0.2;
 const FLIP_PULL: f32 = 0.4;
 const FLIP_DAMPING: f32 = 0.9;
-const PAGE_SHIFT_LEFT: f32 = 0.25;
-const PAGE_SHIFT_RIGHT: f32 = 0.75;
-const PAGE_RANGE: f32 = 1.6;
-const PAGE_LAG: f32 = 0.3;
 
 /// The GUI book's opening and page flips, ticked at 20 per second. `T` names the item on the
 /// table: a change of it starts a new flip.
@@ -113,17 +109,8 @@ impl<T: Copy + PartialEq> BookAnim<T> {
         let partial = (self.carry.as_secs_f32() / TICK.as_secs_f32()).clamp(0.0, 1.0);
         let open = self.open_before + (self.open - self.open_before) * partial;
         let flip = self.flip_before + (self.flip - self.flip_before) * partial;
-        BookPose {
-            open,
-            flip_left: page(flip + PAGE_SHIFT_LEFT),
-            flip_right: page(flip + PAGE_SHIFT_RIGHT),
-            time: self.ticks as f32 + partial,
-        }
+        BookPose::new(open, flip, self.ticks as f32 + partial)
     }
-}
-
-fn page(value: f32) -> f32 {
-    ((value - value.trunc()) * PAGE_RANGE - PAGE_LAG).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -169,14 +156,6 @@ mod tests {
         assert_ne!(anim.flip_target, target);
         run(&mut anim, start + TICK * 3, 60, Some((276, 0)), true);
         assert!((anim.flip - anim.flip_target).abs() < 0.5);
-    }
-
-    #[test]
-    fn page_values_stay_in_range() {
-        for i in -40..40 {
-            let value = page(i as f32 * 0.137);
-            assert!((0.0..=1.0).contains(&value));
-        }
     }
 
     #[test]

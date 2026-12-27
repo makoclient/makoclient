@@ -271,8 +271,8 @@ mod tests {
             let mut at = start;
             for (position, &slot) in order.iter().enumerate() {
                 let n = mesh.face_counts[pass][position] as usize;
-                // The cross slot is always drawn and also holds faces that must show from both
-                // sides (shared leaf faces, uneven liquid tops), so any direction may be there.
+                // The cross slot is always drawn and also holds the backs of liquid faces and uneven
+                // liquid tops, so any direction may be there.
                 if slot != FACE_CROSS as usize {
                     for v in &mesh.vertices[at..at + n] {
                         assert_eq!(v.unpack().face as usize, slot);

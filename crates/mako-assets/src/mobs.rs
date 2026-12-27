@@ -113,7 +113,7 @@ mob_textures! {
     RabbitGold => "entity/rabbit/gold.png", 64, 32;
     RabbitSalt => "entity/rabbit/salt.png", 64, 32;
     RabbitKiller => "entity/rabbit/caerbannog.png", 64, 32;
-    Wither => "entity/wither/wither.png", 64, 32;
+    Wither => "entity/wither/wither.png", 64, 64;
     Minecart => "entity/minecart.png", 64, 32;
     ItemFrameBack => "blocks/itemframe_background.png", 16, 16;
     Planks => "blocks/planks_oak.png", 16, 16;
@@ -124,11 +124,16 @@ mob_textures! {
     HorseArmorIron => "entity/horse/armor/horse_armor_iron.png", 128, 128;
     HorseArmorGold => "entity/horse/armor/horse_armor_gold.png", 128, 128;
     HorseArmorDiamond => "entity/horse/armor/horse_armor_diamond.png", 128, 128;
-    WitherArmor => "entity/wither/wither_armor.png", 64, 32;
-    WitherInvulnerable => "entity/wither/wither_invulnerable.png", 64, 32;
+    WitherArmor => "entity/wither/wither_armor.png", 64, 64;
+    WitherInvulnerable => "entity/wither/wither_invulnerable.png", 64, 64;
     LeashKnot => "entity/lead_knot.png", 32, 32;
     EnchantBook => "entity/enchanting_table_book.png", 64, 32;
     Arrow => "entity/arrow.png", 32, 32;
+    ZombieVillager => "entity/zombie/zombie_villager.png", 64, 64;
+    DragonEyes => "entity/enderdragon/dragon_eyes.png", 256, 256;
+    EndCrystal => "entity/endercrystal/endercrystal.png", 128, 64;
+    Particles => "particle/particles.png", 128, 128;
+    DragonExploding => "entity/enderdragon/dragon_exploding.png", 256, 256;
 }
 
 impl MobTexture {
@@ -451,7 +456,7 @@ mod tests {
                 .path
                 .ends_with("zombie/zombie.png")
         );
-        assert_eq!(MobTexture::Arrow.index(), MOB_TEXTURE_COUNT - 1);
+        assert_eq!(MobTexture::DragonExploding.index(), MOB_TEXTURE_COUNT - 1);
     }
 
     #[test]

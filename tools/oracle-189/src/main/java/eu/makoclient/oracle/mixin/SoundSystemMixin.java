@@ -14,5 +14,6 @@ public abstract class SoundSystemMixin {
 	private void makoOraclePlay(SoundInstance sound, CallbackInfo ci) {
 		Oracle.get().soundPlayed(sound);
 		eu.makoclient.oracle.ParticleProbe.sound(sound);
+		eu.makoclient.oracle.SpawnProbe.sound(sound);
 	}
 }

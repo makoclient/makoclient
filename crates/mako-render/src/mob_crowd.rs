@@ -7,7 +7,7 @@ use rayon::prelude::*;
 
 use crate::ARMOUR_SLOTS;
 use crate::entities::{Armour, EntityMesh, HeadItem, HeldItem};
-use crate::mob_model::MobInstance;
+use crate::mob_model::{Grip, MobInstance};
 
 /// Below this many mobs the calling thread builds them itself.
 const PARALLEL_FROM: usize = 64;
@@ -27,33 +27,33 @@ pub struct MobBeam {
 #[derive(Debug, Clone, Copy)]
 pub struct MobDraw<'a> {
     pub mob: MobInstance,
-    /// The body itself; an invisible mob still shows what it holds and wears.
-    pub body: bool,
-    pub held: Option<HeldItem<'a>>,
+    pub held: Option<(HeldItem<'a>, Grip)>,
     pub rose: Option<HeldItem<'a>>,
     pub mushrooms: Option<HeldItem<'a>>,
     pub armour: Option<[Option<Armour>; ARMOUR_SLOTS]>,
+    /// Whether an item is drawn before the armour, see `EntityMesh::mob_armour`.
+    pub after_item: bool,
     pub crown: Option<HeadItem<'a>>,
-    pub beam: Option<MobBeam>,
     pub carried: Option<HeldItem<'a>>,
+    pub beam: Option<MobBeam>,
 }
 
 impl MobDraw<'_> {
     pub fn new(mob: MobInstance) -> Self {
         Self {
             mob,
-            body: true,
             held: None,
             rose: None,
             mushrooms: None,
             armour: None,
+            after_item: false,
             crown: None,
-            beam: None,
             carried: None,
+            beam: None,
         }
     }
 
-    fn draw(&self, mesh: &mut EntityMesh) {
+    pub fn draw(&self, mesh: &mut EntityMesh) {
         let holds = self.held.is_some()
             || self.rose.is_some()
             || self.mushrooms.is_some()
@@ -65,11 +65,9 @@ impl MobDraw<'_> {
 
     fn draw_parts(&self, mesh: &mut EntityMesh) {
         let p = &self.mob;
-        if self.body {
-            mesh.mob(p);
-        }
-        if let Some(held) = &self.held {
-            mesh.mob_held(p, held);
+        mesh.mob(p);
+        if let Some((held, grip)) = &self.held {
+            mesh.mob_held(p, held, *grip);
         }
         if let Some(rose) = &self.rose {
             mesh.mob_rose(p, rose);
@@ -78,16 +76,16 @@ impl MobDraw<'_> {
             mesh.mob_mushrooms(p, mushroom);
         }
         if let Some(armour) = &self.armour {
-            mesh.mob_armour(p, armour);
+            mesh.mob_armour(p, armour, self.after_item);
         }
         if let Some(crown) = &self.crown {
             mesh.mob_crown(p, crown);
         }
-        if let Some(beam) = self.beam {
-            mesh.guardian_beam(beam.from, beam.to, beam.progress, beam.time);
-        }
         if let Some(block) = &self.carried {
             mesh.mob_carried(p, block);
+        }
+        if let Some(beam) = self.beam {
+            mesh.guardian_beam(beam.from, beam.to, beam.progress, beam.time);
         }
     }
 }
@@ -193,11 +191,12 @@ mod tests {
             uv: [[10.0, 20.0], [26.0, 20.0], [26.0, 36.0], [10.0, 36.0]],
             normal: [0.0, 0.0, 1.0],
             tint,
+            atlas: None,
         };
         HeldModel {
             quads: vec![quad(0.53, 0), quad(0.47, TINT_NONE)],
             block: false,
-            frame_turned: false,
+            builtin: mako_assets::Builtin::None,
             third_person: Default::default(),
             first_person: Default::default(),
             head: Default::default(),
@@ -230,11 +229,11 @@ mod tests {
                     health: (n % 20) as f32,
                     marking: (n % 5) as u8,
                     armour: (n % 4) as u8,
-                    attacking: n % 2 == 1,
                     armoured: n.is_multiple_of(2),
                     invisible: n % 7 == 3,
                     carried: (n % 2) as u16,
                     carried_meta: 0,
+                    ..MobLook::default()
                 };
                 let at = Vec3::new(i as f32 * 0.7, 64.0, i as f32 * -0.3);
                 let mut p = MobInstance::new(kind, look, at);
@@ -271,11 +270,15 @@ mod tests {
                     ..held
                 };
                 MobDraw {
-                    body: !look.invisible,
-                    held: Some(if n.is_multiple_of(2) { held } else { enchanted }),
+                    held: Some(if n.is_multiple_of(2) {
+                        (held, Grip::Flat)
+                    } else {
+                        (enchanted, Grip::Tool)
+                    }),
                     rose: Some(held),
                     mushrooms: (kind == MobKind::Mooshroom).then_some(held),
                     armour: Some(suit(i)),
+                    after_item: n % 3 == 1,
                     crown: Some(HeadItem {
                         held,
                         skull: n.is_multiple_of(2),
@@ -318,6 +321,7 @@ mod tests {
                 layers: SKIN_PARTS_ALL,
                 local: false,
                 armour: suit(i),
+                extras: Default::default(),
             };
             mesh.set_lamp([0.5, 0.6, 0.7]);
             mesh.set_ghost(i % 6 == 2);
@@ -344,6 +348,7 @@ mod tests {
     }
 
     fn assert_same(expected: &EntityMesh, actual: &EntityMesh) {
+        assert_eq!(expected.all_ghost_cuts(), actual.all_ghost_cuts());
         for layer in 0..expected.batches.len() {
             let [a, b] = [expected, actual].map(|mesh| layer_bytes(mesh, layer));
             assert_eq!(a.len(), b.len(), "layer {layer}");
@@ -378,6 +383,8 @@ mod tests {
                     mesh.clear();
                     mesh.set_origin(IVec3::new(16, 0, -16));
                     mesh.set_glint_tint([0.2, 0.4, 0.6]);
+                    mesh.set_glint_speed(0.5);
+                    mesh.set_sees_invisible(true);
                     players(mesh, &held);
                 }
                 for (i, mob) in mobs.iter().enumerate() {
@@ -408,6 +415,7 @@ mod tests {
                 assert_same(&plain, &fast);
                 assert_eq!(plain.quad_count(), fast.quad_count());
                 assert!(plain.quad_count() > 10_000);
+                assert!(plain.all_ghost_cuts().len() > 50);
                 assert!(plain.batches.iter().filter(|b| !b.is_empty()).count() >= 5);
             }
             assert_eq!(builder.pool.get().is_some_and(Option::is_some), threads > 1);

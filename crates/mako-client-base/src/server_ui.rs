@@ -131,7 +131,8 @@ impl NameTags {
     }
 }
 
-pub fn name_tag_visible(board: &Scoreboard, local: &str, target: &str, invisible: bool) -> bool {
+/// `otherwise`: whether a player without a team has a tag. Those of teams stay when the rest of the screen is hidden.
+pub fn name_tag_visible(board: &Scoreboard, local: &str, target: &str, otherwise: bool) -> bool {
     use mako_world::scoreboard::NameTagVisibility;
     let theirs = board.team_of(target);
     if let Some((their_name, team)) = theirs {
@@ -144,7 +145,7 @@ pub fn name_tag_visible(board: &Scoreboard, local: &str, target: &str, invisible
             NameTagVisibility::HideForOwnTeam => return mine.is_none() || !same,
         }
     }
-    !invisible
+    otherwise
 }
 
 pub fn invisible_to_viewer(board: &Scoreboard, local: &str, target: &str, invisible: bool) -> bool {
@@ -380,14 +381,14 @@ mod tests {
     fn team_rules_decide_name_tag_visibility() {
         let world = world_with_teams();
         let board = &world.scoreboard;
-        assert!(name_tag_visible(board, "Me", "Ally", false));
-        assert!(!name_tag_visible(board, "Me", "Foe", false));
-        assert!(!name_tag_visible(board, "Me", "Shy", false));
-        assert!(name_tag_visible(board, "Me", "Loud", true));
-        assert!(name_tag_visible(board, "Nobody", "Foe", false));
-        assert!(name_tag_visible(board, "Me", "Stranger", false));
-        assert!(!name_tag_visible(board, "Me", "Stranger", true));
-        assert!(name_tag_visible(board, "Nobody", "Mate", false));
+        assert!(name_tag_visible(board, "Me", "Ally", true));
+        assert!(!name_tag_visible(board, "Me", "Foe", true));
+        assert!(!name_tag_visible(board, "Me", "Shy", true));
+        assert!(name_tag_visible(board, "Me", "Loud", false));
+        assert!(name_tag_visible(board, "Nobody", "Foe", true));
+        assert!(name_tag_visible(board, "Me", "Stranger", true));
+        assert!(!name_tag_visible(board, "Me", "Stranger", false));
+        assert!(name_tag_visible(board, "Nobody", "Mate", true));
     }
 
     #[test]

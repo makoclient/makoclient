@@ -1,11 +1,12 @@
-use crate::math::{JavaRandom, sin};
+use crate::java_random::JavaRandom;
+use crate::math::sin;
 
 const DEGREES_PER_RADIAN: f32 = 180.0 / std::f32::consts::PI;
 const ORB_PHASE: f32 = 4.188_790_3;
 const COPY_SEED: i64 = 187;
 const MAX_COPIES: usize = 5;
 const SCATTER: f32 = 0.15;
-const FLAT_STEP: f32 = 0.046875 * 0.5;
+const FLAT_STEP: f32 = 0.046875;
 
 pub fn hover_start(id: i32) -> f32 {
     let hash = (id as u32).wrapping_mul(2_654_435_761) >> 8;
@@ -43,7 +44,7 @@ pub fn copy_offsets(copies: usize, flat: bool) -> [[f32; 3]; MAX_COPIES] {
     let copies = copies.clamp(1, MAX_COPIES);
     let mut offsets = [[0.0; 3]; MAX_COPIES];
     if flat {
-        let start = -FLAT_STEP * (copies - 1) as f32;
+        let start = -FLAT_STEP * (copies - 1) as f32 / 2.0;
         for (index, offset) in offsets.iter_mut().enumerate().take(copies) {
             offset[2] = start + FLAT_STEP * index as f32;
         }
@@ -100,8 +101,8 @@ mod tests {
     fn the_first_copy_never_moves_and_flat_stacks_are_layered() {
         assert_eq!(copy_offsets(1, false)[0], [0.0; 3]);
         let layers = copy_offsets(3, true);
-        assert_eq!(layers[0][2], -2.0 * FLAT_STEP);
-        assert_eq!(layers[2][2], 0.0);
+        assert_eq!(layers[0][2], -FLAT_STEP);
+        assert_eq!(layers[2][2], FLAT_STEP);
         assert_eq!(layers[1][0], 0.0);
     }
 

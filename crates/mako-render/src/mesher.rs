@@ -1,14 +1,29 @@
 use mako_world::blocks::{RenderKind, RenderTables, StateRender, render_tables, tint};
-use mako_world::flow;
-use mako_world::light::{MAX_LIGHT, light_tables};
-use mako_world::model_state;
+use mako_world::light::light_tables;
+use mako_world::model_state::{self, Dynamic};
 use mako_world::{BlockState, ColumnPos, SECTION_SIZE, Section, SectionPos, World};
 use rayon::prelude::*;
 
 use crate::biome_colors::{self, BiomeColors, ColumnNoise, Kind};
+use crate::block_flags::{
+    FLAG_LEAVES, FLAG_OCCLUDES, LAYER_CUTOUT, LAYER_CUTOUT_MIPPED, LAYER_TRANSLUCENT, block_flags,
+    layer,
+};
 use crate::block_models::{self, Model, ModelSet};
+use crate::block_variants::{FACE_CORNERS, cube_looks, variant_choice};
+use crate::face_culling::draws_face;
+use crate::face_light::{
+    BORDER, Cells, FACE_AXES, FACE_NORMAL_AXIS, FACE_OFFSETS, FaceCorners, FirstReads, PAD,
+    PAD_LAYER, PAD_VOLUME, VertexLight, mix_corners,
+};
+use crate::liquid::Liquid;
+use crate::model_position::{self, STEPS_PER_BLOCK};
 use crate::occlusion::Connectivity;
-use crate::vertex::{FACE_CROSS, MODEL_BIAS, ModelVertexFields, PackedVertex, VertexFields};
+use crate::plants::{emit_cross, plant_offset};
+use crate::tint_palette::{TintPalette, TintUser, WHITE_TINT};
+use crate::vertex::{
+    FACE_CROSS, ModelVertexFields, PackedVertex, UNMIPPED_TILES, VertexFields, corner_brightness,
+};
 use crate::visibility::PASS_SLOT_ORDER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,65 +45,20 @@ impl Default for TerrainSettings {
     }
 }
 
-const PAD: usize = SECTION_SIZE + 2;
-const PAD_LAYER: usize = PAD * PAD;
-const PAD_VOLUME: usize = PAD * PAD * PAD;
 const FULL: u32 = 16;
-const MODEL_UNITS: u32 = 128;
 
-const FACE_OFFSETS: [isize; 6] = [
-    PAD_LAYER as isize,
-    -(PAD_LAYER as isize),
-    -(PAD as isize),
-    PAD as isize,
-    1,
-    -1,
-];
+/// The low or high side of every face corner on both [`FACE_AXES`].
+const FACE_CORNER_SIDES: [[[usize; 2]; 4]; 6] = face_corner_sides();
 
-/// Up, south (+z) and east (+x): the face a block shows towards its neighbour with the higher coordinate.
-const POSITIVE_FACES: [bool; 6] = [true, false, false, true, true, false];
-
-const FACE_CORNERS: [[[u32; 3]; 4]; 6] = [
-    [[0, 1, 1], [1, 1, 1], [1, 1, 0], [0, 1, 0]],
-    [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]],
-    [[1, 1, 0], [1, 0, 0], [0, 0, 0], [0, 1, 0]],
-    [[0, 1, 1], [0, 0, 1], [1, 0, 1], [1, 1, 1]],
-    [[1, 1, 1], [1, 0, 1], [1, 0, 0], [1, 1, 0]],
-    [[0, 1, 0], [0, 0, 0], [0, 0, 1], [0, 1, 1]],
-];
-
-const CROSS_QUADS: [[[u32; 3]; 4]; 2] = [
-    [[1, 1, 1], [1, 0, 1], [15, 0, 15], [15, 1, 15]],
-    [[15, 1, 1], [15, 0, 1], [1, 0, 15], [1, 1, 15]],
-];
-
-const FACE_TANGENTS: [[isize; 2]; 6] = [
-    [1, PAD as isize],
-    [1, PAD as isize],
-    [1, PAD_LAYER as isize],
-    [1, PAD_LAYER as isize],
-    [PAD_LAYER as isize, PAD as isize],
-    [PAD_LAYER as isize, PAD as isize],
-];
-
-const FACE_CORNER_SLOTS: [[[usize; 2]; 4]; 6] = face_corner_slots();
-
-const fn face_corner_slots() -> [[[usize; 2]; 4]; 6] {
+const fn face_corner_sides() -> [[[usize; 2]; 4]; 6] {
     let mut out = [[[0usize; 2]; 4]; 6];
     let mut face = 0;
     while face < 6 {
-        let (t1, t2) = match face {
-            0 | 1 => (0, 2),
-            2 | 3 => (0, 1),
-            _ => (1, 2),
-        };
+        let [t1, t2] = FACE_AXES[face];
         let mut c = 0;
         while c < 4 {
             let corner = FACE_CORNERS[face][c];
-            out[face][c] = [
-                if corner[t1] == 1 { 2 } else { 0 },
-                if corner[t2] == 1 { 2 } else { 0 },
-            ];
+            out[face][c] = [corner[t1] as usize, corner[t2] as usize];
             c += 1;
         }
         face += 1;
@@ -96,168 +66,27 @@ const fn face_corner_slots() -> [[[usize; 2]; 4]; 6] {
     out
 }
 
-const FLAG_OCCLUDES: u32 = 1;
-const FLAG_NEIGHBOUR_LIGHT: u32 = 2;
-const FLAG_LEAVES: u32 = 4;
-const FLAG_ROTATE_TOP: u32 = 8;
-const GROUP_SHIFT: u32 = 4;
-
-fn neighbour_flags() -> &'static [u32] {
-    static FLAGS: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
-    FLAGS.get_or_init(|| {
-        let tables = render_tables();
-        let light = light_tables();
-        (0..=u16::MAX)
-            .map(|id| {
-                let state = BlockState(id);
-                let info = tables.state(state);
-                let neighbour_light = !info.occludes && light.opacity(state) >= MAX_LIGHT;
-                let leaves = matches!(state.id(), 18 | 161);
-                let rotate_top = matches!(state.id(), 2 | 3 | 12);
-                (u32::from(info.occludes) * FLAG_OCCLUDES)
-                    | (u32::from(neighbour_light) * FLAG_NEIGHBOUR_LIGHT)
-                    | (u32::from(leaves) * FLAG_LEAVES)
-                    | (u32::from(rotate_top) * FLAG_ROTATE_TOP)
-                    | (u32::from(info.group) << GROUP_SHIFT)
-            })
-            .collect()
-    })
-}
-
-fn position_random(x: i32, y: i32, z: i32) -> i64 {
-    let h =
-        i64::from(x.wrapping_mul(3129871)) ^ i64::from(z).wrapping_mul(116129781) ^ i64::from(y);
-    h.wrapping_mul(h)
-        .wrapping_mul(42317861)
-        .wrapping_add(h.wrapping_mul(11))
-}
-
-pub(crate) fn variant_rotation(x: i32, y: i32, z: i32) -> u32 {
-    ((position_random(x, y, z) >> 16) as i32).unsigned_abs() % 4
-}
-
-#[derive(Clone, Copy)]
-struct VertexLight {
-    sky: u32,
-    block: u32,
-    ao: u32,
-}
-
-impl VertexLight {
-    const fn flat(level: u8) -> Self {
-        Self {
-            sky: (level >> 4) as u32 * 16,
-            block: (level & 15) as u32 * 16,
-            ao: 0,
-        }
+/// Where a cell of the padded volume along one axis lies: neighbour section and cell in it.
+const fn padded_cell(a: usize) -> (usize, usize) {
+    if a < BORDER {
+        (0, SECTION_SIZE - BORDER + a)
+    } else if a >= BORDER + SECTION_SIZE {
+        (2, a - BORDER - SECTION_SIZE)
+    } else {
+        (1, a - BORDER)
     }
 }
 
-fn max_light(a: u8, b: u8) -> u8 {
-    ((a >> 4).max(b >> 4) << 4) | (a & 15).max(b & 15)
-}
-
-struct Cells<'a> {
-    padded: &'a [BlockState; PAD_VOLUME],
-    light: &'a [u8; PAD_VOLUME],
-    flags: &'a [u32],
-}
-
-impl Cells<'_> {
-    /// A cell's light and whether it shades the corners beside it. Leaves do, Fancy or Fast
-    /// (real 1.8.9 frames with smooth lighting max, run 51073332905).
-    fn cell(&self, i: usize) -> (u8, bool) {
-        let flags = self.flags[usize::from(self.padded[i].0)];
-        let own = self.light[i];
-        let shades = flags & (FLAG_OCCLUDES | FLAG_LEAVES) != 0;
-        if flags & FLAG_NEIGHBOUR_LIGHT == 0 {
-            return (own, shades);
-        }
-        let light = FACE_OFFSETS.iter().fold(own, |best, offset| {
-            self.light
-                .get(i.wrapping_add_signed(*offset))
-                .map_or(best, |l| max_light(best, *l))
-        });
-        (light, shades)
-    }
-
-    fn cell_light(&self, i: usize) -> u8 {
-        self.cell(i).0
-    }
-
-    fn face_lights(&self, n: usize, face: usize, smooth: u8) -> [VertexLight; 4] {
-        if smooth == 0 {
-            return [VertexLight::flat(self.cell_light(n)); 4];
-        }
-        let [t1, t2] = FACE_TANGENTS[face];
-        let mut light = [[0u8; 3]; 3];
-        let mut solid = [[false; 3]; 3];
-        let mut any_solid = false;
-        for (a, (light_row, solid_row)) in light.iter_mut().zip(&mut solid).enumerate() {
-            for b in 0..3 {
-                let i = n.wrapping_add_signed((a as isize - 1) * t1 + (b as isize - 1) * t2);
-                (light_row[b], solid_row[b]) = self.cell(i);
-                any_solid |= solid_row[b];
-            }
-        }
-        let center = light[1][1];
-        if !any_solid && light.iter().flatten().all(|&l| l == center) {
-            return [VertexLight::flat(center); 4];
-        }
-        FACE_CORNER_SLOTS[face].map(|[a, b]| {
-            let solid1 = solid[a][1];
-            let solid2 = solid[1][b];
-            let (corner_light, corner_solid) = if solid1 && solid2 {
-                (light[a][1], solid1)
-            } else {
-                (light[a][b], solid[a][b])
-            };
-            let mut sky = u32::from(center >> 4);
-            let mut block = u32::from(center & 15);
-            for l in [light[a][1], light[1][b], corner_light] {
-                let l = if l == 0 { center } else { l };
-                sky += u32::from(l >> 4);
-                block += u32::from(l & 15);
-            }
-            let ao = if smooth >= 2 {
-                u32::from(solid[1][1])
-                    + u32::from(solid1)
-                    + u32::from(solid2)
-                    + u32::from(corner_solid)
-            } else {
-                0
-            };
-            VertexLight {
-                sky: sky * 4,
-                block: block * 4,
-                ao,
-            }
-        })
-    }
-}
+/// The padded coordinates that lie in the section before, in the section itself and in the one after.
+const BORDER_PARTS: [std::ops::Range<usize>; 3] =
+    [0..BORDER, BORDER..PAD - BORDER, PAD - BORDER..PAD];
 
 pub const PALETTE_SIZE: usize = crate::vertex::TINT_SLOTS;
-const WHITE_TINT: u32 = 0xFF_FFFF;
-const LOOKUP_BITS: u32 = 9;
-const LOOKUP_SIZE: usize = 1 << LOOKUP_BITS;
-
-fn lookup_start(color: u32) -> usize {
-    (color.wrapping_mul(0x9E37_79B1) >> (32 - LOOKUP_BITS)) as usize
-}
 const BIOME_PAD: usize = SECTION_SIZE + 2;
 const COLUMNS: usize = SECTION_SIZE * SECTION_SIZE;
 
 fn pack_rgb([r, g, b]: [u8; 3]) -> u32 {
     u32::from(r) << 16 | u32::from(g) << 8 | u32::from(b)
-}
-
-fn rgb_distance(a: u32, b: u32) -> u32 {
-    (0..3)
-        .map(|i| {
-            let d = ((a >> (i * 8)) & 255) as i32 - ((b >> (i * 8)) & 255) as i32;
-            (d * d) as u32
-        })
-        .sum()
 }
 
 const FLAT_LAYER: usize = SECTION_SIZE;
@@ -274,9 +103,7 @@ struct Tinter {
     has_swamp: bool,
     origin: [i32; 3],
     colors: Option<&'static BiomeColors>,
-    palette: [u32; PALETTE_SIZE],
-    lookup: [u8; LOOKUP_SIZE],
-    len: usize,
+    palette: TintPalette,
 }
 
 impl Tinter {
@@ -297,16 +124,8 @@ impl Tinter {
             has_swamp: false,
             origin: [0; 3],
             colors: None,
-            palette: [WHITE_TINT; PALETTE_SIZE],
-            lookup: Self::empty_lookup(),
-            len: 1,
+            palette: TintPalette::new(),
         }
-    }
-
-    fn empty_lookup() -> [u8; LOOKUP_SIZE] {
-        let mut lookup = [0; LOOKUP_SIZE];
-        lookup[lookup_start(WHITE_TINT)] = 1;
-        lookup
     }
 
     fn begin(&mut self, biomes: &[u8; BIOME_PAD * BIOME_PAD], pos: SectionPos) {
@@ -328,9 +147,7 @@ impl Tinter {
         self.ready = [0; 3];
         self.swamp_ready = false;
         self.temp_ready = false;
-        self.palette = [WHITE_TINT; PALETTE_SIZE];
-        self.lookup = Self::empty_lookup();
-        self.len = 1;
+        self.palette.clear();
     }
 
     fn layer(&self, y: u32) -> usize {
@@ -417,42 +234,49 @@ impl Tinter {
         }
         self.ready[kind_index] |= 1 << layer;
     }
-    fn intern(&mut self, color: u32) -> u32 {
-        let mut probe = lookup_start(color);
-        while let Some(slot) = self.lookup[probe].checked_sub(1) {
-            if self.palette[usize::from(slot)] == color {
-                return u32::from(slot);
-            }
-            probe = (probe + 1) & (LOOKUP_SIZE - 1);
-        }
-        if self.len < PALETTE_SIZE {
-            self.palette[self.len] = color;
-            self.lookup[probe] = (self.len + 1) as u8;
-            self.len += 1;
-            return (self.len - 1) as u32;
-        }
-        (1..PALETTE_SIZE)
-            .min_by_key(|slot| rgb_distance(self.palette[*slot], color))
-            .map_or(0, |slot| slot as u32)
+    /// The colour of the block's own column, without its neighbours.
+    fn own_color(&self, colors: &BiomeColors, kind: Kind, [x, y, z]: [u32; 3]) -> [u8; 3] {
+        let biome = self.biomes[(z as usize + 1) * BIOME_PAD + x as usize + 1];
+        let [wx, wy, wz] = [x, y, z].map(|v| v as i32);
+        let [wx, wy, wz] = [
+            self.origin[0] + wx,
+            self.origin[1] + wy,
+            self.origin[2] + wz,
+        ];
+        let noise = ColumnNoise {
+            swamp: if BiomeColors::is_swamp(biome) {
+                colors.swamp_noise(wx, wz)
+            } else {
+                0.0
+            },
+            temperature: colors.temperature_noise_at(wx, wz),
+        };
+        colors.color_at(kind, biome, wy.max(COOLING_START), noise)
     }
 
-    fn slot(&mut self, kind: u8, [x, y, z]: [u32; 3]) -> u32 {
-        let biome_kind = match kind {
+    fn slot(&mut self, kind: u8, [x, y, z]: [u32; 3], user: TintUser) -> u32 {
+        let biome_kind = match tint::blended(kind) {
             tint::NONE => return 0,
             tint::GRASS => Kind::Grass,
             tint::FOLIAGE => Kind::Foliage,
             tint::WATER => Kind::Water,
-            fixed => return self.intern(pack_rgb(tint::color(fixed))),
+            fixed => return self.palette.intern(pack_rgb(tint::color(fixed)), user),
         };
         let Some(colors) = self.colors.or_else(biome_colors::installed) else {
-            return self.intern(pack_rgb(tint::color(kind)));
+            return self
+                .palette
+                .intern(pack_rgb(tint::color(tint::blended(kind))), user);
         };
+        if kind != tint::blended(kind) {
+            let color = self.own_color(colors, biome_kind, [x, y, z]);
+            return self.palette.intern(pack_rgb(color), user);
+        }
         let layer = self.layer(y);
         if self.ready[biome_kind as usize] & (1 << layer) == 0 {
             self.average(colors, layer, biome_kind);
         }
         let color = self.layers[layer][biome_kind as usize][z as usize * SECTION_SIZE + x as usize];
-        self.intern(color)
+        self.palette.intern(color, user)
     }
 }
 
@@ -467,7 +291,7 @@ pub struct SectionMesh {
     pub counts: [u32; 3],
     pub face_counts: [[u32; FACE_SLOTS]; 3],
     pub connectivity: Connectivity,
-    pub tints: [u32; PALETTE_SIZE],
+    pub tints: Vec<u32>,
     pub bounds: [[i8; 3]; 2],
 }
 
@@ -480,7 +304,7 @@ impl Default for SectionMesh {
             counts: [0; 3],
             face_counts: [[0; FACE_SLOTS]; 3],
             connectivity: Connectivity::OPEN,
-            tints: [WHITE_TINT; PALETTE_SIZE],
+            tints: vec![WHITE_TINT],
             bounds: SECTION_BOUNDS,
         }
     }
@@ -511,19 +335,10 @@ impl SectionMesh {
     pub fn quad_count(&self) -> usize {
         self.vertices.len() / 4
     }
-
-    pub fn used_tints(&self) -> &[u32] {
-        let len = self
-            .tints
-            .iter()
-            .rposition(|&tint| tint != WHITE_TINT)
-            .map_or(1, |last| last + 1);
-        &self.tints[..len]
-    }
 }
 
 const fn pad_index(x: usize, y: usize, z: usize) -> usize {
-    (y + 1) * PAD_LAYER + (z + 1) * PAD + (x + 1)
+    (y + BORDER) * PAD_LAYER + (z + BORDER) * PAD + (x + BORDER)
 }
 
 #[derive(Clone)]
@@ -555,6 +370,10 @@ fn load_pots(out: &mut Vec<(u16, u8)>, world: &World, pos: SectionPos) {
 
 pub fn snapshot_section(world: &World, pos: SectionPos) -> Option<SectionSnapshot> {
     world.section(pos).filter(|s| !s.is_empty())?;
+    Some(snapshot(world, pos))
+}
+
+fn snapshot(world: &World, pos: SectionPos) -> SectionSnapshot {
     let around = std::array::from_fn(|slot| {
         let slot = slot as i32;
         world
@@ -570,14 +389,14 @@ pub fn snapshot_section(world: &World, pos: SectionPos) -> Option<SectionSnapsho
     let mut pots = Vec::new();
     load_pots(&mut pots, world, pos);
     let shaded = shaded_border(world, pos, &around);
-    Some(SectionSnapshot {
+    SectionSnapshot {
         pos,
         around,
         outside: world.default_sky_light() << 4,
         shaded,
         biomes,
         pots,
-    })
+    }
 }
 
 /// The border cells inside absent sections, lit like the real client lights them. `None` when
@@ -590,37 +409,26 @@ fn shaded_border(
     if !world.has_sky_light() {
         return None;
     }
-    let side = |a: usize| match a {
-        0 => (0usize, SECTION_SIZE - 1),
-        a if a > SECTION_SIZE => (2, 0),
-        a => (1, a - 1),
-    };
     let size = SECTION_SIZE as i32;
     let mut map: Option<Box<[u8; PAD_VOLUME]>> = None;
-    for py in 0..PAD {
-        for pz in 0..PAD {
-            let border_row = py == 0 || py == PAD - 1 || pz == 0 || pz == PAD - 1;
-            let step = if border_row { 1 } else { PAD - 1 };
-            let (sy, _) = side(py);
-            let (sz, _) = side(pz);
-            for px in (0..PAD).step_by(step) {
-                let (sx, _) = side(px);
-                if around[sy * 9 + sz * 3 + sx].is_some() {
-                    continue;
-                }
-                let at = [
-                    pos.x * size + px as i32 - 1,
-                    pos.y * size + py as i32 - 1,
-                    pos.z * size + pz as i32 - 1,
-                ];
-                if let Some(level) = world.absent_section_sky(at[0], at[1], at[2])
-                    && level != world.default_sky_light()
-                {
-                    let map = map.get_or_insert_with(|| {
-                        Box::new([world.default_sky_light() << 4; PAD_VOLUME])
-                    });
-                    map[py * PAD_LAYER + pz * PAD + px] = level << 4;
-                }
+    let at = |origin: i32, a: usize| origin * size + a as i32 - BORDER as i32;
+    // All cells of a column within one section are lit alike.
+    for (sy, layers) in BORDER_PARTS.into_iter().enumerate() {
+        for column in 0..PAD_LAYER {
+            let (px, pz) = (column % PAD, column / PAD);
+            let (sx, sz) = (padded_cell(px).0, padded_cell(pz).0);
+            if around[sy * 9 + sz * 3 + sx].is_some() {
+                continue;
+            }
+            let (x, y, z) = (at(pos.x, px), at(pos.y, layers.start), at(pos.z, pz));
+            let level = world.absent_section_sky(x, y, z);
+            let Some(level) = level.filter(|level| *level != world.default_sky_light()) else {
+                continue;
+            };
+            let map =
+                map.get_or_insert_with(|| Box::new([world.default_sky_light() << 4; PAD_VOLUME]));
+            for py in layers.clone() {
+                map[py * PAD_LAYER + column] = level << 4;
             }
         }
     }
@@ -681,34 +489,42 @@ fn load_padded(
         }
     }
 
-    let side = |a: usize| match a {
-        0 => (0usize, SECTION_SIZE - 1),
-        a if a > SECTION_SIZE => (2, 0),
-        a => (1, a - 1),
-    };
-    for py in 0..PAD {
-        for pz in 0..PAD {
-            let border_row = py == 0 || py == PAD - 1 || pz == 0 || pz == PAD - 1;
-            let step = if border_row { 1 } else { PAD - 1 };
-            let (sy, ly) = side(py);
-            let (sz, lz) = side(pz);
-            for px in (0..PAD).step_by(step) {
-                let (sx, lx) = side(px);
-                let i = py * PAD_LAYER + pz * PAD + px;
-                match &around[sy * 9 + sz * 3 + sx] {
-                    Some(sec) => {
-                        let cell = Section::index(lx, ly, lz);
-                        padded[i] = sec.blocks()[cell];
-                        light[i] = sec.sky_light().get(cell) << 4 | sec.block_light().get(cell);
-                    }
-                    None => {
-                        padded[i] = BlockState::AIR;
-                        light[i] = shaded.map_or(outside, |map| map[i]);
-                    }
+    for row in 0..PAD_LAYER {
+        let [(sy, ly), (sz, lz)] = [row / PAD, row % PAD].map(padded_cell);
+        for (sx, part) in BORDER_PARTS.into_iter().enumerate() {
+            if (sx, sy, sz) == (1, 1, 1) {
+                continue;
+            }
+            let cells = row * PAD + part.start..row * PAD + part.end;
+            let Some(section) = &around[sy * 9 + sz * 3 + sx] else {
+                padded[cells.clone()].fill(BlockState::AIR);
+                match shaded {
+                    Some(map) => light[cells.clone()].copy_from_slice(&map[cells]),
+                    None => light[cells].fill(outside),
                 }
+                continue;
+            };
+            let from = Section::index(0, ly, lz);
+            let first = padded_cell(part.start).1;
+            let sky = section.sky_light().row(from);
+            let block = section.block_light().row(from);
+            padded[cells.clone()]
+                .copy_from_slice(&section.blocks()[from + first..from + first + part.len()]);
+            for (lx, light) in (first..).zip(&mut light[cells]) {
+                *light = sky[lx] << 4 | block[lx];
             }
         }
     }
+}
+
+/// How a single block is meshed that is not part of the terrain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Alone {
+    Pushed,
+    /// A piston head with a short arm.
+    ShortHead,
+    /// The client gives a whole face the brightness of its last corner and ignores the turns by position.
+    Falling,
 }
 
 pub struct Mesher {
@@ -722,6 +538,7 @@ pub struct Mesher {
     settings: TerrainSettings,
     models: Option<&'static ModelSet>,
     pots: Vec<(u16, u8)>,
+    alone: Option<(usize, Alone)>,
 }
 
 impl Default for Mesher {
@@ -741,11 +558,12 @@ impl Mesher {
             light: Box::new([0; PAD_VOLUME]),
             lists: Default::default(),
             tables: render_tables(),
-            flags: neighbour_flags(),
+            flags: block_flags(),
             flood_stack: Vec::new(),
             tinter: Tinter::new(),
             models: None,
             pots: Vec::new(),
+            alone: None,
             settings,
         }
     }
@@ -771,7 +589,46 @@ impl Mesher {
         }
     }
 
+    /// All faces of `state` as if it was at `at`, in the light of that place.
+    pub fn mesh_alone(
+        &mut self,
+        world: &World,
+        at: [i32; 3],
+        state: BlockState,
+        look: Alone,
+    ) -> (SectionPos, SectionMesh) {
+        let size = SECTION_SIZE as i32;
+        let [x, y, z] = at.map(|v| v.div_euclid(size));
+        let pos = SectionPos { x, y, z };
+        self.load(&snapshot(world, pos));
+        let [x, y, z] = at.map(|v| v.rem_euclid(size) as usize);
+        let cell = pad_index(x, y, z);
+        self.padded[cell] = state;
+        self.alone = Some((cell, look));
+        self.build(pos);
+        self.alone = None;
+        // The client's order of faces: down before up, west before east. It shows through glass.
+        for slots in &mut self.lists {
+            slots.swap(0, 1);
+            slots.swap(4, 5);
+        }
+        let mut mesh = self.finish(Connectivity::OPEN);
+        if look == Alone::Falling {
+            for quad in mesh.vertices.as_chunks_mut::<4>().0 {
+                *quad = quad.map(|vertex| vertex.shaded_like(quad[3]));
+            }
+        }
+        (pos, mesh)
+    }
+
     pub fn mesh_snapshot(&mut self, snap: &SectionSnapshot) -> SectionMesh {
+        self.load(snap);
+        let connectivity = self.connectivity();
+        self.build(snap.pos);
+        self.finish(connectivity)
+    }
+
+    fn load(&mut self, snap: &SectionSnapshot) {
         load_padded(
             &mut self.padded,
             &mut self.light,
@@ -785,9 +642,6 @@ impl Mesher {
         for list in self.lists.iter_mut().flatten() {
             list.clear();
         }
-        let connectivity = self.connectivity();
-        self.build(snap.pos);
-        self.finish(connectivity)
     }
 
     fn connectivity(&mut self) -> Connectivity {
@@ -820,176 +674,168 @@ impl Mesher {
     fn build(&mut self, section: SectionPos) {
         let tables = self.tables;
         let flags = self.flags;
-        let settings = self.settings;
+        let mut settings = self.settings;
+        let alone = self.alone;
+        settings.alternate_blocks &= !matches!(alone, Some((_, Alone::Falling)));
         let cells = Cells {
             padded: &self.padded,
             light: &self.light,
             flags,
+            fancy: settings.fancy,
+            first_reads: FirstReads::default(),
+            uncovered: alone.is_some(),
         };
         let padded = cells.padded;
         let models = self.models.or_else(block_models::installed);
         let lists = &mut self.lists;
         let pots = &self.pots;
         let tinter = &mut self.tinter;
-        for y in 0..SECTION_SIZE {
-            for z in 0..SECTION_SIZE {
+        // The real client's order, which decides the light of some cells: see `FirstReads`.
+        for z in 0..SECTION_SIZE {
+            for y in 0..SECTION_SIZE {
                 let row = pad_index(0, y, z);
                 for x in 0..SECTION_SIZE {
                     let i = row + x;
                     let state = padded[i];
-                    if state.0 < 16 {
+                    if state.0 < 16 || alone.is_some_and(|(cell, _)| cell != i) {
                         continue;
                     }
                     let info = tables.state(state);
-                    if info.kind == RenderKind::Unsupported {
-                        if let Some(set) = models {
-                            let neighbour = |dx: i32, dy: i32, dz: i32| {
-                                padded[i.wrapping_add_signed(cell_offset(dx, dy, dz))]
-                            };
-                            let world_pos = [
-                                section.x * SECTION_SIZE as i32 + x as i32,
-                                section.y * SECTION_SIZE as i32 + y as i32,
-                                section.z * SECTION_SIZE as i32 + z as i32,
-                            ];
-                            let model = set.resolve(state, world_pos, neighbour, || {
-                                pots.iter()
-                                    .find(|(cell, _)| usize::from(*cell) == i)
-                                    .map_or(0, |(_, contents)| *contents)
-                            });
-                            if let Some(model) = model {
-                                let pass = if model.translucent {
-                                    PASS_TRANSLUCENT
-                                } else {
-                                    PASS_CUTOUT
-                                };
-                                let ctx = ModelContext {
-                                    cells: &cells,
-                                    flags,
-                                    fancy: settings.fancy,
-                                    // Light sources take the flat light path in vanilla.
-                                    smooth: if light_tables().emission(state) == 0 {
-                                        settings.smooth_lighting
-                                    } else {
-                                        0
-                                    },
-                                };
-                                let origin = [x as u32, y as u32, z as u32];
-                                emit_model(
-                                    &mut lists[pass][FACE_CROSS as usize],
-                                    set,
-                                    model,
-                                    &ctx,
-                                    i,
-                                    origin,
-                                    (tinter, model_state::dynamic_tint(state)),
-                                );
-                            }
-                        }
+                    if info.kind == RenderKind::Solid && !info.liquid && cells.is_buried(i) {
                         continue;
                     }
                     let state_flags = flags[usize::from(state.0)];
                     let fast_leaves = !settings.fancy && state_flags & FLAG_LEAVES != 0;
-                    let pass = match info.kind {
-                        RenderKind::Solid => PASS_OPAQUE,
-                        RenderKind::Cutout if fast_leaves => PASS_OPAQUE,
-                        RenderKind::Cutout | RenderKind::Cross => PASS_CUTOUT,
-                        RenderKind::Translucent => PASS_TRANSLUCENT,
-                        RenderKind::Air | RenderKind::Unsupported => continue,
+                    // Solid cubes show no clear texels, so they never need the slower cutout pass.
+                    let (pass, tiles) = match layer(state_flags) {
+                        _ if fast_leaves => (PASS_OPAQUE, 0),
+                        LAYER_CUTOUT_MIPPED if info.kind != RenderKind::Solid => (PASS_CUTOUT, 0),
+                        LAYER_CUTOUT => (PASS_CUTOUT, UNMIPPED_TILES),
+                        LAYER_TRANSLUCENT => (PASS_TRANSLUCENT, 0),
+                        _ => (PASS_OPAQUE, 0),
                     };
-                    let origin = [x as u32, y as u32, z as u32];
                     let lists = &mut lists[pass];
+                    let origin = [x as u32, y as u32, z as u32];
+                    let world_pos = [
+                        section.x * SECTION_SIZE as i32 + x as i32,
+                        section.y * SECTION_SIZE as i32 + y as i32,
+                        section.z * SECTION_SIZE as i32 + z as i32,
+                    ];
+                    // Light sources take the flat light path in vanilla.
+                    let smooth = if light_tables().emission(state) == 0 {
+                        settings.smooth_lighting
+                    } else {
+                        0
+                    };
+                    // Beacons and slime are cubes from afar and models up close.
+                    let modelled = match info.kind {
+                        RenderKind::Unsupported => true,
+                        RenderKind::Cutout | RenderKind::Translucent => {
+                            models.is_some_and(|set| set.kind(state).is_some())
+                        }
+                        _ => false,
+                    };
+                    if modelled {
+                        let Some(set) = models else {
+                            continue;
+                        };
+                        let neighbour = |dx: i32, dy: i32, dz: i32| {
+                            padded[i.wrapping_add_signed(cell_offset(dx, dy, dz))]
+                        };
+                        let model = if set.kind(state) == Some(Dynamic::Turned)
+                            && !settings.alternate_blocks
+                        {
+                            set.model(state, 0)
+                        } else if let Some((_, Alone::ShortHead)) = alone {
+                            set.model(state, model_state::SHORT_HEAD)
+                        } else if alone.is_some() && set.kind(state) == Some(Dynamic::Stairs) {
+                            // The client fails to look at the stairs around and keeps the last shape it knows.
+                            set.model(state, model_state::STAIRS_OUTER_RIGHT)
+                        } else {
+                            set.resolve(state, world_pos, neighbour, || {
+                                pots.iter()
+                                    .find(|(cell, _)| usize::from(*cell) == i)
+                                    .map_or(0, |(_, contents)| *contents)
+                            })
+                        };
+                        if let Some(model) = model {
+                            let ctx = ModelContext {
+                                cells: &cells,
+                                smooth,
+                                tiles,
+                            };
+                            emit_model(
+                                &mut lists[FACE_CROSS as usize],
+                                set,
+                                model,
+                                &ctx,
+                                i,
+                                origin,
+                                (tinter, model_state::dynamic_tint(state)),
+                            );
+                        }
+                        continue;
+                    }
+                    if info.kind == RenderKind::Air {
+                        continue;
+                    }
                     if info.kind == RenderKind::Cross {
                         let (tile, kind) = cross_look(tables, padded, i, info);
-                        let tint = tinter.slot(kind, origin);
-                        let offset = if has_plant_offset(state.0 >> 4) {
-                            plant_offset(
-                                section.x * SECTION_SIZE as i32 + x as i32,
-                                section.z * SECTION_SIZE as i32 + z as i32,
-                            )
-                        } else {
-                            [0, 0]
-                        };
                         emit_cross(
-                            (tile, tint),
-                            origin,
-                            offset,
-                            VertexLight::flat(cells.cell_light(i)),
                             &mut lists[FACE_CROSS as usize],
+                            (
+                                u32::from(tile) | tiles,
+                                tinter.slot(kind, origin, TintUser::Terrain),
+                            ),
+                            origin,
+                            plant_offset(state.id(), world_pos[0], world_pos[2]),
+                            VertexLight::flat(cells.brightness(i)),
                         );
                         continue;
                     }
-                    let top_rotation =
-                        if settings.alternate_blocks && state_flags & FLAG_ROTATE_TOP != 0 {
-                            let wx = section.x * SECTION_SIZE as i32 + x as i32;
-                            let wy = section.y * SECTION_SIZE as i32 + y as i32;
-                            let wz = section.z * SECTION_SIZE as i32 + z as i32;
-                            variant_rotation(wx, wy, wz)
-                        } else {
-                            0
-                        };
-                    let (tops, flow) = if info.liquid {
-                        (
-                            liquid_heights(tables, padded, i, info.group),
-                            flow::flow_vector(|dx, dy, dz| {
-                                padded[i.wrapping_add_signed(cell_offset(dx, dy, dz))]
-                            }),
-                        )
+                    if info.liquid {
+                        Liquid {
+                            cells: &cells,
+                            tables,
+                            info,
+                            i,
+                            origin,
+                            tint: tinter.slot(info.tint[0], origin, TintUser::Terrain),
+                        }
+                        .emit(lists);
+                        continue;
+                    }
+                    let snowy = tables.under_snow(state, padded[i + PAD_LAYER]);
+                    let looks = cube_looks(if snowy.is_some() {
+                        BlockState::AIR
                     } else {
-                        ([[FULL; 2]; 2], (0, 0))
+                        state
+                    });
+                    let look = if looks.len() > 1 && settings.alternate_blocks {
+                        &looks[variant_choice(world_pos, looks.len() as u32) as usize]
+                    } else {
+                        &looks[0]
                     };
-                    let liquid_top_visible =
-                        info.liquid && tops.iter().flatten().any(|&height| height < FULL);
+                    let info = snowy.unwrap_or(info);
                     for (face, offset) in FACE_OFFSETS.iter().enumerate() {
                         let n = i.wrapping_add_signed(*offset);
-                        let neighbour = padded[n];
-                        let mut shared_leaf_face = false;
-                        if neighbour.0 >= 16 {
-                            let nf = flags[usize::from(neighbour.0)];
-                            let neighbour_occludes = nf & FLAG_OCCLUDES != 0
-                                || (!settings.fancy && nf & FLAG_LEAVES != 0);
-                            if (neighbour_occludes && !(face == 0 && liquid_top_visible))
-                                || (info.group != 0 && u32::from(info.group) == nf >> GROUP_SHIFT)
-                            {
-                                continue;
-                            }
-                            // Fancy leaves keep the faces between two leaf blocks, but both blocks
-                            // would draw one on the same plane. The cutout pass draws both sides,
-                            // so the two copies fight over depth and flicker as the camera moves.
-                            // Draw the shared face once (from the lower block) and always draw it.
-                            if state_flags & FLAG_LEAVES != 0 && nf & FLAG_LEAVES != 0 {
-                                if !POSITIVE_FACES[face] {
-                                    continue;
-                                }
-                                shared_leaf_face = true;
-                            }
-                        }
-                        let lights = cells.face_lights(n, face, settings.smooth_lighting);
-                        let rotation = if face == 0 { top_rotation } else { 0 };
-                        let tint = tinter.slot(info.tint[face], origin);
-                        if face == 0 && flow != (0, 0) {
-                            emit_flowing_top(
-                                &mut lists[FACE_CROSS as usize],
-                                info,
-                                origin,
-                                &tops,
-                                &lights,
-                                (tint, flow::flow_angle(flow)),
-                            );
+                        if !draws_face(&cells, i, face) {
                             continue;
                         }
-                        let slot = if shared_leaf_face {
-                            FACE_CROSS as usize
+                        let lights = if smooth == 0 {
+                            [VertexLight::flat(cells.brightness(n)); 4]
                         } else {
-                            face_slot(face, &tops)
+                            let corners = cells.smooth(i, face, true);
+                            FACE_CORNER_SIDES[face].map(|[a, b]| corners[a][b])
                         };
+                        let tint = tinter.slot(info.tint[face], origin, TintUser::Terrain);
+                        let tile = u32::from(info.tex[face]) | tiles;
                         emit_face(
-                            &mut lists[slot],
-                            info,
-                            face,
+                            &mut lists[face],
+                            (face, &look[face]),
+                            (tile, u32::from(info.overlay[face]), tint),
                             origin,
-                            &tops,
                             &lights,
-                            (rotation, tint),
                         );
                     }
                 }
@@ -1010,7 +856,7 @@ impl Mesher {
             counts,
             face_counts,
             connectivity,
-            tints: self.tinter.palette,
+            tints: self.tinter.palette.used(),
         }
     }
 }
@@ -1047,54 +893,52 @@ pub(crate) fn vertex_bounds(vertices: &[PackedVertex]) -> [[i8; 3]; 2] {
     }
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
+    let mut low = [u32::MAX; 3];
+    let mut high = [0; 3];
     for v in vertices {
-        let p = if v.is_model() {
-            v.model_position()
-        } else {
-            v.local_position()
-        };
+        if let Some(steps) = v.plain_steps() {
+            for ((low, high), step) in low.iter_mut().zip(&mut high).zip(steps) {
+                *low = step.min(*low);
+                *high = step.max(*high);
+            }
+            continue;
+        }
+        let p = v.position();
         for ((lo, hi), p) in lo.iter_mut().zip(&mut hi).zip(p) {
             *lo = lo.min(p);
             *hi = hi.max(p);
         }
     }
-    [lo.map(|v| v.floor() as i8), hi.map(|v| v.ceil() as i8)]
-}
-
-fn face_slot(face: usize, tops: &[[u32; 2]; 2]) -> usize {
-    if face == 0 && tops.iter().flatten().any(|h| *h != tops[0][0]) {
-        FACE_CROSS as usize
-    } else {
-        face
+    if low[0] <= high[0] {
+        let blocks = |step: u32| step as f32 / STEPS_PER_BLOCK as f32;
+        lo = std::array::from_fn(|i| lo[i].min(blocks(low[i])));
+        hi = std::array::from_fn(|i| hi[i].max(blocks(high[i])));
     }
+    [lo.map(|v| v.floor() as i8), hi.map(|v| v.ceil() as i8)]
 }
 
 fn emit_face(
     list: &mut Vec<PackedVertex>,
-    info: &StateRender,
-    face: usize,
+    (face, texture_corners): (usize, &[u8; 4]),
+    (tile, overlay, tint): (u32, u32, u32),
     origin: [u32; 3],
-    tops: &[[u32; 2]; 2],
     lights: &[VertexLight; 4],
-    (rotation, tint): (u32, u32),
 ) {
-    let tile = u32::from(info.tex[face]);
-    let overlay = u32::from(info.overlay[face]);
-    for (corner, c) in FACE_CORNERS[face].iter().enumerate() {
-        let light = lights[corner];
+    let corners = FACE_CORNERS[face].iter().zip(texture_corners);
+    for ((c, corner), light) in corners.zip(lights) {
         list.push(PackedVertex::pack(VertexFields {
             x: (origin[0] + c[0]) * FULL,
-            y: origin[1] * FULL + c[1] * tops[c[0] as usize][c[2] as usize],
+            y: (origin[1] + c[1]) * FULL,
             z: (origin[2] + c[2]) * FULL,
-            corner: corner as u32,
+            corner: u32::from(*corner),
             face: face as u32,
             tile,
             overlay,
             tint,
-            rotation,
+            rotation: 0,
             sky: light.sky,
             block: light.block,
-            ao: light.ao,
+            ao: (light.shadow * 5.0 + 0.5) as u32,
         }));
     }
 }
@@ -1103,144 +947,51 @@ fn cell_offset(dx: i32, dy: i32, dz: i32) -> isize {
     dx as isize + dz as isize * PAD as isize + dy as isize * PAD_LAYER as isize
 }
 
-fn emit_flowing_top(
-    list: &mut Vec<PackedVertex>,
-    info: &StateRender,
-    origin: [u32; 3],
-    tops: &[[u32; 2]; 2],
-    lights: &[VertexLight; 4],
-    (tint, angle): (u32, f32),
-) {
-    let (sin, cos) = angle.sin_cos();
-    for (corner, c) in FACE_CORNERS[0].iter().enumerate() {
-        let ox = if c[0] == 0 { -1.0 } else { 1.0 };
-        let oz = if c[2] == 0 { -1.0 } else { 1.0 };
-        let light = lights[corner];
-        list.push(PackedVertex::pack_model(ModelVertexFields {
-            x: (origin[0] + c[0]) * MODEL_UNITS + MODEL_BIAS,
-            y: origin[1] * MODEL_UNITS
-                + tops[c[0] as usize][c[2] as usize] * (MODEL_UNITS / FULL)
-                + MODEL_BIAS,
-            z: (origin[2] + c[2]) * MODEL_UNITS + MODEL_BIAS,
-            u: u32::from(block_models::quantise_uv(8.0 + 4.0 * (ox * cos + oz * sin))),
-            v: u32::from(block_models::quantise_uv(8.0 + 4.0 * (oz * cos - ox * sin))),
-            tile: u32::from(info.tex[2]),
-            tint,
-            shade: 0,
-            sky: light.sky,
-            block: light.block,
-            ao: light.ao,
-        }));
-    }
+/// The four corners of a model quad on the axes of its face, from 0 to 1.
+struct QuadBox {
+    low: [f32; 2],
+    high: [f32; 2],
+    /// All corners have the same depth.
+    flat: bool,
 }
 
-const LIQUID_WEIGHT: f32 = 10.0;
-
-fn liquid_depth(meta: u8) -> f32 {
-    let level = if meta >= 8 { 0 } else { meta };
-    f32::from(level + 1) / 9.0
-}
-
-fn liquid_corner(
-    tables: &RenderTables,
-    padded: &[BlockState; PAD_VOLUME],
-    cells: [usize; 4],
-    group: u16,
-) -> u32 {
-    let mut depth = 0.0;
-    let mut weight = 0.0;
-    for cell in cells {
-        let state = padded[cell];
-        let info = tables.state(state);
-        if info.group == group {
-            if tables.state(padded[cell + PAD_LAYER]).group == group {
-                return FULL;
-            }
-            let meta = state.meta();
-            let w = if meta == 0 || meta >= 8 {
-                LIQUID_WEIGHT
-            } else {
-                1.0
-            };
-            depth += liquid_depth(meta) * w;
-            weight += w;
-        } else if !info.occludes {
-            depth += 1.0;
-            weight += 1.0;
+impl QuadBox {
+    fn new(corners: &[[u16; 3]; 4], face: usize) -> Self {
+        let range = |axis: usize| {
+            let values = corners.map(|c| model_position::decode(u32::from(c[axis])));
+            [
+                values.into_iter().fold(f32::INFINITY, f32::min),
+                values.into_iter().fold(f32::NEG_INFINITY, f32::max),
+            ]
+        };
+        let [a, b] = FACE_AXES[face].map(range);
+        let depth = range(FACE_NORMAL_AXIS[face]);
+        Self {
+            low: [a[0], b[0]],
+            high: [a[1], b[1]],
+            flat: depth[0] == depth[1],
         }
     }
-    if weight == 0.0 {
-        return FULL;
-    }
-    ((1.0 - depth / weight) * FULL as f32).round() as u32
-}
 
-fn liquid_heights(
-    tables: &RenderTables,
-    padded: &[BlockState; PAD_VOLUME],
-    i: usize,
-    group: u16,
-) -> [[u32; 2]; 2] {
-    let at = |dx: isize, dz: isize| i.wrapping_add_signed(dx + dz * PAD as isize);
-    let mut out = [[FULL; 2]; 2];
-    for (cx, column) in out.iter_mut().enumerate() {
-        for (cz, height) in column.iter_mut().enumerate() {
-            let x = if cx == 0 { -1 } else { 1 };
-            let z = if cz == 0 { -1 } else { 1 };
-            *height = liquid_corner(
-                tables,
-                padded,
-                [at(0, 0), at(x, 0), at(0, z), at(x, z)],
-                group,
-            );
+    /// Light of the corner with this number, wherever the corner of a tilted quad may lie. Only side
+    /// faces are mixed by position: the real client gives the corners of up and down faces the light
+    /// of the block's corners, however small the face is.
+    fn light(&self, corners: &FaceCorners, face: usize, number: usize) -> VertexLight {
+        let sides = FACE_AXES[face].map(|axis| FACE_CORNERS[face][number][axis] == 1);
+        if face < 2 {
+            return corners[usize::from(sides[0])][usize::from(sides[1])];
         }
-    }
-    out
-}
-
-/// True when all four corners of the quad lie on the block boundary the face looks at.
-fn quad_flush(corners: &[[u16; 3]; 4], face: usize) -> bool {
-    let axis = FACE_NORMAL_AXIS[face];
-    let edge = if POSITIVE_FACES[face] {
-        MODEL_BIAS + MODEL_UNITS
-    } else {
-        MODEL_BIAS
-    };
-    corners.iter().all(|c| u32::from(c[axis]) == edge)
-}
-
-const FACE_NORMAL_AXIS: [usize; 6] = [1, 1, 2, 2, 0, 0];
-
-/// Bilinear mix of the four corner lights of a face at the position of a model vertex inside the block
-/// face. Ambient occlusion comes out in tenths (the shader scales model vertices by 0.1 per step).
-fn interpolate_light(lights: &[VertexLight; 4], face: usize, corner: &[u16; 3]) -> VertexLight {
-    let [t1, t2] = FACE_AXES[face];
-    let unit = |axis: usize| {
-        ((i32::from(corner[axis]) - MODEL_BIAS as i32) as f32 / MODEL_UNITS as f32).clamp(0.0, 1.0)
-    };
-    let (u, v) = (unit(t1), unit(t2));
-    let (mut sky, mut block, mut ao) = (0.0f32, 0.0f32, 0.0f32);
-    for (light, [a, b]) in lights.iter().zip(FACE_CORNER_SLOTS[face]) {
-        let weight = if a == 2 { u } else { 1.0 - u } * if b == 2 { v } else { 1.0 - v };
-        sky += weight * light.sky as f32;
-        block += weight * light.block as f32;
-        ao += weight * light.ao as f32;
-    }
-    VertexLight {
-        sky: sky.round() as u32,
-        block: block.round() as u32,
-        ao: ((ao * 2.0).round() as u32).min(7),
+        let [u, v]: [f32; 2] =
+            std::array::from_fn(|i| if sides[i] { self.high[i] } else { self.low[i] });
+        mix_corners(corners, u, v)
     }
 }
 
 struct ModelContext<'a> {
     cells: &'a Cells<'a>,
-    flags: &'a [u32],
-    fancy: bool,
     smooth: u8,
+    tiles: u32,
 }
-
-const FACE_AXES: [[usize; 2]; 6] = [[0, 2], [0, 2], [0, 1], [0, 1], [1, 2], [1, 2]];
 
 fn emit_model(
     list: &mut Vec<PackedVertex>,
@@ -1252,58 +1003,56 @@ fn emit_model(
     (tinter, dynamic): (&mut Tinter, Option<[u8; 3]>),
 ) {
     let mut tints = [None; tint::COUNT];
-    let mut cached: [Option<[VertexLight; 4]>; 12] = [None; 12];
+    let mut cached: [Option<FaceCorners>; 12] = [None; 12];
     let smooth_on = model.ambient_occlusion && ctx.smooth > 0;
-    let base = origin.map(|o| o * MODEL_UNITS);
     for quad in set.quads(model) {
         let cull = usize::from(quad.cull);
-        if cull < 6 {
-            let n = i.wrapping_add_signed(FACE_OFFSETS[cull]);
-            let state = ctx.cells.padded[n];
-            if state.0 >= 16 {
-                let nf = ctx.flags[usize::from(state.0)];
-                if nf & FLAG_OCCLUDES != 0 || (!ctx.fancy && nf & FLAG_LEAVES != 0) {
-                    continue;
-                }
-            }
+        if cull < 6 && !draws_face(ctx.cells, i, cull) {
+            continue;
         }
-        // Light like the vanilla block model renderer: a quad that lies on the block boundary takes the
-        // cell it faces, every other quad the cell of its own block.
         let face = usize::from(quad.normal).min(5);
-        let flush = quad_flush(&quad.corners, face);
-        let light_cell = if flush {
+        let area = QuadBox::new(&quad.corners, face);
+        let outward = area.flat && (quad.flush || ctx.cells.is_full_cube(i));
+        let smooth = smooth_on.then(|| {
+            *cached[face * 2 + usize::from(outward)]
+                .get_or_insert_with(|| ctx.cells.smooth(i, face, outward))
+        });
+        let light_cell = if cull < 6 {
+            i.wrapping_add_signed(FACE_OFFSETS[cull])
+        } else if outward {
             i.wrapping_add_signed(FACE_OFFSETS[face])
         } else {
             i
         };
-        let smooth = smooth_on.then(|| {
-            *cached[face * 2 + usize::from(flush)]
-                .get_or_insert_with(|| ctx.cells.face_lights(light_cell, face, ctx.smooth))
-        });
-        let flat = VertexLight::flat(ctx.cells.cell_light(light_cell));
+        let flat = VertexLight::flat(ctx.cells.brightness(light_cell));
         let kind = usize::from(quad.tint) & (tint::COUNT - 1);
         let slot = *tints[kind].get_or_insert_with(|| match dynamic {
-            Some(color) if kind == usize::from(tint::DYNAMIC) => tinter.intern(pack_rgb(color)),
-            _ => tinter.slot(kind as u8, origin),
+            Some(color) if kind == usize::from(tint::DYNAMIC) => {
+                tinter.palette.intern(pack_rgb(color), TintUser::Model)
+            }
+            _ => tinter.slot(kind as u8, origin, TintUser::Model),
         });
-        for (corner, uv) in quad.corners.iter().zip(&quad.uvs) {
+        for (number, (corner, uv)) in quad.corners.iter().zip(&quad.uvs).enumerate() {
             let light = match smooth {
-                Some(lights) => interpolate_light(&lights, face, corner),
+                Some(lights) => area.light(&lights, face, number),
                 None => flat,
             };
-            list.push(PackedVertex::pack_model(ModelVertexFields {
-                x: base[0] + u32::from(corner[0]),
-                y: base[1] + u32::from(corner[1]),
-                z: base[2] + u32::from(corner[2]),
-                u: u32::from(uv[0]),
-                v: u32::from(uv[1]),
-                tile: u32::from(quad.tile),
-                tint: slot,
-                shade: u32::from(quad.shade),
-                sky: light.sky,
-                block: light.block,
-                ao: light.ao,
-            }));
+            list.push(PackedVertex::pack_model(
+                ModelVertexFields {
+                    x: model_position::place(origin[0], corner[0]),
+                    y: model_position::place(origin[1], corner[1]),
+                    z: model_position::place(origin[2], corner[2]),
+                    u: u32::from(uv[0]),
+                    v: u32::from(uv[1]),
+                    tile: u32::from(quad.tile) | ctx.tiles,
+                    tint: slot,
+                    shade: 0,
+                    sky: light.sky,
+                    block: light.block,
+                    ao: 0,
+                }
+                .with_brightness(corner_brightness(quad.shade, light.shadow)),
+            ));
         }
     }
 }
@@ -1315,58 +1064,9 @@ fn cross_look(
     info: &StateRender,
 ) -> (u16, u8) {
     if info.top_half {
-        tables.double_plant_top(padded[i - PAD_LAYER].meta() & 7)
+        tables.double_plant_top(padded[i - PAD_LAYER])
     } else {
         (info.tex[0], info.tint[0])
-    }
-}
-
-/// Flowers, tall grass, ferns and double plants sit at a random sideways spot inside their block
-/// column in 1.8.9 (measured side by side on red and yellow flowers; vertical Y jitter is not
-/// modelled).
-fn has_plant_offset(id: u16) -> bool {
-    matches!(id, 31 | 37 | 38 | 175)
-}
-
-/// The sideways shift of a plant at a block column in 1/16 blocks: two 4 bit values of a hash of the column,
-/// each spread over -1/4 to +1/4 block. Fitted to the positions the real client draws (96 flowers at two
-/// heights agree with it to 0.04 block, and the height plays no part).
-fn plant_offset(x: i32, z: i32) -> [i32; 2] {
-    let mut h = i64::from(x.wrapping_mul(3_129_871)) ^ i64::from(z).wrapping_mul(116_129_781);
-    h = h
-        .wrapping_mul(h)
-        .wrapping_mul(42_317_861)
-        .wrapping_add(h.wrapping_mul(11));
-    let spread = |bits: i64| (((bits & 15) as f32 / 15.0 - 0.5) * 8.0).round() as i32;
-    [spread(h >> 16), spread(h >> 24)]
-}
-
-fn emit_cross(
-    (tile, tint): (u16, u32),
-    origin: [u32; 3],
-    offset: [i32; 2],
-    light: VertexLight,
-    list: &mut Vec<PackedVertex>,
-) {
-    // The shader takes one block (16 units) off the cross positions, so an offset block at the section edge
-    // never goes below zero.
-    for quad in &CROSS_QUADS {
-        for (corner, c) in quad.iter().enumerate() {
-            list.push(PackedVertex::pack(VertexFields {
-                x: (origin[0] * FULL + FULL + c[0]).saturating_add_signed(offset[0]),
-                y: origin[1] * FULL + c[1] * FULL,
-                z: (origin[2] * FULL + FULL + c[2]).saturating_add_signed(offset[1]),
-                corner: corner as u32,
-                face: FACE_CROSS,
-                tile: u32::from(tile),
-                overlay: 0,
-                tint,
-                rotation: 0,
-                sky: light.sky,
-                block: light.block,
-                ao: light.ao,
-            }));
-        }
     }
 }
 
@@ -1397,14 +1097,14 @@ pub fn sections_affected_by(x: i32, y: i32, z: i32, out: &mut Vec<SectionPos>) {
 
 #[cfg(test)]
 mod tests {
+    use crate::vertex::MODEL_BIAS;
     use mako_world::{Column, ColumnPos};
 
     use super::*;
-    use crate::vertex::{VertexFields, corner_uv};
+    use crate::vertex::VertexFields;
     use crate::visibility::layout_position;
 
     const STONE: BlockState = BlockState::new(1, 0);
-    const LAVA: BlockState = BlockState::new(10, 0);
     const GLASS: BlockState = BlockState::new(20, 0);
     const LEAVES: BlockState = BlockState::new(18, 0);
     const WATER: BlockState = BlockState::new(9, 0);
@@ -1459,11 +1159,7 @@ mod tests {
         let m = mesh(&w, 0, 0, 0);
         assert!(m.bounds[0].iter().zip(&m.bounds[1]).all(|(lo, hi)| lo < hi));
         for v in &m.vertices {
-            let p = if v.is_model() {
-                v.model_position()
-            } else {
-                v.local_position()
-            };
+            let p = v.position();
             for ((lo, hi), p) in m.bounds[0].iter().zip(&m.bounds[1]).zip(p) {
                 assert!(f32::from(*lo) <= p && p <= f32::from(*hi));
             }
@@ -1507,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn glass_glass_is_culled_but_leaves_share_one_face() {
+    fn glass_glass_is_culled_but_leaves_keep_both_faces() {
         let mut w = world();
         w.set_block(3, 3, 3, GLASS);
         w.set_block(4, 3, 3, GLASS);
@@ -1518,7 +1214,7 @@ mod tests {
         let mut w = world();
         w.set_block(3, 3, 3, LEAVES);
         w.set_block(4, 3, 3, LEAVES);
-        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 11);
+        assert_eq!(mesh(&w, 0, 0, 0).quad_count(), 12);
     }
 
     #[test]
@@ -1587,10 +1283,11 @@ mod tests {
         w.set_block(5, 1, 1, WATER);
         w.set_block(7, 1, 1, POPPY);
         let m = mesh(&w, 0, 0, 0);
-        assert_eq!(m.counts, [24, 24 + 8, 24]);
+        // Water shows its surface and sides from both sides.
+        assert_eq!(m.counts, [24, 24 + 8, 24 + 20]);
         assert_eq!(m.opaque().len(), 24);
         assert_eq!(m.cutout().len(), 32);
-        assert_eq!(m.translucent().len(), 24);
+        assert_eq!(m.translucent().len(), 44);
     }
 
     #[test]
@@ -1611,218 +1308,12 @@ mod tests {
     }
 
     #[test]
-    fn flowers_sit_at_a_column_dependent_spot_within_a_quarter_block() {
-        let mut spots = std::collections::HashSet::new();
-        for x in -20..20 {
-            for z in -20..20 {
-                let [dx, dz] = plant_offset(x, z);
-                assert!((-4..=4).contains(&dx) && (-4..=4).contains(&dz));
-                spots.insert((dx, dz));
-            }
-        }
-        assert!(spots.len() > 60);
-        assert_eq!(plant_offset(5, 7), plant_offset(5, 7));
-        assert!(
-            has_plant_offset(31)
-                && has_plant_offset(37)
-                && has_plant_offset(38)
-                && has_plant_offset(175)
-                && !has_plant_offset(1)
-        );
-    }
-
-    #[test]
     fn cross_does_not_hide_neighbours() {
         let mut w = world();
         w.set_block(2, 2, 2, STONE);
         w.set_block(2, 3, 2, POPPY);
         let m = mesh(&w, 0, 0, 0);
         assert_eq!(m.counts, [24, 8, 0]);
-    }
-
-    #[test]
-    fn water_top_height_follows_the_level_and_the_neighbours() {
-        let mut w = world();
-        for x in 1..=3 {
-            for z in 1..=3 {
-                w.set_block(x, 2, z, WATER);
-            }
-        }
-        let m = mesh(&w, 0, 0, 0);
-        let max_y = fields(&m).iter().map(|f| f.y).max().unwrap();
-        assert_eq!(max_y, 2 * 16 + 14);
-        let tops: Vec<_> = fields(&m).into_iter().filter(|f| f.face == 0).collect();
-        assert_eq!(tops.len(), 9 * 4);
-        let (flat, uneven): (Vec<_>, Vec<_>) = tops
-            .chunks(4)
-            .partition(|quad| quad.iter().all(|f| f.y == quad[0].y));
-        assert_eq!(flat.len(), 1);
-        assert!(flat[0].iter().all(|f| f.y == 2 * 16 + 14));
-        assert_eq!(uneven.len(), 8);
-        assert!(
-            uneven
-                .iter()
-                .all(|quad| quad.iter().any(|f| f.y < 2 * 16 + 14))
-        );
-        assert_eq!(
-            m.face_counts[PASS_TRANSLUCENT][layout_position(PASS_TRANSLUCENT, FACE_CROSS as usize)],
-            8 * 4
-        );
-
-        let mut lone = world();
-        lone.set_block(2, 2, 2, WATER);
-        let corner_y: Vec<_> = fields(&mesh(&lone, 0, 0, 0))
-            .into_iter()
-            .filter(|f| f.face == 0)
-            .map(|f| f.y)
-            .collect();
-        assert_eq!(corner_y.len(), 4);
-        assert!(corner_y.iter().all(|y| *y < 2 * 16 + 14 && *y > 2 * 16 + 8));
-
-        let mut flowing = world();
-        flowing.set_block(2, 2, 2, BlockState::new(8, 3));
-        flowing.set_block(3, 2, 2, BlockState::new(8, 5));
-        let mixed = mesh(&flowing, 0, 0, 0);
-        let heights: std::collections::BTreeSet<_> = mixed
-            .vertices
-            .iter()
-            .filter(|v| v.is_model())
-            .map(|v| v.unpack_model().y)
-            .collect();
-        assert!(heights.len() >= 2);
-    }
-
-    #[test]
-    fn an_uneven_still_water_top_is_drawn_in_its_own_block() {
-        let mut w = world();
-        for x in 1..=3 {
-            for z in 1..=3 {
-                w.set_block(x, 1, z, STONE);
-                w.set_block(x, 2, z, STONE);
-            }
-        }
-        w.set_block(2, 2, 2, WATER);
-        w.set_block(3, 2, 3, BlockState::AIR);
-        let m = mesh(&w, 0, 0, 0);
-        assert!(m.translucent().iter().all(|v| !v.is_model()));
-        let top: Vec<_> = m.translucent().iter().map(|v| v.unpack()).collect();
-        assert_eq!(top.len(), 4);
-        assert!(top.iter().any(|v| v.y != top[0].y));
-        assert_eq!(
-            m.face_counts[PASS_TRANSLUCENT][layout_position(PASS_TRANSLUCENT, FACE_CROSS as usize)],
-            4
-        );
-        let drawn: std::collections::BTreeSet<_> = top
-            .iter()
-            .map(|v| {
-                let bias = if v.face == FACE_CROSS { FULL } else { 0 };
-                (v.x - bias, v.z - bias)
-            })
-            .collect();
-        let cell = [2 * FULL, 3 * FULL];
-        assert_eq!(
-            drawn,
-            cell.iter()
-                .flat_map(|&x| cell.map(|z| (x, z)))
-                .collect::<std::collections::BTreeSet<_>>()
-        );
-    }
-
-    #[test]
-    fn liquid_surface_remains_visible_beneath_a_solid_block() {
-        for liquid in [WATER, LAVA] {
-            let mut w = world();
-            w.set_block(2, 2, 2, liquid);
-            w.set_block(2, 3, 2, STONE);
-
-            let top: Vec<_> = fields(&mesh(&w, 0, 0, 0))
-                .into_iter()
-                .filter(|vertex| {
-                    vertex.face == 0
-                        && (2 * 16..=3 * 16).contains(&vertex.x)
-                        && (2 * 16..=3 * 16).contains(&vertex.z)
-                        && vertex.y < 3 * 16
-                })
-                .collect();
-
-            assert_eq!(top.len(), 4);
-        }
-    }
-
-    #[test]
-    fn flowing_water_top_is_a_model_quad_with_the_flow_tile_and_rotated_uv() {
-        let tables = render_tables();
-        let flow_tile = u32::from(tables.texture_id("water_flow").unwrap());
-        let still_tile = u32::from(tables.texture_id("water_still").unwrap());
-
-        let mut still = world();
-        still.set_block(2, 2, 2, WATER);
-        let m = mesh(&still, 0, 0, 0);
-        assert!(m.vertices.iter().all(|v| !v.is_model()));
-        let f = fields(&m);
-        assert!(f.iter().any(|f| f.face == 0 && f.tile == still_tile));
-        assert!(
-            f.iter()
-                .filter(|f| (2..6).contains(&f.face))
-                .all(|f| f.tile == flow_tile)
-        );
-
-        let mut east = world();
-        east.set_block(2, 2, 2, BlockState::new(9, 0));
-        east.set_block(3, 2, 2, BlockState::new(8, 3));
-        let top = |w: &World| -> Vec<_> {
-            mesh(w, 0, 0, 0)
-                .translucent()
-                .iter()
-                .filter(|v| v.is_model())
-                .take(4)
-                .map(|v| v.unpack_model())
-                .collect()
-        };
-        let own = top(&east);
-        assert_eq!(own.len(), 4);
-        assert!(own.iter().all(|f| f.tile == flow_tile));
-        assert_eq!(own.iter().map(|f| f.u).sum::<u32>(), 4 * 8 * 4);
-        assert_eq!(own.iter().map(|f| f.v).sum::<u32>(), 4 * 8 * 4);
-
-        let mut south = world();
-        south.set_block(2, 2, 2, BlockState::new(9, 0));
-        south.set_block(2, 2, 3, BlockState::new(8, 3));
-        let turned = top(&south);
-        let uv = |v: &[ModelVertexFields]| v.iter().map(|f| (f.u, f.v)).collect::<Vec<_>>();
-        assert_ne!(uv(&own), uv(&turned));
-    }
-
-    #[test]
-    fn a_lake_across_chunk_borders_has_a_flat_top_and_no_border_faces() {
-        let mut w = world();
-        for x in -16..32 {
-            for z in -16..32 {
-                w.set_block(x, 1, z, STONE);
-                w.set_block(x, 2, z, WATER);
-            }
-        }
-        let water: Vec<_> = mesh(&w, 0, 0, 0)
-            .translucent()
-            .iter()
-            .map(|v| v.unpack())
-            .collect();
-        assert_eq!(water.len(), 256 * 4);
-        assert!(water.iter().all(|f| f.face == 0 && f.y == 2 * 16 + 14));
-    }
-
-    #[test]
-    fn covered_water_is_full_height() {
-        let mut w = world();
-        w.set_block(2, 2, 2, WATER);
-        w.set_block(2, 3, 2, WATER);
-        let m = mesh(&w, 0, 0, 0);
-        assert_eq!(m.quad_count(), 5 + 5);
-        let low: Vec<_> = fields(&m)
-            .into_iter()
-            .filter(|f| f.y == 2 * 16 + 16 && f.face != 0)
-            .collect();
-        assert!(!low.is_empty());
     }
 
     #[test]
@@ -1985,21 +1476,6 @@ mod tests {
     }
 
     #[test]
-    fn a_full_palette_falls_back_to_the_nearest_colour() {
-        let mut tinter = Tinter::new();
-        for i in 1..PALETTE_SIZE as u32 {
-            assert_eq!(tinter.intern(i * 0x04_0000), i);
-        }
-        for i in 1..PALETTE_SIZE as u32 {
-            assert_eq!(tinter.intern(i * 0x04_0000), i);
-        }
-        let near = tinter.intern(0x0C_0001);
-        assert_eq!(near, 3);
-        assert_eq!(tinter.intern(0xFF_FFFF), 0);
-        assert_eq!(tinter.len, PALETTE_SIZE);
-    }
-
-    #[test]
     fn high_ground_keeps_more_than_fifteen_exact_colours() {
         const BIOMES: [u8; 4] = [1, 2, 6, 21];
         let mut w = world();
@@ -2017,7 +1493,6 @@ mod tests {
             .map(|f| f.tint)
             .collect();
         assert!(used.len() > 15, "{} colours", used.len());
-        assert!(mesher.tinter.len < PALETTE_SIZE, "palette overflowed");
         let colours: std::collections::BTreeSet<u32> =
             used.iter().map(|slot| m.tints[*slot as usize]).collect();
         assert_eq!(colours.len(), used.len());
@@ -2041,59 +1516,28 @@ mod tests {
         let tables = render_tables();
         let names: Vec<&str> = fields(&m)
             .iter()
-            .map(|f| tables.texture_name(f.tile as u16))
+            .map(|f| tables.texture_name((f.tile % UNMIPPED_TILES) as u16))
             .collect();
         assert!(names.contains(&"double_plant_rose_bottom"));
         assert!(names.contains(&"double_plant_rose_top"));
     }
 
-    fn corner_at(x: u32, y: u32, z: u32) -> [u16; 3] {
-        [x, y, z].map(|v| (MODEL_BIAS + v) as u16)
-    }
-
     #[test]
-    fn a_quad_on_the_block_boundary_is_flush_and_an_inset_one_is_not() {
-        let top = [
-            corner_at(0, 128, 0),
-            corner_at(0, 128, 128),
-            corner_at(128, 128, 128),
-            corner_at(128, 128, 0),
-        ];
-        assert!(quad_flush(&top, 0));
-        assert!(!quad_flush(&top, 1));
-        let inset = top.map(|c| [c[0], c[1] - 16, c[2]]);
-        assert!(!quad_flush(&inset, 0));
-        let west = [
-            corner_at(0, 0, 0),
-            corner_at(0, 0, 128),
-            corner_at(0, 128, 128),
-            corner_at(0, 128, 0),
-        ];
-        assert!(quad_flush(&west, 5));
-    }
-
-    #[test]
-    fn model_light_mixes_the_corner_lights_by_position_and_counts_occlusion_in_tenths() {
-        let dark = VertexLight {
-            sky: 0,
+    fn only_side_faces_mix_the_corner_lights_by_position() {
+        let light = |sky| VertexLight {
+            sky,
             block: 0,
-            ao: 2,
+            shadow: 0.0,
         };
-        let lit = VertexLight {
-            sky: 240,
-            block: 0,
-            ao: 0,
+        let corners = [[light(0); 2], [light(240); 2]];
+        let area = QuadBox {
+            low: [0.5, 0.0],
+            high: [1.0, 1.0],
+            flat: true,
         };
-        // The corner at slot [0, 0] is dark and occluded, the other three are lit.
-        let lights = FACE_CORNER_SLOTS[0].map(|slot| if slot == [0, 0] { dark } else { lit });
-        let corner = interpolate_light(&lights, 0, &corner_at(0, 0, 0));
-        assert_eq!((corner.sky, corner.ao), (0, 4));
-        let far = interpolate_light(&lights, 0, &corner_at(128, 0, 128));
-        assert_eq!((far.sky, far.ao), (240, 0));
-        let middle = interpolate_light(&[lit; 4], 0, &corner_at(64, 0, 64));
-        assert_eq!((middle.sky, middle.ao), (240, 0));
-        let half = interpolate_light(&[dark; 4], 0, &corner_at(64, 0, 64));
-        assert_eq!(half.ao, 4);
+        assert_eq!(area.light(&corners, 0, 0).sky, 0);
+        assert_eq!(area.light(&corners, 2, 2).sky, 120);
+        assert_eq!(area.light(&corners, 2, 1).sky, 240);
     }
 
     #[test]
@@ -2116,17 +1560,6 @@ mod tests {
                 a[0] * b[1] - a[1] * b[0],
             ];
             assert_eq!(n, normals[face], "face {face}");
-        }
-    }
-
-    #[test]
-    fn vertical_face_uv_orientation_is_upright() {
-        for (face, c) in FACE_CORNERS.iter().enumerate().skip(2) {
-            for (corner, pos) in c.iter().enumerate() {
-                let uv = corner_uv(face as u32, corner as u32);
-                let is_top = pos[1] == 1;
-                assert_eq!(uv[1] == 0.0, is_top, "face {face} corner {corner}");
-            }
         }
     }
 
@@ -2503,7 +1936,7 @@ mod tests {
     }
 
     #[test]
-    fn smooth_lighting_off_is_flat_and_minimum_has_no_ao() {
+    fn smooth_lighting_off_is_flat_and_minimum_equals_maximum() {
         let mut w = world();
         w.set_block(3, 3, 3, STONE);
         w.set_block(6, 5, 3, GLOWSTONE);
@@ -2523,10 +1956,9 @@ mod tests {
             off.windows(2)
                 .all(|p| p[0].sky == p[1].sky && p[0].block == p[1].block)
         );
-        assert!(min.iter().all(|f| f.ao == 0));
         assert!(min.windows(2).any(|p| p[0].block != p[1].block));
         for (a, b) in min.iter().zip(&max) {
-            assert_eq!((a.sky, a.block), (b.sky, b.block));
+            assert_eq!((a.sky, a.block, a.ao), (b.sky, b.block, b.ao));
         }
     }
 
@@ -2543,7 +1975,7 @@ mod tests {
                 .collect()
         };
         assert!(top(0).iter().all(|f| f.ao == 0));
-        assert!(top(1).iter().all(|f| f.ao == 0));
+        assert_eq!(top(1), top(2));
         assert!(top(2).iter().any(|f| f.ao >= 1));
     }
 
@@ -2644,16 +2076,15 @@ mod tests {
                 ..TerrainSettings::default()
             },
         );
-        // The face between the two leaves is drawn once, in the slot that is always drawn.
-        assert_eq!(fancy.quad_count(), 11);
-        assert_eq!(fancy.counts, [0, 44, 0]);
+        assert_eq!(fancy.quad_count(), 12);
+        assert_eq!(fancy.counts, [0, 48, 0]);
         assert_eq!(
             fancy.face_counts[PASS_CUTOUT][layout_position(PASS_CUTOUT, FACE_CROSS as usize)],
-            4
+            0
         );
         assert_eq!(
             fancy.face_counts[PASS_CUTOUT][layout_position(PASS_CUTOUT, 5)],
-            4
+            8
         );
         assert_eq!(fast.quad_count(), 10);
         assert_eq!(fast.counts, [40, 0, 0]);
@@ -2677,56 +2108,58 @@ mod tests {
     }
 
     #[test]
-    fn alternate_blocks_off_gives_no_rotation() {
+    fn alternate_blocks_turn_grass_tops_by_position() {
         let mut w = world();
         for x in 0..16 {
             w.set_block(x, 4, 0, GRASS);
         }
-        let off = TerrainSettings {
-            alternate_blocks: false,
-            ..TerrainSettings::default()
+        let first_corners = |alternate_blocks| -> Vec<u32> {
+            let settings = TerrainSettings {
+                alternate_blocks,
+                ..TerrainSettings::default()
+            };
+            let top = face_fields(&mesh_with(&w, 0, 0, 0, settings), 0);
+            top.as_chunks::<4>()
+                .0
+                .iter()
+                .map(|quad| quad[0].corner)
+                .collect()
         };
-        let m = mesh_with(&w, 0, 0, 0, off);
-        assert!(fields(&m).iter().all(|f| f.rotation == 0));
+        assert!(first_corners(false).windows(2).all(|p| p[0] == p[1]));
+        let looks = cube_looks(GRASS);
+        let expected = (0..16).map(|x| {
+            let choice = variant_choice([x, 4, 0], 4) as usize;
+            u32::from(looks[choice][0][0])
+        });
+        assert_eq!(first_corners(true), expected.collect::<Vec<_>>());
     }
 
     #[test]
-    fn alternate_blocks_rotate_only_top_faces_and_are_deterministic() {
+    fn grass_under_snow_has_white_sides_without_tint() {
         let mut w = world();
-        for x in 0..16 {
-            w.set_block(x, 4, 0, GRASS);
+        w.set_block(2, 2, 2, GRASS);
+        w.set_block(2, 3, 2, BlockState::new(80, 0));
+        let tables = render_tables();
+        let sides = face_fields(&mesh(&w, 0, 0, 0), 2);
+        let own: Vec<_> = sides.iter().filter(|f| f.y <= 3 * 16).take(4).collect();
+        for f in own {
+            assert_eq!(tables.texture_name(f.tile as u16), "grass_side_snowed");
+            assert_eq!((f.overlay, f.tint), (0, 0));
         }
-        let on = TerrainSettings {
-            alternate_blocks: true,
-            ..TerrainSettings::default()
-        };
-        let m = mesh_with(&w, 0, 0, 0, on);
-        let f = fields(&m);
-        assert!(f.iter().filter(|v| v.face == 0).any(|v| v.rotation != 0));
-        assert!(f.iter().filter(|v| v.face != 0).all(|v| v.rotation == 0));
-        assert!(f.iter().all(|v| v.rotation < 4));
-        assert_eq!(m, mesh_with(&w, 0, 0, 0, on));
     }
 
     #[test]
-    fn alternate_blocks_rotation_matches_the_position_hash() {
-        let mut w = world();
-        w.set_block(5, 4, 2, GRASS);
-        let on = TerrainSettings {
-            alternate_blocks: true,
-            ..TerrainSettings::default()
-        };
-        let m = mesh_with(&w, 0, 0, 0, on);
-        let expected = variant_rotation(5, 4, 2);
-        let top: Vec<_> = fields(&m).into_iter().filter(|f| f.face == 0).collect();
-        assert_eq!(top.len(), 4);
-        assert!(top.iter().all(|f| f.rotation == expected));
-        let off = TerrainSettings {
-            alternate_blocks: false,
-            ..TerrainSettings::default()
-        };
-        let m = mesh_with(&w, 0, 0, 0, off);
-        assert!(fields(&m).iter().all(|f| f.rotation == 0));
+    fn plants_and_glass_are_drawn_without_mip_levels() {
+        for (block, unmipped) in [(POPPY, true), (GLASS, true), (LEAVES, false)] {
+            let mut w = world();
+            w.set_block(2, 2, 2, block);
+            let m = mesh(&w, 0, 0, 0);
+            assert!(
+                fields(&m)
+                    .iter()
+                    .all(|f| (f.tile >= UNMIPPED_TILES) == unmipped)
+            );
+        }
     }
 
     fn quad_json(from: &str, to: &str, face: &str, cull: bool) -> String {
@@ -2913,15 +2346,15 @@ mod tests {
     }
 
     #[test]
-    fn cull_faces_hide_against_occluding_neighbours_only() {
+    fn slabs_draw_their_flat_side_even_on_solid_blocks() {
         let slab = BlockState::new(44, 0);
         let mut w = world();
         w.set_block(3, 3, 3, slab);
         assert_eq!(mesh_models(&w).quad_count(), 1);
         w.set_block(3, 2, 3, STONE);
         let m = mesh_models(&w);
-        assert_eq!(m.quad_count(), 6);
-        assert!(model_fields(&m).is_empty());
+        assert_eq!(m.quad_count(), 7);
+        assert_eq!(model_fields(&m).len(), 4);
         w.set_block(3, 2, 3, GLASS);
         let m = mesh_models(&w);
         assert_eq!(model_fields(&m).len(), 4);
@@ -2934,13 +2367,13 @@ mod tests {
         w.set_block(5, 3, 5, fence);
         let lone = mesh_models(&w);
         assert_eq!(lone.quad_count(), 1);
-        assert_eq!(model_fields(&lone)[0].shade, 0);
+        assert_eq!(model_fields(&lone)[0].brightness(), 255);
         w.set_block(6, 3, 5, fence);
         w.set_block(5, 3, 6, STONE);
         let joined = mesh_models(&w);
         let fence_quads: Vec<_> = model_fields(&joined)
             .into_iter()
-            .filter(|f| f.shade == 1)
+            .filter(|f| f.brightness() == 127)
             .collect();
         assert_eq!(fence_quads.len(), 8);
     }
@@ -2952,18 +2385,22 @@ mod tests {
         let mut w = world();
         w.set_block(5, 3, 5, east);
         let straight = mesh_models(&w);
-        assert!(model_fields(&straight).iter().all(|f| f.shade == 0));
+        assert!(
+            model_fields(&straight)
+                .iter()
+                .all(|f| f.brightness() == 255)
+        );
         w.set_block(6, 3, 5, north);
         let corner = mesh_models(&w);
         let arms = model_fields(&corner)
             .into_iter()
-            .filter(|f| f.shade == 1)
+            .filter(|f| f.brightness() == 127)
             .count();
         assert!(arms >= 4);
     }
 
     #[test]
-    fn model_vertices_take_the_light_of_their_own_cell_without_a_cull_face() {
+    fn see_through_models_take_the_light_of_their_brightest_neighbour() {
         let mut w = world();
         w.set_block(3, 3, 3, BlockState::new(50, 5));
         w.set_block(4, 3, 3, BlockState::new(89, 0));
@@ -2971,15 +2408,9 @@ mod tests {
         let m = mesh_models(&w);
         let torch: Vec<_> = model_fields(&m);
         assert_eq!(torch.len(), 4);
-        assert!(torch.iter().all(|f| f.block == 14 * 16 && f.ao == 0));
-    }
-
-    #[test]
-    fn position_random_is_deterministic_and_wraps() {
-        assert_eq!(position_random(1, 2, 3), position_random(1, 2, 3));
-        assert_ne!(position_random(1, 2, 3), position_random(3, 2, 1));
-        let _ = position_random(i32::MAX, i32::MIN, i32::MAX);
-        let _ = position_random(-1, -1, -1);
+        let light: Vec<_> = torch.iter().map(|f| (f.block, f.brightness())).collect();
+        let unshadowed_side = 204;
+        assert_eq!(light, [(15 * 16, unshadowed_side); 4]);
     }
 
     #[test]

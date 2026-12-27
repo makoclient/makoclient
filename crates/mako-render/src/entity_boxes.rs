@@ -5,7 +5,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
 use crate::entities::{EntityVertex, sheet_uv};
-use crate::player_model::{FACE_POINTS, SkinBox, box_uvs};
+use crate::player_model::{DRAW_ORDER, FACE_POINTS, SkinBox, box_uvs};
 use crate::ui::Color;
 
 /// A box the vertex shader `vs_box` turns into the 24 vertices of its faces.
@@ -20,20 +20,19 @@ pub(crate) struct BoxInstance {
     v: [f32; 2],
     v_end: f32,
     extra: [f32; 2],
-    lamp_blue: f32,
     /// One per face, in the order of `FACE_POINTS`.
     light: [f32; 6],
-    lamp: [f32; 2],
     color: Color,
     mirror: f32,
+    lamp: [u8; 4],
 }
 
 pub(crate) const BOX_SIZE: usize = std::mem::size_of::<BoxInstance>();
-const BOX_ATTRIBUTES: [wgpu::VertexAttribute; 15] = wgpu::vertex_attr_array![
+const BOX_ATTRIBUTES: [wgpu::VertexAttribute; 16] = wgpu::vertex_attr_array![
     0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x3,
     4 => Float32x3, 5 => Float32x3, 6 => Float32x3, 7 => Float32x3,
-    8 => Float32x4, 9 => Float32x4, 10 => Float32x4, 11 => Float32x4,
-    12 => Float32x4, 13 => Float32x4, 14 => Float32
+    8 => Float32x4, 9 => Float32x4, 10 => Float32x3, 11 => Float32x4,
+    12 => Float32x2, 13 => Float32x4, 14 => Float32, 15 => Unorm8x4
 ];
 pub(crate) const QUADS_PER_BOX: u32 = 6;
 
@@ -51,7 +50,7 @@ impl BoxInstance {
         (origin, scale): ((u32, u32), f32),
         light: [f32; 6],
         color: Color,
-        [red, green, blue]: [f32; 3],
+        lamp: [u8; 4],
         extra: [f32; 2],
     ) -> Self {
         let [front, back, side, _, top, bottom] = box_uvs(&SkinBox {
@@ -67,11 +66,10 @@ impl BoxInstance {
             v: [down[0], down[1]],
             v_end: down[2],
             extra,
-            lamp_blue: blue,
             light,
-            lamp: [red, green],
             color,
             mirror: if b.mirror { 1.0 } else { 0.0 },
+            lamp,
         }
     }
 
@@ -79,7 +77,7 @@ impl BoxInstance {
     pub(crate) fn vertices(&self) -> [EntityVertex; 24] {
         const FACE_SIDES: [[usize; 2]; 6] = [[1, 2], [4, 5], [0, 1], [2, 4], [1, 2], [2, 3]];
         std::array::from_fn(|index| {
-            let (face, corner) = (index / 4, index % 4);
+            let (face, corner) = (DRAW_ORDER[index / 4], index % 4);
             let mirrored = self.mirror > 0.5;
             let sides = if mirrored && (face == 2 || face == 3) {
                 FACE_SIDES[5 - face]
@@ -90,18 +88,16 @@ impl BoxInstance {
             let v = match (face < 4, corner >= 2) {
                 (true, false) => self.v[1],
                 (true, true) => self.v_end,
-                (false, false) => self.v[0],
-                (false, true) => self.v[1],
+                (false, far) => self.v[usize::from(far != (face == 5))],
             };
-            let lamp = [self.lamp[0], self.lamp[1], self.lamp_blue];
             let [r, g, b, a] = self.color;
-            let [r, g, b] = [(r, lamp[0]), (g, lamp[1]), (b, lamp[2])]
-                .map(|(c, lamp)| (c * self.light[face]).min(1.0) * lamp);
+            let [r, g, b] = [r, g, b].map(|c| (c * self.light[face]).min(1.0));
             EntityVertex {
                 pos: self.corners[FACE_POINTS[face][corner]],
                 uv: [self.u[sides[usize::from(right)]], v],
                 color: [r, g, b, a],
                 extra: self.extra,
+                lamp: self.lamp,
             }
         })
     }

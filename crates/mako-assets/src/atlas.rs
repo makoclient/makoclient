@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::{BlockAtlas, Error, Image, Result, UvRect};
+use crate::{BlockAtlas, Error, Image, MipFilter, Result, UvRect};
 
 pub const MAX_ATLAS_SIZE: u32 = 8192;
 
@@ -11,7 +11,64 @@ pub fn pack_atlas(tiles: Vec<(String, Image)>) -> Result<BlockAtlas> {
     pack_with_limit(tiles, MAX_ATLAS_SIZE)
 }
 
-fn pack_with_limit(mut tiles: Vec<(String, Image)>, max_size: u32) -> Result<BlockAtlas> {
+/// Vanilla 1.8.9 pulls texture coordinates in by this many texels against bleeding.
+const NATIVE_INSET: f32 = 0.01;
+
+/// Packs every texture at its own size, so mip levels fall where they do in the real 1.8.9 client.
+pub fn pack_native_atlas(tiles: Vec<(String, Image)>) -> Result<BlockAtlas> {
+    let mut cells: Vec<(u32, String, Image)> = usable_frames(tiles)
+        .into_iter()
+        .map(|(name, image)| (image.width.next_power_of_two(), name, image))
+        .collect();
+    cells.sort_by_key(|cell| std::cmp::Reverse(cell.0));
+    let unit = cells
+        .last()
+        .map(|cell| cell.0)
+        .ok_or_else(|| Error::UnsupportedImage("no usable block textures".to_string()))?;
+    let units = |cell: u32| u64::from(cell / unit).pow(2);
+    let mut side = unit;
+    while u64::from(side / unit).pow(2) < cells.iter().map(|cell| units(cell.0)).sum() {
+        side *= 2;
+    }
+    if side > MAX_ATLAS_SIZE {
+        return Err(Error::UnsupportedImage(format!(
+            "atlas of {side}x{side} exceeds {MAX_ATLAS_SIZE}"
+        )));
+    }
+    let mut rgba = vec![0u8; side as usize * side as usize * 4];
+    let mut rects = HashMap::with_capacity(cells.len());
+    let mut next = 0u64;
+    for (cell, name, image) in cells {
+        // Along the Z-order curve, largest first, every cell lands on a multiple of its own size.
+        let (x, y) = (even_bits(next) * unit, even_bits(next >> 1) * unit);
+        next += units(cell);
+        blit_scaled(&mut rgba, side, &image, cell, x, y);
+        let low = |at: u32| (at as f32 + NATIVE_INSET) / side as f32;
+        let high = |at: u32| ((at + cell) as f32 - NATIVE_INSET) / side as f32;
+        let rect = UvRect {
+            u0: low(x),
+            v0: low(y),
+            u1: high(x),
+            v1: high(y),
+        };
+        rects.insert(name, rect);
+    }
+    Ok(BlockAtlas {
+        image: Image {
+            width: side,
+            height: side,
+            rgba,
+        },
+        tiles: rects,
+        mips: MipFilter::Gamma,
+    })
+}
+
+fn even_bits(value: u64) -> u32 {
+    (0..32).fold(0, |out, bit| out | ((value >> (2 * bit) & 1) as u32) << bit)
+}
+
+fn usable_frames(mut tiles: Vec<(String, Image)>) -> Vec<(String, Image)> {
     tiles.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut frames = Vec::with_capacity(tiles.len());
@@ -32,6 +89,11 @@ fn pack_with_limit(mut tiles: Vec<(String, Image)>, max_size: u32) -> Result<Blo
         }
         ok
     });
+    frames
+}
+
+fn pack_with_limit(tiles: Vec<(String, Image)>, max_size: u32) -> Result<BlockAtlas> {
+    let mut frames = usable_frames(tiles);
 
     let mut opaque_leaves = Vec::new();
     for (name, frame) in &frames {
@@ -109,6 +171,7 @@ fn pack_with_limit(mut tiles: Vec<(String, Image)>, max_size: u32) -> Result<Blo
             rgba,
         },
         tiles: uvs,
+        mips: MipFilter::AlphaWeighted,
     })
 }
 
@@ -253,6 +316,23 @@ mod tests {
         assert_eq!(pixel(&atlas, 16, 0), [2, 0, 0, 255]);
         assert_eq!(pixel(&atlas, 0, 16), [3, 0, 0, 255]);
         assert_eq!(pixel(&atlas, 16, 16), [0, 0, 0, 0]);
+    }
+
+    #[test]
+    fn native_atlas_keeps_sizes_and_aligns_every_cell() {
+        let atlas = pack_native_atlas(vec![
+            ("a".to_string(), solid(16, 16, [1, 0, 0, 255])),
+            ("flow".to_string(), solid(32, 64, [2, 0, 0, 255])),
+            ("b".to_string(), solid(16, 16, [3, 0, 0, 255])),
+        ])
+        .unwrap();
+        assert_eq!(atlas.image.width, 64);
+        for (name, side, red) in [("a", 16, 1), ("flow", 32, 2), ("b", 16, 3)] {
+            let (x, y, size) = atlas.tiles[name].cell(64);
+            assert_eq!((size, x % size, y % size), (side, 0, 0));
+            assert_eq!(pixel(&atlas, x, y)[0], red);
+            assert_eq!(pixel(&atlas, x + size - 1, y + size - 1)[0], red);
+        }
     }
 
     #[test]

@@ -9,4 +9,6 @@ pub enum EntityEvent {
     Slam,
     Hop,
     Rose,
+    /// A squid starts a new stroke.
+    Stroke,
 }

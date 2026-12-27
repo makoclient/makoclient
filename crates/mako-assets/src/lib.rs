@@ -3,12 +3,14 @@
 mod animation;
 mod atlas;
 mod block_models;
+mod client_atlas;
 mod font_glyphs;
 mod install;
 mod items;
 mod lang;
 mod mobs;
 mod pack;
+mod paint_order;
 mod skin;
 mod store;
 mod tile_items;
@@ -25,7 +27,7 @@ use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 pub use animation::{Animator, TileAnimation, TileUpdate};
-pub use atlas::{MAX_ATLAS_SIZE, pack_atlas};
+pub use atlas::{MAX_ATLAS_SIZE, pack_atlas, pack_native_atlas};
 pub use block_models::{
     BakedModel, BakedQuad, Blockstate, Dir, ModelJsonCache, MultipartCase, Variant, When, bake,
     bake_cached, bake_variants, bake_variants_cached, blockstate_path,
@@ -36,8 +38,9 @@ pub use font_glyphs::{
 };
 pub use install::{ASSET_INDEX, GAME_VERSION, MISSING_FILES_EXIT_CODE};
 pub use items::{
-    ContextDisplays, GuiQuad, HELD_ATLAS, HeldModel, HeldQuad, HeldSprite, ICON, ItemDisplay,
-    ItemModel, ItemModels, Layer, SpecialItem, TINT_NONE, frame_key,
+    Builtin, ContextDisplays, FRAME_MODEL, GuiQuad, HELD_ATLAS, HeldModel, HeldQuad, HeldSprite,
+    ICON, ItemDisplay, ItemModel, ItemModels, Layer, MAP_FRAME_MODEL, SpecialItem, TINT_NONE,
+    frame_key,
 };
 pub use lang::{LanguageInfo, languages, read_language, read_language_json};
 pub use mobs::{
@@ -46,8 +49,8 @@ pub use mobs::{
 };
 pub use pack::ResourcePack;
 pub use skin::{
-    CAPE_HEIGHT, CAPE_WIDTH, LEGACY_SKIN_HEIGHT, MAX_TEXTURE_BYTES, convert_skin, player_cape,
-    player_skin,
+    CAPE_HEIGHT, CAPE_WIDTH, LEGACY_SKIN_HEIGHT, MAX_TEXTURE_BYTES, convert_skin, convert_skin_189,
+    player_cape, player_skin, player_skin_189,
 };
 pub use store::AssetStore;
 pub use tile_items::{BANNER_TEXTURE_AT, SIGN_TEXTURE_AT, SKULL_TEXTURE_AT};
@@ -149,10 +152,31 @@ pub struct UvRect {
     pub v1: f32,
 }
 
+impl UvRect {
+    /// Corner and side of the square cell this rect lies in, in texels of an atlas `width` wide.
+    /// The rect may be smaller than its cell by up to half a texel per side.
+    pub fn cell(&self, width: u32) -> (u32, u32, u32) {
+        let width = width as f32;
+        let x = (self.u0 * width).floor();
+        let end = (self.u1 * width).ceil();
+        (x as u32, (self.v0 * width).floor() as u32, (end - x) as u32)
+    }
+}
+
+/// How the mip levels of an atlas are averaged.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum MipFilter {
+    #[default]
+    AlphaWeighted,
+    /// Per texture in linear light, like the real 1.8.9 client.
+    Gamma,
+}
+
 #[derive(Debug, Clone)]
 pub struct BlockAtlas {
     pub image: Image,
     pub tiles: HashMap<String, UvRect>,
+    pub mips: MipFilter,
 }
 
 #[derive(Debug, Clone)]
@@ -459,7 +483,7 @@ impl VersionJar {
             .iter()
             .map(|(stem, image)| (stem.clone(), image.clone()))
             .collect();
-        pack_atlas(tiles)
+        pack_native_atlas(tiles)
     }
 
     pub fn block_atlas(&mut self) -> Result<BlockAtlas> {
@@ -952,6 +976,7 @@ impl VersionJar {
 }
 
 pub const SUN_TEXTURE: &str = "assets/minecraft/textures/environment/sun.png";
+pub const END_SKY_TEXTURE: &str = "assets/minecraft/textures/environment/end_sky.png";
 pub const MOON_PHASES_TEXTURE: &str = "assets/minecraft/textures/environment/moon_phases.png";
 pub const RAIN_TEXTURE: &str = "assets/minecraft/textures/environment/rain.png";
 pub const SNOW_TEXTURE: &str = "assets/minecraft/textures/environment/snow.png";
@@ -962,6 +987,10 @@ impl VersionJar {
         let sun = self.usable_image(SUN_TEXTURE, Some)?;
         let moon = self.usable_image(MOON_PHASES_TEXTURE, Some)?;
         Ok((sun, moon))
+    }
+
+    pub fn end_sky_texture(&mut self) -> Result<Image> {
+        decode_png(&self.read(END_SKY_TEXTURE)?)
     }
 
     pub fn weather_textures(&mut self) -> Result<(Image, Image)> {

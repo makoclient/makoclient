@@ -4,13 +4,14 @@ use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use crate::deferred::Deferred;
-use crate::entities::GLINT_TEXELS_PER_TILE;
 use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot, slot_binding};
 use crate::quad_indices::{QUAD_WINDING, QuadIndices};
 use crate::queue_gate::GatedQueue;
 
 const ATLAS_SIZE: u32 = 1024;
+mod glint;
+
 const GUI_WIDTH: u32 = mako_assets::GUI_ATLAS_SIZE;
 const GUI_HEIGHT: u32 = mako_assets::GUI_ATLAS_HEIGHT;
 /// Rows `set_gui` copies, as (first row, count). The glyph and skull rows between them are
@@ -836,42 +837,6 @@ impl Ui {
         }
     }
 
-    /// The 1.8.9 glint over a flat item: it shows where either of `masks` does and follows
-    /// `place`, all three in atlas texels.
-    pub fn glint_sprite(
-        &mut self,
-        x: f32,
-        y: f32,
-        w: f32,
-        h: f32,
-        masks: [[f32; 4]; 2],
-        place: [f32; 4],
-    ) {
-        if w <= 0.0 || h <= 0.0 {
-            return;
-        }
-        let s = self.scale;
-        let [gw, gh] = [GUI_WIDTH as f32, GUI_HEIGHT as f32];
-        let corner = |[u, v, width, height]: [f32; 4], right: f32, down: f32| {
-            [u + right * width, v + down * height]
-        };
-        for (right, down) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
-            let [first, second] = masks.map(|mask| {
-                let [u, v] = corner(mask, right, down);
-                [u / gw, v / gh]
-            });
-            self.vertices.push(UiVertex {
-                pos: [(x + right * w) * s, (y + down * h) * s],
-                uv: first,
-                color: self.glint_tint,
-                local: corner(place, right, down).map(|c| c / GLINT_TEXELS_PER_TILE),
-                half: second,
-                shape: [0.0, 6.0],
-                clip: self.clip,
-            });
-        }
-    }
-
     /// The glint over a 1.21.11 icon-sheet item: the icon's alpha masks it, and `strength` (the
     /// Glint Strength option scales the glint picture ([`Self::set_item_glint`]).
     pub fn glint_icon(&mut self, x: f32, y: f32, w: f32, h: f32, slot: u16) {
@@ -902,24 +867,6 @@ impl Ui {
                 local: clock.item_uv([lx / w * 16.0, ly / h * 16.0]),
                 half: [0.0, 0.0],
                 shape: [0.0, 6.3],
-                clip: self.clip,
-            });
-        }
-    }
-
-    pub fn glint_quad(&mut self, x: f32, y: f32, pos: &[[f32; 2]; 4], uv: &[[f32; 2]; 4]) {
-        let s = self.scale;
-        let gw = GUI_WIDTH as f32;
-        let gh = GUI_HEIGHT as f32;
-        for (p, t) in pos.iter().zip(uv) {
-            let uv = [t[0] / gw, t[1] / gh];
-            self.vertices.push(UiVertex {
-                pos: [(x + p[0]) * s, (y + p[1]) * s],
-                uv,
-                color: self.glint_tint,
-                local: t.map(|c| c / GLINT_TEXELS_PER_TILE),
-                half: uv,
-                shape: [0.0, 6.0],
                 clip: self.clip,
             });
         }
@@ -2349,22 +2296,6 @@ mod tests {
     }
 
     #[test]
-    fn glint_quads_carry_their_place_in_the_atlas_and_the_glint_shape() {
-        let mut ui = Ui::new();
-        ui.begin(100, 100, 2.0);
-        let mask = [0.0, 0.0, 16.0, 16.0];
-        ui.glint_sprite(3.0, 4.0, 16.0, 16.0, [mask; 2], [32.0, 64.0, 16.0, 16.0]);
-        assert_eq!(ui.index_count(), 6);
-        assert!(ui.vertices.iter().all(|v| v.shape == [0.0, 6.0]));
-        assert_eq!(ui.vertices[0].local, [0.5, 1.0]);
-        assert_eq!(ui.vertices[2].local, [0.75, 1.25]);
-        assert_eq!(ui.vertices[2].pos, [38.0, 40.0]);
-        let shader = include_str!("ui.wgsl");
-        assert!(shader.contains("rotate(v.local, -50.0) + vec2<f32>(t / 3.0, 0.0)"));
-        assert!(shader.contains("rotate(v.local, 10.0) + vec2<f32>(-t / 4.873, 0.0)"));
-    }
-
-    #[test]
     fn an_icon_glint_is_one_quad_masked_by_the_icon_and_scaled_by_the_strength() {
         let mut ui = Ui::new();
         ui.begin(100, 100, 2.0);
@@ -2388,26 +2319,12 @@ mod tests {
     }
 
     #[test]
-    fn glint_tint_colours_glint_quads_and_rejects_bad_values() {
-        let mut ui = Ui::new();
-        ui.begin(100, 100, 1.0);
-        ui.glint_sprite(0.0, 0.0, 4.0, 4.0, [[0.0; 4]; 2], [0.0; 4]);
-        assert!(ui.vertices.iter().all(|v| v.color == [0.5, 0.25, 0.8, 1.0]));
-        ui.begin(100, 100, 1.0);
-        ui.set_glint_tint([0.1, 0.9, 0.3]);
-        ui.glint_sprite(0.0, 0.0, 4.0, 4.0, [[0.0; 4]; 2], [0.0; 4]);
-        assert!(ui.vertices.iter().all(|v| v.color == [0.1, 0.9, 0.3, 1.0]));
-        ui.set_glint_tint([f32::INFINITY, 0.0, 0.0]);
-        assert_eq!(ui.glint_tint, [0.5, 0.25, 0.8, 1.0]);
-    }
-
-    #[test]
     fn scaling_moves_vertices_around_the_centre_only_after_the_mark() {
         let mut ui = Ui::new();
         ui.begin(100, 100, 1.0);
-        ui.glint_sprite(0.0, 0.0, 10.0, 10.0, [[0.0; 4]; 2], [0.0; 4]);
+        ui.sprite(0.0, 0.0, 10.0, 10.0, [0.0; 4], [1.0; 4]);
         let mark = ui.vertex_count();
-        ui.glint_sprite(0.0, 0.0, 10.0, 10.0, [[0.0; 4]; 2], [0.0; 4]);
+        ui.sprite(0.0, 0.0, 10.0, 10.0, [0.0; 4], [1.0; 4]);
         ui.scale_since(mark, (5.0, 5.0), (0.5, 2.0));
         assert_eq!(ui.vertices[2].pos, [10.0, 10.0]);
         assert_eq!(ui.vertices[4].pos, [2.5, -5.0]);

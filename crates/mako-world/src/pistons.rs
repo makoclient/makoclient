@@ -5,7 +5,8 @@ pub const STICKY_PISTON: u16 = 29;
 pub const PISTON_HEAD: u16 = 34;
 pub const PISTON_EXTENSION: u16 = 36;
 pub const PUSH_LIMIT: usize = 12;
-pub const MOVE_TICKS: u8 = 2;
+/// The client waits for a tick, moves by half a block in each of the next two and then puts the block down.
+pub const MOVE_TICKS: u8 = 3;
 const MAX_MOVING: usize = 1024;
 const STICKY_HEAD: u8 = 8;
 const EXTENDED: u8 = 8;
@@ -101,7 +102,17 @@ pub struct MovingBlock {
 
 impl MovingBlock {
     pub fn progress(&self, partial: f32) -> f32 {
-        ((f32::from(self.age) + partial) / f32::from(MOVE_TICKS)).clamp(0.0, 1.0)
+        if self.age == 0 {
+            return 0.0;
+        }
+        ((f32::from(self.age - 1) + partial) / f32::from(MOVE_TICKS - 1)).clamp(0.0, 1.0)
+    }
+
+    /// Whether a piston head is less than half a block away from its piston.
+    pub fn near_piston(&self, partial: f32) -> bool {
+        let out = step(self.from, usize::from(self.state.meta() & 7).min(5)) == self.to;
+        let progress = self.progress(partial);
+        if out { progress < 0.5 } else { progress >= 0.5 }
     }
 
     pub fn position(&self, partial: f32) -> [f32; 3] {
@@ -331,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn extending_slides_the_line_one_block_over_two_ticks() {
+    fn extending_slides_the_line_one_block_after_a_tick() {
         let mut world = world();
         piston(&mut world, PISTON, &[STONE, STONE]);
         let mut dirty = Vec::new();
@@ -348,6 +359,7 @@ mod tests {
             .collect();
         assert_eq!(slide, [[1.0, Y as f32, 0.0], [2.0, Y as f32, 0.0]]);
         world.tick_moving(&mut dirty);
+        world.tick_moving(&mut dirty);
         let half: Vec<_> = world
             .moving
             .iter()
@@ -355,8 +367,8 @@ mod tests {
             .map(|m| m.position(0.0)[0])
             .collect();
         assert_eq!(half, [1.5, 2.5]);
-        let quarter = world.moving.iter().next().unwrap().position(0.5)[0];
-        assert!(quarter > 1.0 && quarter < 2.0);
+        let later = world.moving.iter().next().unwrap().position(0.5)[0];
+        assert_eq!(later, 1.75);
         world.tick_moving(&mut dirty);
         assert!(world.moving.is_empty());
         assert_eq!(world.block(1, Y, 0), BlockState::new(PISTON_HEAD, 5));

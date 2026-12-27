@@ -5,18 +5,27 @@ const MINECART_STEPS: u8 = 5;
 const BOAT_STEPS: u8 = 8;
 const OBJECT_BOAT: u8 = 1;
 const OBJECT_MINECART: u8 = 10;
-const TELEPORT_LIFT: f64 = 0.015625;
 const TELEPORT_KEEP_XZ: f64 = 0.03125;
 const TELEPORT_KEEP_Y: f64 = 0.015625;
 const VELOCITY_SCALE: f64 = 8000.0;
 const BOAT_GROUND_DRAG: f64 = 0.5;
 const BOAT_DRAG: f64 = 0.99;
+const LIVING_DRAG: f64 = 0.98;
+const LIVING_STOP: f64 = 0.005;
+const GHAST_DRAG: f64 = 0.91_f32 as f64;
+const GHAST_GROUND_DRAG: f64 = (0.6_f32 * 0.91) as f64;
+const GHAST: u8 = 56;
+const SQUID: u8 = 94;
 const DRIVEN_STEPS: u8 = 3;
 const DRIVEN_IGNORE_SQ: f64 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Smoothed {
     pub pos: [f64; 3],
+    /// Position, yaw and pitch at the start of the tick.
+    pub before: ([f64; 3], [f32; 2]),
+    /// Where the entity went by itself, before its vehicle took it along.
+    pub walked: [f64; 3],
     pub yaw: f32,
     pub pitch: f32,
     target: [f64; 3],
@@ -35,6 +44,8 @@ impl Smoothed {
         let pitch = angle_degrees(pitch);
         Self {
             pos: [x, y, z],
+            before: ([x, y, z], [yaw, pitch]),
+            walked: [x, y, z],
             yaw,
             pitch,
             target: [x, y, z],
@@ -45,6 +56,21 @@ impl Smoothed {
             motion: [0.0; 3],
             driven: false,
         }
+    }
+}
+
+impl Smoothed {
+    /// A boat that carries somebody goes where it is told at once, and stops there.
+    fn jump(&mut self, to: [f64; 3], [yaw, pitch]: [f32; 2]) {
+        self.pos = to;
+        self.target = to;
+        self.yaw = yaw;
+        self.target_yaw = f64::from(yaw);
+        self.pitch = pitch;
+        self.target_pitch = f64::from(pitch);
+        self.steps = 0;
+        self.velocity = [0.0; 3];
+        self.motion = [0.0; 3];
     }
 }
 
@@ -105,15 +131,7 @@ impl Entity {
         let target_pitch = look.map_or(f64::from(s.pitch), |l| f64::from(angle_degrees(l[1])));
         if s.driven {
             if teleport {
-                s.pos = target;
-                s.target = target;
-                s.yaw = target_yaw as f32;
-                s.target_yaw = target_yaw;
-                s.pitch = target_pitch as f32;
-                s.target_pitch = target_pitch;
-                s.steps = 0;
-                s.velocity = [0.0; 3];
-                s.motion = [0.0; 3];
+                s.jump(target, [target_yaw as f32, target_pitch as f32]);
                 return;
             }
             let d = [0, 1, 2].map(|i| target[i] - s.pos[i]);
@@ -160,14 +178,19 @@ impl Entity {
         self.server_update([x, y, z], look, false);
     }
 
-    pub(crate) fn server_teleport(&mut self, look: [i8; 2]) {
+    pub(crate) fn server_teleport(&mut self, look: [i8; 2], ridden: bool) {
         let (x, y, z) = self.pos.to_blocks();
-        let target = [x, y + TELEPORT_LIFT, z];
+        let target = [x, y, z];
         let current = self.smooth.pos;
         let close = (current[0] - target[0]).abs() < TELEPORT_KEEP_XZ
             && (current[1] - target[1]).abs() < TELEPORT_KEEP_Y
             && (current[2] - target[2]).abs() < TELEPORT_KEEP_XZ;
-        self.server_update(if close { current } else { target }, Some(look), true);
+        let target = if close { current } else { target };
+        if ridden && is_boat(self.kind) {
+            self.smooth.jump(target, look.map(angle_degrees));
+        } else {
+            self.server_update(target, Some(look), true);
+        }
     }
 
     pub fn lift_smoothed(&mut self, dy: f64) {
@@ -181,12 +204,56 @@ impl Entity {
         self.smooth.motion = v;
     }
 
+    /// Puts the entity somewhere without a glide.
+    pub(crate) fn place(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        let s = &mut self.smooth;
+        s.before = (s.pos, [s.yaw, s.pitch]);
+        s.pos = pos;
+        s.walked = pos;
+        s.yaw = yaw;
+        s.pitch = pitch;
+        s.steps = 0;
+    }
+
     pub(crate) fn tick_smoothing(&mut self) {
+        let s = &mut self.smooth;
+        s.before = (s.pos, [s.yaw, s.pitch]);
+        self.glide();
+        self.smooth.walked = self.smooth.pos;
+    }
+
+    /// Living things lose their speed on the client too, but only these two move by it.
+    fn drift(&mut self, gliding: bool) {
+        let s = &mut self.smooth;
+        if self.vehicle.is_some() {
+            s.motion = [0.0; 3];
+            return;
+        }
+        let drag = if gliding { 1.0 } else { LIVING_DRAG };
+        s.motion = s.motion.map(|m| {
+            let m = m * drag;
+            if m.abs() < LIVING_STOP { 0.0 } else { m }
+        });
+        let slows = match self.kind {
+            EntityKind::Mob { kind: SQUID } => 1.0,
+            EntityKind::Mob { kind: GHAST } if self.on_ground => GHAST_GROUND_DRAG,
+            EntityKind::Mob { kind: GHAST } => GHAST_DRAG,
+            _ => return,
+        };
+        for (p, m) in s.pos.iter_mut().zip(&mut s.motion) {
+            *p += *m;
+            *m *= slows;
+        }
+        self.on_ground = false;
+    }
+
+    fn glide(&mut self) {
         let s = &mut self.smooth;
         if s.driven {
             return;
         }
-        if s.steps > 0 {
+        let gliding = s.steps > 0;
+        if gliding {
             let n = f64::from(s.steps);
             for (p, t) in s.pos.iter_mut().zip(s.target) {
                 *p += (t - *p) / n;
@@ -203,6 +270,9 @@ impl Entity {
                 s.motion = s.motion.map(|m| m * BOAT_GROUND_DRAG);
             }
             s.motion = s.motion.map(|m| m * BOAT_DRAG);
+        }
+        if matches!(self.kind, EntityKind::Mob { .. }) {
+            self.drift(gliding);
         }
     }
 }
@@ -260,24 +330,24 @@ mod tests {
     }
 
     #[test]
-    fn teleports_lift_by_one_sixty_fourth_unless_already_close() {
+    fn teleports_end_exactly_where_they_say() {
         let mut entities = Entities::default();
         spawn(&mut entities, EntityKind::Mob { kind: 54 });
         entities.teleport(1, FixedPos { x: 0, y: 64, z: 0 }, 0, 0, true);
         for _ in 0..3 {
             entities.tick_smoothing();
         }
-        assert_eq!(at(&entities).1, 2.015625);
+        assert_eq!(at(&entities).1, 2.0);
         entities.teleport(1, FixedPos { x: 0, y: 64, z: 0 }, 0, 0, true);
         for _ in 0..3 {
             entities.tick_smoothing();
         }
-        assert_eq!(at(&entities).1, 2.015625);
+        assert_eq!(at(&entities).1, 2.0);
         entities.teleport(1, FixedPos { x: 0, y: 0, z: 0 }, 0, 0, true);
         for _ in 0..3 {
             entities.tick_smoothing();
         }
-        assert_eq!(at(&entities).1, 0.015625);
+        assert_eq!(at(&entities).1, 0.0);
     }
 
     #[test]
@@ -328,7 +398,7 @@ mod tests {
         assert_eq!(at(&entities), (0.0, 0.0, 0.0));
         assert_eq!(entities.get(1).unwrap().smooth.motion, [0.1, 0.0, 0.0]);
         entities.teleport(1, FixedPos { x: 64, y: 0, z: 0 }, 0, 0, false);
-        assert_eq!(at(&entities), (2.0, 0.015625, 0.0));
+        assert_eq!(at(&entities), (2.0, 0.0, 0.0));
         assert_eq!(entities.get(1).unwrap().smooth.motion, [0.0; 3]);
         entities.set_driven(None);
         entities.set_velocity(1, [800, 0, 0]);

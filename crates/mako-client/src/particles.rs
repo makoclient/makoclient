@@ -3,9 +3,13 @@ use std::sync::Arc;
 
 use mako_mods::HitParticles;
 use mako_particles::firework;
+use mako_particles::living::{self, Body};
+use mako_particles::noises::Noise;
 use mako_particles::spawn::{BLOCK_CRACK, BLOCK_DUST, ITEM_CRACK, SLIME, SNOWBALL};
+use mako_particles::spawns::Spawn;
+use mako_particles::world_events;
 use mako_particles::{BlockTexture, ParticleSystem, Setting, Sprite};
-use mako_physics::Player;
+use mako_physics::{JavaRandom, Player};
 use mako_protocol::play::particle::Particle as ParticlePacket;
 use mako_render::BlockTiles;
 use mako_render::biome_colors::{self, Kind};
@@ -14,7 +18,12 @@ use mako_world::inventory::Effects;
 use mako_world::model_state;
 use mako_world::{BlockState, EntityKind, SLOT_HELD, World, mob_size, object_size};
 
-use crate::items::{ItemIcons, ParticleIcon};
+use crate::ambient::rains_on;
+use crate::animation::Animator;
+use crate::debug_screen::hitbox_size;
+use crate::entity_particles::{self, touches_water};
+use crate::fed::Fed;
+use crate::items::{ItemIcons, ParticleIcon, potion_color};
 
 const ANIMATION_CRITICAL: u8 = 4;
 const ANIMATION_MAGIC_CRITICAL: u8 = 5;
@@ -76,14 +85,14 @@ const META_POTION_AMBIENT: usize = 8;
 const FLAG_INVISIBLE: u8 = 0x20;
 const PLAYER_WIDTH: f32 = 0.6;
 const PLAYER_EYE: f64 = 1.62;
-const VELOCITY_SCALE: f64 = 8000.0;
-const WATER_PROBE: f64 = 0.4;
 const PLAYER_HEIGHT: f32 = 1.8;
 const SNEAK_EYE_DROP: f64 = 0.08;
 const FLAG_SNEAKING: u8 = 0x02;
 const ITEM_SNOWBALL: u16 = 332;
 const ITEM_SLIME_BALL: u16 = 341;
 const ITEM_EGG: u16 = 344;
+const ITEM_POTION: u16 = 373;
+const ITEM_EYE_OF_ENDER: u16 = 381;
 const OBJECT_EGG: u8 = 62;
 const EAT_CRACKS: usize = 5;
 const EAT_TICKS: i32 = 25;
@@ -161,6 +170,11 @@ pub struct Particles {
     eating: HashMap<i32, Eating>,
     cues: Vec<FireworkCue>,
     delayed: Vec<(u32, FireworkCue)>,
+    rng: JavaRandom,
+    /// Not shown yet.
+    spawns: Vec<Spawn>,
+    noises: Vec<Noise>,
+    fed: Fed,
 }
 
 fn block_tint(world: &World, at: [i32; 3], state: BlockState) -> [f32; 3] {
@@ -169,6 +183,7 @@ fn block_tint(world: &World, at: [i32; 3], state: BlockState) -> [f32; 3] {
         tint::NONE => model_state::model_tint(state.id()),
         slot => slot,
     };
+    let slot = tint::blended(slot);
     let kind = match slot {
         tint::GRASS => Some(Kind::Grass),
         tint::FOLIAGE => Some(Kind::Foliage),
@@ -245,15 +260,6 @@ fn packet_sprite(
     }
 }
 
-fn water_at(world: &World, x: f64, y: f64, z: f64) -> bool {
-    matches!(
-        world
-            .block(x.floor() as i32, y.floor() as i32, z.floor() as i32)
-            .id(),
-        8 | 9
-    )
-}
-
 #[derive(Clone, Copy)]
 struct CriticalHit {
     entity: i32,
@@ -302,6 +308,17 @@ fn entity_dimensions(kind: EntityKind) -> (f32, f32) {
     size.map_or((0.6, 1.8), |size| (size.width, size.height))
 }
 
+/// Boats, minecarts and armor stands. Whatever else moves is in `projectiles.rs`.
+fn floats(kind: EntityKind) -> bool {
+    matches!(
+        kind,
+        EntityKind::Object {
+            kind: 1 | 10 | 78,
+            ..
+        }
+    )
+}
+
 pub fn state_from_data(data: i32) -> BlockState {
     BlockState::new((data & 0xfff) as u16, ((data >> 12) & 0xf) as u8)
 }
@@ -321,6 +338,10 @@ impl Particles {
             eating: HashMap::new(),
             cues: Vec::new(),
             delayed: Vec::new(),
+            rng: JavaRandom::new(0x4d41_4b4f),
+            spawns: Vec::new(),
+            noises: Vec::new(),
+            fed: Fed::default(),
         }
     }
 
@@ -433,52 +454,161 @@ impl Particles {
     }
 
     pub fn entity_effects(&mut self, world: &World, player: &Player) {
-        let own_wet = player.in_water;
-        if self.own_wet == Some(false) && own_wet {
-            mako_particles::water_entry(
-                &mut self.system,
-                [player.x, player.y, player.z],
-                player.bb.min_y,
-                PLAYER_WIDTH,
-                [player.motion_x, player.motion_y, player.motion_z],
-            );
+        let own_body = Body {
+            pos: [player.x, player.y, player.z],
+            motion: [player.motion_x, player.motion_y, player.motion_z],
+            width: PLAYER_WIDTH,
+            height: PLAYER_HEIGHT,
+            ..Body::default()
+        };
+        if self.own_wet.replace(player.in_water) == Some(false) && player.in_water {
+            living::splash(&own_body, &mut self.rng, &mut self.spawns);
         }
-        self.own_wet = Some(own_wet);
         let own = self.own_potion;
         if own.colour > 0 {
-            self.swirl(
-                [player.x, player.y, player.z],
-                (PLAYER_WIDTH, PLAYER_HEIGHT),
-                own.colour,
-                own.ambient,
-                own.invisible,
-            );
+            let size = (PLAYER_WIDTH, PLAYER_HEIGHT);
+            self.swirl(own_body.pos, size, own.colour, own.ambient, own.invisible);
         }
-        let eye = [player.x, player.y + PLAYER_EYE, player.z];
-        self.other_eating(world, eye);
+        self.other_eating(world, [player.x, player.y + PLAYER_EYE, player.z]);
         self.wet.retain(|id, _| world.entities.get(*id).is_some());
         for (&id, entity) in world.entities.iter() {
-            if !matches!(
+            let living = matches!(
                 entity.kind,
                 EntityKind::Player { .. } | EntityKind::Mob { .. }
-            ) {
+            );
+            let pos = entity.smooth.pos;
+            if !(living || floats(entity.kind))
+                || !ParticleSystem::in_range(own_body.pos, pos, false)
+            {
+                self.wet.remove(&id);
                 continue;
             }
-            let (x, y, z) = entity.pos.to_blocks();
-            let size = entity_dimensions(entity.kind);
-            let wet = water_at(world, x, y + WATER_PROBE, z);
+            let size = hitbox_size(entity);
+            let wet = touches_water(world, pos, size);
             if self.wet.insert(id, wet) == Some(false) && wet {
-                let motion = entity.velocity.map(|v| f64::from(v) / VELOCITY_SCALE);
-                mako_particles::water_entry(&mut self.system, [x, y, z], y, size.0, motion);
+                let body = Body {
+                    pos,
+                    motion: entity.smooth.motion,
+                    width: size.0,
+                    height: size.1,
+                    ..Body::default()
+                };
+                living::splash(&body, &mut self.rng, &mut self.spawns);
             }
             let colour = entity.meta_int(META_POTION_COLOUR);
-            if colour <= 0 || !ParticleSystem::in_range(eye, [x, y, z], false) {
+            if !living || colour <= 0 {
                 continue;
             }
             let ambient = entity.meta_int(META_POTION_AMBIENT) & 0xff != 0;
             let invisible = entity.flags & FLAG_INVISIBLE != 0;
-            self.swirl([x, y, z], size, colour, ambient, invisible);
+            self.swirl(pos, size, colour, ambient, invisible);
         }
+        self.show_spawns(world, own_body.pos);
+    }
+
+    /// What the blocks around the player give off.
+    pub fn block_effects(&mut self, world: &World, feet: [f64; 3], rain: f32, barriers: bool) {
+        let cell = feet.map(|v| v.floor() as i32);
+        let rained_on = |at| rains_on(world, rain, at);
+        let (rng, out) = (&mut self.rng, &mut self.spawns);
+        mako_particles::display::ambient(
+            world,
+            cell,
+            barriers,
+            &rained_on,
+            rng,
+            out,
+            &mut self.noises,
+        );
+        self.show_spawns(world, feet);
+    }
+
+    pub fn spawner_effects(&mut self, at: [i32; 3]) {
+        living::spawner_flame(at, &mut self.rng, &mut self.spawns);
+    }
+
+    /// What mobs and vehicles give off.
+    pub fn mob_effects(&mut self, world: &World, animator: &Animator, viewer: [f64; 3]) {
+        let (rng, out) = (&mut self.rng, &mut self.spawns);
+        let given = (out, &mut self.noises);
+        entity_particles::tick(world, animator, &mut self.fed, viewer, rng, given);
+        self.show_spawns(world, viewer);
+    }
+
+    pub fn puff(&mut self, at: [f64; 3]) {
+        self.spawns
+            .push(Spawn::still(mako_particles::spawn::EXPLOSION_LARGE, at));
+    }
+
+    /// The sounds of what gave off particles.
+    pub fn drain_noises(&mut self) -> std::vec::Drain<'_, Noise> {
+        self.noises.drain(..)
+    }
+
+    pub fn feed(&mut self, world: &World, id: i32, item: u16) {
+        if let Some(animal) = world.entities.get(id) {
+            self.fed.feed(id, animal, item);
+        }
+    }
+
+    pub fn add(&mut self, spawns: impl Iterator<Item = Spawn>) {
+        self.spawns.extend(spawns);
+    }
+
+    fn show_spawns(&mut self, world: &World, viewer: [f64; 3]) {
+        let mut spawns = std::mem::take(&mut self.spawns);
+        let (tiles, items) = (self.tiles.as_ref(), &self.items);
+        self.system.show(viewer, &spawns, |one| {
+            let block = one.block.map_or(0, |state| {
+                i32::from(state.id()) | i32::from(state.meta()) << 12
+            });
+            let at = one.pos.map(|v| v as f32);
+            packet_sprite(tiles, items, world, at, one.id, [block, 0])
+        });
+        spawns.clear();
+        self.spawns = spawns;
+    }
+
+    fn show_shards(&mut self, viewer: [f64; 3], pos: [f64; 3], item: u16, damage: i16) {
+        let mut shards = Vec::new();
+        world_events::shards(pos, &mut self.rng, &mut shards);
+        let sprite = self.item_sprite(item, damage);
+        self.system.show(viewer, &shards, |_| sprite);
+    }
+
+    fn world_effect(&mut self, world: &World, viewer: [f64; 3], id: i32, at: [i32; 3], data: i32) {
+        let corner = at.map(f64::from);
+        let (rng, out) = (&mut self.rng, &mut self.spawns);
+        match id {
+            2000 => world_events::dispenser_smoke(at, data, rng, out),
+            2001 => {
+                let texture = self.block_texture(world, at, state_from_data(data));
+                mako_particles::break_block(&mut self.system, at, texture);
+            }
+            2002 => {
+                let damage = data as i16;
+                self.show_shards(viewer, corner, ITEM_POTION, damage);
+                let [_, r, g, b] = potion_color(damage).to_be_bytes();
+                let colour = [r, g, b].map(|c| f32::from(c) / 255.0);
+                let instant = matches!(damage & 15, 5 | 12);
+                let swirls = world_events::potion_swirls(at, instant, &mut self.rng);
+                self.system.potion_cloud(viewer, &swirls, colour);
+            }
+            2003 => {
+                world_events::eye_ring(at, out);
+                let [x, y, z] = corner;
+                self.show_shards(viewer, [x + 0.5, y, z + 0.5], ITEM_EYE_OF_ENDER, 0);
+            }
+            2004 => world_events::spawner_burst(at, rng, out),
+            2005 => {
+                if let Some(shape) = mako_physics::outline_box(world, at, &mut Vec::new()) {
+                    let tall = shape.max_y - corner[1];
+                    world_events::growth(at, data, tall, rng, out);
+                }
+            }
+            _ => {}
+        }
+        self.show_spawns(world, viewer);
     }
 
     pub fn set_tiles(&mut self, tiles: BlockTiles) {
@@ -503,6 +633,9 @@ impl Particles {
         self.own_potion = OwnPotion::default();
         self.cues.clear();
         self.delayed.clear();
+        self.spawns.clear();
+        self.noises.clear();
+        self.fed.clear();
     }
 
     pub fn drain_cues(&mut self) -> std::vec::Drain<'_, FireworkCue> {
@@ -715,17 +848,18 @@ impl Particles {
                     });
                 }
                 ParticleEvent::World { id, position, data } => {
-                    let texture = match *id {
-                        2001 => self.block_texture(world, *position, state_from_data(*data)),
-                        _ => None,
-                    };
-                    mako_particles::world_effect(&mut self.system, *id, *position, *data, texture);
+                    self.world_effect(world, eye, *id, *position, *data);
                 }
                 ParticleEvent::Explosion {
                     center,
                     radius,
                     blocks,
-                } => mako_particles::explosion(&mut self.system, *center, *radius, blocks),
+                } => {
+                    let centre = center.map(f64::from);
+                    let (rng, out) = (&mut self.rng, &mut self.spawns);
+                    world_events::explosion(centre, *radius, blocks, rng, out);
+                    self.show_spawns(world, eye);
+                }
                 ParticleEvent::Status { entity, status } => {
                     if let Some(entity) = world.entities.get(*entity) {
                         let (x, y, z) = entity.pos.to_blocks();

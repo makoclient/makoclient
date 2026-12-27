@@ -30,6 +30,11 @@ loom {
 				vmArg "-Dmako.cinematic.input=${project.cinematicInput}"
 				vmArg "-Dmako.cinematic.output=${project.cinematicOutput}"
 				runDir "run-cinematic"
+			} else if (project.hasProperty("meshOut")) {
+				vmArg "-Dmako.mesh.out=${project.meshOut}"
+				vmArg "-Dmako.mesh.only=${project.findProperty('meshOnly') ?: ''}"
+				vmArg "-Xmx3G"
+				programArgs "--width", "854", "--height", "480"
 			} else if (project.hasProperty("particlePort")) {
 				vmArg "-Dmako.particles.out=${project.particleOut}"
 				vmArg "-Dmako.particles.sample=${project.findProperty('particleSample') ?: '0'}"

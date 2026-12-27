@@ -4,7 +4,6 @@ use crate::player::{Effects, MovePacket, Player, TickOutput};
 use crate::rules::Ruleset;
 
 const PASSENGER_OFFSET: f64 = -0.35;
-const DROPPED_ITEM_SEAT: f64 = 0.25 * 0.75;
 const JUMP_COOLDOWN: i32 = -10;
 const JUMP_RAMP_TICKS: i32 = 10;
 const JUMP_RAMP_STEP: f32 = 0.1;
@@ -59,21 +58,6 @@ pub struct Steer {
     pub forward: f32,
     pub jump: bool,
     pub sneak: bool,
-}
-
-pub fn mounted_offset(object_kind: Option<u8>, mob_kind: Option<u8>) -> f64 {
-    match (object_kind, mob_kind) {
-        (Some(1), _) => -0.3,
-        (Some(10), _) => 0.0,
-        // A dropped item (0.25 tall) seats its rider at 0.75 of its height like any entity without
-        // a seat of its own, fitted to AstralMC's join check: the real client stands the rider
-        // 0.1625 below the item (0.1875 - 0.35, the passenger offset).
-        (Some(2), _) => DROPPED_ITEM_SEAT,
-        (_, Some(kind)) => {
-            mako_world::mob_size(kind).map_or(0.0, |size| f64::from(size.height) * 0.75)
-        }
-        _ => 0.0,
-    }
 }
 
 impl<R: Ruleset> Player<R> {

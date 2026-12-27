@@ -132,16 +132,16 @@ impl BannerSpec {
 }
 
 fn paint_layer(out: &mut [u8], cloth: &[u8], mask: &[u8], dye: [f32; 3]) {
-    let weight = f32::from(mask[0]) / 255.0 * f32::from(mask[3]) / 255.0;
-    if weight <= 0.0 {
+    if mask[3] == 0 {
         return;
     }
+    let weight = f32::from(mask[0]) / 255.0;
     for c in 0..3 {
-        let painted = f32::from(cloth[c]) * dye[c];
+        let painted = (f32::from(cloth[c]) * dye[c]).floor();
         let blended = f32::from(out[c]) * (1.0 - weight) + painted * weight;
         out[c] = blended.round().clamp(0.0, 255.0) as u8;
     }
-    out[3] = out[3].max(mask[3]);
+    out[3] = out[3].max(mask[0]);
 }
 
 #[derive(Debug, Default)]

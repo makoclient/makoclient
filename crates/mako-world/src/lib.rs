@@ -19,9 +19,11 @@ pub mod model_state;
 pub mod pistons;
 pub mod players;
 pub mod scoreboard;
+mod seats;
 pub mod sizes;
 pub mod smoothing;
 pub mod sound_type;
+pub mod spawner;
 pub mod tiles;
 
 pub use banner_look::{BannerLook, MAX_BANNER_LAYERS};
@@ -43,6 +45,7 @@ pub use players::{
     PlayerInfo, PlayerList, PlayerListUpdate, ProfileProperty, SkinModel, SkinTextures, SkullOwner,
 };
 pub use scoreboard::Scoreboard;
+pub use seats::mounted_offset;
 pub use sizes::{EntitySize, mob_size, object_size};
 pub use smoothing::Smoothed;
 pub use tiles::{ChestSound, Lid, Tile, TileData, TileKind, Tiles};
