@@ -1,0 +1,79 @@
+name: Play check
+
+on:
+  push:
+    branches: ['wip/1211-play-check*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: play-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  play:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ['1.21.11', '1.8.9']
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev libudev-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1 xdotool imagemagick jq
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: play-check
+      - run: cargo build --release -p mako-client --features mako-client/dev
+      - uses: actions/setup-java@v5
+        id: java8
+        with:
+          distribution: temurin
+          java-version: '8'
+      - uses: actions/setup-java@v5
+        id: java21
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Minecraft files from Mojang (read at runtime; never committed)
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          mc="$HOME/.minecraft"
+          for v in 1.8.9 "$VERSION"; do
+            MAKO_GAME_VERSION="$v" bash tools/fetch-minecraft-files.sh "$mc"
+            id="$(jq -r .assetIndex.id "$mc/versions/$v/$v.json")"
+            jq -r '.objects | to_entries[] | select(.key | test("^minecraft/(sounds/(ambient|block|damage|dig|step|random|entity|mob|gui|item)|lang/en|textures|resourcepacks|font|sounds.json)")) | .value.hash' "$mc/assets/indexes/$id.json" |
+              sort -u | while read -r h; do [ -f "$mc/assets/objects/${h:0:2}/$h" ] || echo "$h"; done |
+              xargs -r -P 16 -I{} bash -c 'h={}; curl -fsSL --retry 3 --create-dirs "https://resources.download.minecraft.net/${h:0:2}/$h" -o "$0/assets/objects/${h:0:2}/$h"' "$mc"
+          done
+          meta="$(curl -fsSL https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r --arg v "$VERSION" '.versions[] | select(.id == $v) | .url')"
+          curl -fsSL "$meta" -o "$RUNNER_TEMP/server.json"
+          read -r url sha < <(jq -r '.downloads.server | "\(.url) \(.sha1)"' "$RUNNER_TEMP/server.json")
+          curl -fsSL "$url" -o "$RUNNER_TEMP/server-$VERSION.jar"
+          echo "$sha  $RUNNER_TEMP/server-$VERSION.jar" | sha1sum -c -
+          if [ "$VERSION" != 1.8.9 ]; then
+            work="$RUNNER_TEMP/report-work"; reports="$mc/versions/$VERSION/reports"; mkdir -p "$work" "$reports"
+            (cd "$work" && "${{ steps.java21.outputs.path }}/bin/java" -DbundlerMainClass=net.minecraft.data.Main -jar "$RUNNER_TEMP/server-$VERSION.jar" --reports --output out > generator.log 2>&1)
+            cp "$work"/out/reports/{blocks,items,registries}.json "$reports/"
+          fi
+      - name: Play
+        env:
+          VERSION: ${{ matrix.version }}
+          JAVA8: ${{ steps.java8.outputs.path }}
+          JAVA21: ${{ steps.java21.outputs.path }}
+        run: |
+          export MAKO_MINECRAFT_DIR="$HOME/.minecraft"
+          xvfb-run -a -s "-screen 0 1280x720x24" python3 tools/play-check.py . "$VERSION"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: play-${{ matrix.version }}
+          path: play-out/
+          retention-days: 7
