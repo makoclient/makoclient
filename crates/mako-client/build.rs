@@ -28,7 +28,7 @@ fn embed_windows_icon() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return Ok(());
     }
-    let icon = "../mako-launcher-slint/assets/icon.ico";
+    let icon = "assets/icon.ico";
     println!("cargo:rerun-if-changed={icon}");
     let mut resource = tauri_winres::WindowsResource::new();
     resource
