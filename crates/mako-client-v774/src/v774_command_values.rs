@@ -215,7 +215,11 @@ pub fn dialog_end(line: &str, at: usize) -> Result<usize, Fault> {
     let kind = value.get("type").and_then(Value::text);
     match kind.is_some_and(|kind| TYPES.contains(&kind.trim_start_matches("minecraft:"))) {
         true => Ok(end),
-        false => fault("argument.dialog.invalid", &[&line[at..end]], end),
+        false => fault(
+            "argument.resource_or_id.failed_to_parse",
+            &[&line[at..end]],
+            end,
+        ),
     }
 }
 

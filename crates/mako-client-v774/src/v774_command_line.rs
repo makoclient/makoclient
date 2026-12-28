@@ -381,7 +381,7 @@ fn argument_end(
                 let word = &line[from..at + length];
                 let word = &word[..word.find(' ').unwrap_or(word.len())];
                 if word.is_empty() {
-                    return fault("parsing.double.expected", &[], from);
+                    return fault("argument.pos.missing.double", &[], from);
                 }
                 if word.starts_with('^') != local {
                     return fault("argument.pos.mixed", &[], if local { at } else { from });
@@ -424,7 +424,8 @@ fn argument_end(
                 _ => {}
             }
             let values = tag.map_or_else(|| known.properties_of(name), |_| None);
-            return within(block_end(line, at + name.len(), name, values));
+            let end = block_end(line, at + name.len(), &full(name), values);
+            return within(end);
         }
         Some(14) if known.lacks("minecraft:item", id) => {
             return fault("argument.item.id.invalid", &[&id_of()], at);
@@ -464,7 +465,7 @@ fn argument_end(
             return fault("argument.gamemode.invalid", &[taken], at + length);
         }
         Some(46) if taken.starts_with('#') => {
-            return fault("argument.resource.invalid_type", &[taken], at);
+            return fault("argument.id.invalid", &[], at);
         }
         Some(55) if taken.starts_with('{') => return within(dialog_end(line, at)),
         Some(46) => {
