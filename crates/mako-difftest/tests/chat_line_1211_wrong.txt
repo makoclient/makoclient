@@ -1,2 +1,1 @@
-05_places /tp @s ~ ~ ~ ^ ^
 08_registries /particle dust{color:x}
