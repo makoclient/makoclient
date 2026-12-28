@@ -269,7 +269,7 @@ fn pairs_end(
 }
 
 /// Checks the arguments that are one word out of a fixed set.
-pub fn word_fault(parser: i32, word: &str, at: usize, lacks: &Lacks) -> Result<(), Fault> {
+pub fn word_fault(parser: i32, word: &str, at: usize) -> Result<(), Fault> {
     let end = at + word.len();
     let known = |words: &[&str]| words.contains(&word.to_lowercase().as_str());
     match parser {

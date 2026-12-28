@@ -496,9 +496,7 @@ fn argument_end(
                 return fault("argument.time.invalid_unit", &[], at + length);
             }
         }
-        Some(parser) => word_fault(parser, taken, at, &|registry, name| {
-            known.lacks(registry, name)
-        })?,
+        Some(parser) => word_fault(parser, taken, at)?,
         None => {}
     }
     Ok(at + length)
