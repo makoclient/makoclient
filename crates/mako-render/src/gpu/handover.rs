@@ -131,6 +131,16 @@ impl Renderer {
             tile_depth: _,
             upscale_pipeline: _,
             upscaler: _,
+            // The pack is a setting of the player, not of the game.
+            v774: _,
+            shader_frame: _,
+            shaders: _,
+            glsl: _,
+            shader_failure: _,
+            shader_build: _,
+            build_inline: _,
+            #[cfg(test)]
+                built_on: _,
         } = self;
         world.leave_game();
         still.forget();

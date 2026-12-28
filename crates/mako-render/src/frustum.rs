@@ -30,6 +30,15 @@ impl Frustum {
         self.planes.iter().all(|&p| reaches_into(p, min, max))
     }
 
+    /// Tests all that a box passes on its way along `sweep`.
+    pub fn intersects_swept(&self, min: Vec3, max: Vec3, sweep: Vec3) -> bool {
+        self.planes.iter().all(|p| {
+            let n = p.truncate();
+            let far = Vec3::select(n.cmpge(Vec3::ZERO), max, min);
+            n.dot(far) + n.dot(sweep).max(0.0) + p.w >= 0.0
+        })
+    }
+
     /// `None` when the box is outside, else the planes it crosses, one bit each. What lies in the
     /// box needs a test against those only.
     pub fn crossing(&self, min: Vec3, max: Vec3) -> Option<u8> {
@@ -106,6 +115,12 @@ impl OriginFrustum {
     pub fn intersects_around(&self, at: DVec3, min: Vec3, max: Vec3) -> bool {
         let at = self.rel(at);
         self.frustum.intersects_aabb(at + min, at + max)
+    }
+
+    /// As `intersects_around`, for all that the box passes on its way along `sweep`.
+    pub fn intersects_swept(&self, at: DVec3, min: Vec3, max: Vec3, sweep: Vec3) -> bool {
+        let at = self.rel(at);
+        self.frustum.intersects_swept(at + min, at + max, sweep)
     }
 
     /// Tests a box already given relative to the origin.

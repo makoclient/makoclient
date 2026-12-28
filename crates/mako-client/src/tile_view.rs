@@ -31,6 +31,8 @@ pub struct TileView {
     font: Option<(u32, bool)>,
     built_at: Option<(Instant, [f32; 3])>,
     drew_dynamic: bool,
+    /// Whether a shader pack wants normals with the meshes.
+    normals: bool,
     banners: WorldBanners,
     /// Banner pictures for the mesh under way. The mesh on the screen may still use their slots.
     staged: Vec<(SheetRect, Image)>,
@@ -47,6 +49,7 @@ impl Default for TileView {
             font: None,
             built_at: None,
             drew_dynamic: false,
+            normals: false,
             banners: WorldBanners::default(),
             staged: Vec::new(),
             books: TableBooks::default(),
@@ -159,6 +162,11 @@ impl TileView {
                 .built_at
                 .is_some_and(|(at, _)| now.duration_since(at) >= BEACON_INTERVAL);
         let changed = self.version != Some(version) || self.font != font || beacon_due;
+        // A pack that starts to run needs the mesh uploaded again, with normals.
+        if self.normals != renderer.needs_tile_normals() {
+            self.normals = !self.normals;
+            (self.version, self.built_at) = (None, None);
+        }
         if mesher.ready(now) && needs_rebuild(self.built_at, changed, now, eye) {
             let banners = &mut self.banners;
             let staged = &mut self.staged;
@@ -213,7 +221,7 @@ impl TileView {
         eye: [f32; 3],
         mobs: bool,
         skin: impl Fn(&SkullOwner) -> Option<u16>,
-        lamp: impl Fn(Vec3) -> [f32; 3],
+        lamp: impl Fn(Vec3) -> mako_render::Lamp,
     ) {
         self.push_models_in_view(mesh, world, eye, mobs, |_, _, _| true, skin, lamp);
     }
@@ -229,7 +237,7 @@ impl TileView {
         mobs: bool,
         visible: impl Fn([i32; 3], Vec3, Vec3) -> bool,
         skin: impl Fn(&SkullOwner) -> Option<u16>,
-        lamp: impl Fn(Vec3) -> [f32; 3],
+        lamp: impl Fn(Vec3) -> mako_render::Lamp,
     ) {
         let Some(mesher) = &self.mesher else {
             return;

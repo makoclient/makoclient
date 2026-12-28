@@ -32,6 +32,7 @@ enum Job {
         epoch: u64,
         snap: Box<SectionSnapshot>,
         settings: TerrainSettings,
+        block_ids: bool,
     },
     Free(Box<SectionMesh>),
     Stop,
@@ -91,6 +92,7 @@ pub struct MeshQueue {
     turns: u64,
     epoch: u64,
     settings: TerrainSettings,
+    block_generation: Option<u64>,
     jobs: Option<Sender<Job>>,
     done: Option<Mailbox>,
     stopped: Arc<AtomicBool>,
@@ -313,9 +315,11 @@ impl MeshQueue {
                                 epoch,
                                 snap,
                                 settings,
+                                block_ids,
                             }) => {
                                 let pos = snap.pos;
                                 mesher.set_settings(settings);
+                                mesher.set_block_ids(block_ids);
                                 let slot = mako_sysmem::background::slot();
                                 let mut mesh = mesher.mesh_snapshot(&snap);
                                 mesh.digest = mesh.contents();
@@ -445,6 +449,7 @@ impl MeshQueue {
                 epoch,
                 snap: Box::new(snap),
                 settings: self.settings,
+                block_ids: self.block_generation.is_some(),
             };
             if jobs.send(job).is_err() {
                 taken.push((pos, forced));
@@ -467,7 +472,12 @@ impl MeshQueue {
         budget: Duration,
     ) -> usize {
         let current = renderer.terrain_settings();
-        if meshing_part(current) != meshing_part(self.settings) {
+        // Disabling only removes an attribute: existing geometry and pending
+        // jobs are still valid. Enabling needs fresh states for every section.
+        let generation = renderer.block_generation();
+        let rebuild_blocks = generation.is_some() && generation != self.block_generation;
+        self.block_generation = generation;
+        if rebuild_blocks || meshing_part(current) != meshing_part(self.settings) {
             self.epoch = self.epoch.wrapping_add(1);
             let mut stale: Vec<SectionPos> = renderer.resident_positions().collect();
             stale.extend(self.in_flight.iter().copied());
@@ -725,6 +735,33 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         panic!("mesh queue did not drain");
+    }
+
+    #[test]
+    fn enabling_block_ids_rebuilds_resident_and_in_flight_meshes() {
+        let world = stone_square(2);
+        let mut renderer = noop_renderer();
+        let mut queue = MeshQueue::default();
+        queue.push(&[pos(0)]);
+        drain(&mut queue, &world, &mut renderer);
+        queue.push(&[pos(1)]);
+        queue.pump(&world, &mut renderer, Vec3::ZERO, Duration::ZERO);
+        assert!(queue.in_flight.contains(&pos(1)));
+        let epoch = queue.epoch;
+        renderer.set_entity_table(Some(vec![42; 64].into_boxed_slice()));
+        drain(&mut queue, &world, &mut renderer);
+        assert_ne!(queue.epoch, epoch);
+        assert!(renderer.contains_section(pos(0)));
+        assert!(renderer.contains_section(pos(1)));
+        assert!(queue.block_generation.is_some());
+        let epoch = queue.epoch;
+        renderer.set_entity_table(None);
+        renderer.set_entity_table(Some(vec![43; 64].into_boxed_slice()));
+        drain(&mut queue, &world, &mut renderer);
+        assert_ne!(queue.epoch, epoch);
+        renderer.set_entity_table(None);
+        drain(&mut queue, &world, &mut renderer);
+        assert!(queue.block_generation.is_none());
     }
 
     #[test]

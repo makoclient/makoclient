@@ -491,7 +491,13 @@ impl Painter<'_> {
             self.uv(u, v + h),
         ];
         let shade = face_shade(&corners, centre);
-        self.face(corners, uvs, shade);
+        // The pipeline culls nothing, so the winding is free to tell a shader pack which side is out.
+        let order = if outward(&corners, centre).dot(turn(&corners)) < 0.0 {
+            [0, 3, 2, 1]
+        } else {
+            [0, 1, 2, 3]
+        };
+        self.face(order.map(|i| corners[i]), order.map(|i| uvs[i]), shade);
     }
 
     fn cuboid(
@@ -546,12 +552,35 @@ impl Painter<'_> {
 /// like blocks. The direction is the one away from the box centre `centre` (world space), so it
 /// does not depend on the winding or on a mirrored matrix.
 fn face_shade(corners: &[Vec3; 4], centre: Vec3) -> f32 {
-    let mut normal = (corners[1] - corners[0]).cross(corners[3] - corners[0]);
+    entity_shade(outward(corners, centre))
+}
+
+/// The side a face turns to, by the order of its corners.
+fn turn(corners: &[Vec3; 4]) -> Vec3 {
+    (corners[1] - corners[0]).cross(corners[3] - corners[0])
+}
+
+/// The normal of a face of a box around `centre`.
+fn outward(corners: &[Vec3; 4], centre: Vec3) -> Vec3 {
+    let normal = turn(corners);
     let middle = (corners[0] + corners[2]) * 0.5;
     if normal.dot(middle - centre) < 0.0 {
-        normal = -normal;
+        -normal
+    } else {
+        normal
     }
-    entity_shade(normal)
+}
+
+/// One normal for each vertex of `vertices`, for a shader pack. The shade is 1, as some faces here
+/// have none in their color: a pack then only darkens a face further, it never brightens one wrongly.
+pub(crate) fn quad_normals(vertices: &[TileVertex]) -> Vec<[f32; 4]> {
+    let quads = vertices.as_chunks::<4>().0.iter();
+    quads
+        .flat_map(|quad| {
+            let corners = quad.map(|vertex| Vec3::from_array(vertex.position));
+            [turn(&corners).normalize_or(Vec3::Y).extend(1.0).to_array(); 4]
+        })
+        .collect()
 }
 
 fn rotation_y(degrees: f32) -> Mat4 {
@@ -1320,7 +1349,7 @@ impl TileBuilder {
                             Vec3::new(x, y + h, 0.0),
                         ]
                         .map(|corner| matrix.transform_point3(corner));
-                        out.extend(std::array::from_fn::<_, 4, _>(|index| TileVertex {
+                        out.extend([0, 3, 2, 1].map(|index: usize| TileVertex {
                             position: corners[index].to_array(),
                             uv: uvs[index],
                             color: [r, g, b, u16::MAX],
@@ -1495,11 +1524,11 @@ impl TileBuilder {
         painter.face(
             [
                 Vec3::new(x, y, z),
-                Vec3::new(x + 1.0, y, z),
-                Vec3::new(x + 1.0, y, z + 1.0),
                 Vec3::new(x, y, z + 1.0),
+                Vec3::new(x + 1.0, y, z + 1.0),
+                Vec3::new(x + 1.0, y, z),
             ],
-            uvs,
+            [uvs[0], uvs[3], uvs[2], uvs[1]],
             1.0,
         );
     }

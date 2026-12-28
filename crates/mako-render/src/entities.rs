@@ -14,7 +14,7 @@ use wgpu::util::DeviceExt;
 use crate::badge::{BADGE_ADVANCE, BADGE_RUNS, Badge};
 use crate::cosmetic_animation::Animation;
 use crate::cosmetic_model::{Attach, CosmeticModel};
-use crate::daylight::FogUniform;
+use crate::daylight::{FogUniform, Lamp};
 use crate::deferred::Deferred;
 use crate::entity_boxes::{
     BOX_LAYOUT, BOX_SIZE, BoxInstance, QUADS_PER_BOX, WORN_GLINT, box_lights,
@@ -289,6 +289,25 @@ pub(crate) struct Batch {
     cuts: Vec<Cut>,
     /// Cuts before this one take no more boxes: meshes inserted here are drawn after them.
     sealed: usize,
+}
+
+/// Only allocated for world or hand meshes drawn by a shader pack.
+#[derive(Debug, Default)]
+struct PackPaints {
+    layers: [Vec<Option<Paint>>; BODY_LAYERS],
+    /// Whether the mesh sends records when no pack draws it.
+    records: bool,
+    /// Light already in the submitted color, when different from the mesh lamp.
+    baked: Option<Lamp>,
+}
+
+/// What a shader pack gets of a quad instead of its lit color.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Paint {
+    /// Without the light and the shade of the face.
+    color: Color,
+    /// Block light and sky light, from 0 to 15.
+    light: [u8; 2],
 }
 
 impl Batch {
@@ -583,7 +602,9 @@ impl Inserted {
 pub struct EntityMesh {
     pub(crate) batches: [Batch; LAYERS],
     inserted: Inserted,
-    pub(crate) lamp: [f32; 3],
+    /// The light that the quads made from here on are multiplied with.
+    pub(crate) lamp: Lamp,
+    pack: Option<Box<PackPaints>>,
     glint_on: bool,
     glint_tint: [f32; 3],
     old_held: bool,
@@ -619,7 +640,8 @@ impl Default for EntityMesh {
         Self {
             batches: Default::default(),
             inserted: Inserted::default(),
-            lamp: [1.0; 3],
+            lamp: Lamp::FULL,
+            pack: None,
             glint_on: false,
             glint_tint: GLINT_VANILLA_TINT,
             old_held: false,
@@ -678,8 +700,12 @@ impl EntityMesh {
         }
     }
 
-    pub fn lamp_rgb(&self) -> [f32; 3] {
+    pub fn lamp(&self) -> Lamp {
         self.lamp
+    }
+
+    pub fn lamp_rgb(&self) -> [f32; 3] {
+        self.lamp.rgb
     }
 
     /// Sets the 3D skin layers of a skin slot (classic, slim); `None` for both clears them.
@@ -755,7 +781,7 @@ impl EntityMesh {
 
     /// The client lights the glint like what it lies on, before the square.
     fn glint_color(&self, strength: f32) -> [f32; 3] {
-        std::array::from_fn(|i| self.glint_tint[i] * strength * self.lamp[i])
+        std::array::from_fn(|i| self.glint_tint[i] * strength * self.lamp.rgb[i])
     }
 
     /// Static coordinates; `fs_glint` turns and scrolls them by the frame's glint clock.
@@ -792,12 +818,18 @@ impl EntityMesh {
         }
     }
 
-    pub fn set_lamp(&mut self, lamp: [f32; 3]) {
-        self.lamp = lamp;
+    pub fn set_lamp(&mut self, lamp: impl Into<Lamp>) {
+        self.lamp = lamp.into();
     }
 
     pub fn clear(&mut self) {
-        self.lamp = [1.0; 3];
+        self.lamp = Lamp::FULL;
+        if let Some(pack) = &mut self.pack {
+            pack.baked = None;
+            for layer in &mut pack.layers {
+                layer.clear();
+            }
+        }
         self.hd_capes = 0;
         self.still_capes = false;
         self.worn.clear();
@@ -878,7 +910,16 @@ impl EntityMesh {
 
     /// Empties this mesh and gives it the settings of `of`, so what is drawn here can be appended there.
     pub(crate) fn start_part(&mut self, of: &Self) {
+        // A shader pack gets the light and the plain colors of the inserted meshes too.
+        if of.pack.is_some() {
+            self.pack.get_or_insert_with(Box::default);
+        } else {
+            self.pack = None;
+        }
         self.clear();
+        if let (Some(pack), Some(of)) = (&mut self.pack, &of.pack) {
+            pack.baked = of.baked;
+        }
         self.lamp = of.lamp;
         self.glint_tint = of.glint_tint;
         self.old_held = of.old_held;
@@ -935,6 +976,31 @@ impl EntityMesh {
             .collect()
     }
 
+    /// Start a new mesh, recording unlit colors and light levels only if a pack
+    /// draws this mesh (including its shadows). `clear` preserves this setting.
+    pub fn clear_for_pack(&mut self, active: bool) {
+        // A pack needs every quad as vertices, so such a mesh sends no records.
+        if active && self.pack.is_none() {
+            let records = std::mem::replace(&mut self.box_instances, false);
+            self.held_models = HeldModels::default();
+            self.labels = LabelQuads::default();
+            self.pack = Some(Box::new(PackPaints {
+                records,
+                ..PackPaints::default()
+            }));
+        } else if !active && self.pack.take().is_some_and(|pack| pack.records) {
+            self.box_instances = true;
+            self.held_models = HeldModels::kept();
+            self.labels = LabelQuads::kept();
+        }
+        self.clear();
+    }
+
+    pub(crate) fn replace_baked(&mut self, lamp: Option<Lamp>) -> Option<Lamp> {
+        let pack = self.pack.as_mut()?;
+        std::mem::replace(&mut pack.baked, lamp)
+    }
+
     /// Adds a model cosmetic to the next player drawn; the player draw uses it once and forgets it.
     pub fn wear(&mut self, item: WornModel) {
         self.worn.push(item);
@@ -949,11 +1015,12 @@ impl EntityMesh {
     fn cosmetic_quads(&mut self, worn: &WornModel, matrices: &[Mat4; 6], light: Mat3, hurt: f32) {
         let model = &worn.model;
         let origin = cosmetic_origin(worn.texture);
-        let lamp = self.lamp;
+        let lamp = self.lamp.rgb;
         let animation = model.animation();
         let motion = animation.map_or(Mat4::IDENTITY, |a| a.motion(worn.phase, model.pivot()));
         let glow = animation.and_then(|a| a.brightness(worn.phase));
-        // The parts drawn from records; one that glows is lit in its own way.
+        // A glowing model does not take the light of the world, so shader packs get it fully lit.
+        let before = glow.map(|_| self.replace_baked(Some(Lamp::FULL))); // The parts drawn from records; one that glows is lit in its own way.
         let mut drawn = 0u8;
         if glow.is_none() {
             let pixels = Mat4::from_scale(Vec3::splat(PIXEL)) * motion;
@@ -974,18 +1041,25 @@ impl EntityMesh {
                 .transform_vector3(motion.transform_vector3(quad.normal))
                 .normalize_or_zero();
             let shade = entity_shade(light * normal);
-            let color = match glow {
+            let (color, shade) = match glow {
                 Some(glow) => {
-                    let level = glow * (GLOW_FLOOR + (1.0 - GLOW_FLOOR) * shade);
-                    [level, level, level, 1.0]
+                    let shade = GLOW_FLOOR + (1.0 - GLOW_FLOOR) * shade;
+                    let level = glow * shade;
+                    ([level, level, level, 1.0], shade)
                 }
-                None => [shade * lamp[0], shade * lamp[1], shade * lamp[2], 1.0],
+                None => {
+                    let color = [shade * lamp[0], shade * lamp[1], shade * lamp[2], 1.0];
+                    (color, shade)
+                }
             };
             let corners = quad
                 .corners
                 .map(|c| m.transform_point3(motion.transform_point3(c) * PIXEL));
             let uv = quad.uv.map(|[u, v]| sheet_uv(origin, u, v));
-            self.quad(Layer::Model, corners, uv, color, [1.0, hurt]);
+            self.shaded_quad(Layer::Model, corners, uv, (color, shade), [1.0, hurt]);
+        }
+        if let Some(before) = before {
+            self.replace_baked(before);
         }
         if let Some(glow) = glow {
             self.cosmetic_aura(model, origin, matrices, motion, glow);
@@ -1037,6 +1111,7 @@ impl EntityMesh {
         };
         let m = matrices[first.part as usize];
         let spark = model.spark();
+        let before = self.replace_baked(Some(Lamp::FULL));
         for index in 0..animation.sparkles {
             let (at, strength) = animation.sparkle(index, phase, model.bounds());
             if strength < SPARKLE_FAINTEST {
@@ -1063,6 +1138,7 @@ impl EntityMesh {
                 );
             }
         }
+        self.replace_baked(before);
     }
 
     fn worn_models(
@@ -1127,9 +1203,7 @@ impl EntityMesh {
         color: Color,
         extra: [f32; 2],
     ) {
-        if !self.labels.push(layer, &corners, &uv, color, extra) {
-            self.face(self.loose(layer), corners, uv, color, extra);
-        }
+        self.shaded_quad(layer, corners, uv, (color, 1.0), extra);
     }
 
     /// Adds a quad to exactly this layer.
@@ -1145,6 +1219,82 @@ impl EntityMesh {
             return;
         }
         self.push_quad(layer, corners, uv, color, extra);
+    }
+
+    /// A quad whose `color` has the light and `shade`, the shade of the face, in it already.
+    pub(crate) fn shaded_quad(
+        &mut self,
+        layer: Layer,
+        corners: [Vec3; 4],
+        uv: [[f32; 2]; 4],
+        (color, shade): (Color, f32),
+
+        extra: [f32; 2],
+    ) {
+        if !corners.iter().all(|c| c.is_finite()) {
+            return;
+        }
+        let exact = self.loose(layer);
+        self.paint(exact, |lamp| {
+            // Neither is ever near zero: even without any light there is a rest of it.
+            let plain = |n: usize| color[n] / (lamp.rgb[n] * shade).max(1e-4);
+            [plain(0), plain(1), plain(2), color[3]]
+        });
+        if !self.labels.push(layer, &corners, &uv, color, extra) {
+            self.push_quad(exact, corners, uv, color, extra);
+        }
+    }
+
+    /// A quad lit as the real client lights an entity face: `base` times `light`, cut, times the lamp. Shader packs
+    /// get `base` itself.
+    pub(crate) fn lit_quad(
+        &mut self,
+        layer: Layer,
+        corners: [Vec3; 4],
+        uv: [[f32; 2]; 4],
+        (base, light): (Color, f32),
+        extra: [f32; 2],
+    ) {
+        if !corners.iter().all(|c| c.is_finite()) {
+            return;
+        }
+        let (own, exact) = (self.lamp.rgb, self.loose(layer));
+        self.paint(exact, |lamp| unlit(base, own, lamp));
+        let color = lit(base, light, own);
+        if !self.labels.push(layer, &corners, &uv, color, extra) {
+            self.push_quad(exact, corners, uv, color, extra);
+        }
+    }
+
+    /// `lit_quad` for exactly this layer.
+    fn lit_face(
+        &mut self,
+        layer: Layer,
+        corners: [Vec3; 4],
+        uv: [[f32; 2]; 4],
+        (base, light): (Color, f32),
+        extra: [f32; 2],
+    ) {
+        let own = self.lamp.rgb;
+        self.paint(layer, |lamp| unlit(base, own, lamp));
+        self.face(layer, corners, uv, lit(base, light, own), extra);
+    }
+
+    /// For shader packs, what the next quad of `layer` is without its light; nothing without a pack. `unlit` gets
+    /// the light of the quad: the mesh lamp, or the one baked into its colors.
+    #[inline]
+    fn paint(&mut self, layer: Layer, unlit: impl FnOnce(Lamp) -> Color) {
+        if let Some(pack) = &mut self.pack
+            && let Some(paints) = pack.layers.get_mut(layer as usize)
+        {
+            let lamp = pack.baked.unwrap_or(self.lamp);
+            // One paint for each quad: a quad that was added some other way, or dropped, has none.
+            paints.resize(self.batches[layer as usize].vertices.len() / 4, None);
+            paints.push(Some(Paint {
+                color: unlit(lamp),
+                light: [lamp.block, lamp.sky],
+            }));
+        }
     }
 
     #[inline]
@@ -1172,15 +1322,16 @@ impl EntityMesh {
         self.quad(Layer::Border, corners, tile, color, [0.0, 0.0]);
     }
 
-    pub fn map_card(&mut self, m: Mat4, map: &MapCard<'_>, lamp: [f32; 3]) {
-        self.map_card_on(m, map, lamp, true);
+    pub fn map_card(&mut self, m: Mat4, map: &MapCard<'_>, lamp: impl Into<Lamp>) {
+        self.map_card_on(m, map, lamp.into(), true);
     }
 
-    pub fn framed_map_card(&mut self, m: Mat4, map: &MapCard<'_>, lamp: [f32; 3]) {
-        self.map_card_on(m, map, lamp, false);
+    pub fn framed_map_card(&mut self, m: Mat4, map: &MapCard<'_>, lamp: impl Into<Lamp>) {
+        self.map_card_on(m, map, lamp.into(), false);
     }
 
-    fn map_card_on(&mut self, m: Mat4, map: &MapCard<'_>, lamp: [f32; 3], paper: bool) {
+    fn map_card_on(&mut self, m: Mat4, map: &MapCard<'_>, lamp: Lamp, paper: bool) {
+        let before = self.replace_baked(Some(lamp));
         let card = |origin: (u32, u32), uv: [f32; 4]| {
             let size = MAP_PIXELS as f32;
             let px = |u: f32, v: f32| sheet_uv(origin, u * size, v * size);
@@ -1191,7 +1342,8 @@ impl EntityMesh {
                 px(uv[0], uv[3]),
             ]
         };
-        let tint = [lamp[0], lamp[1], lamp[2], 1.0];
+        let [r, g, b] = lamp.rgb;
+        let tint = [r, g, b, 1.0];
         let flat = |x0: f32, y0: f32, x1: f32, y1: f32, z: f32| {
             [
                 m.transform_point3(Vec3::new(x0, y0, z)),
@@ -1255,6 +1407,7 @@ impl EntityMesh {
                 [1.0, 0.0],
             );
         }
+        self.replace_baked(before);
     }
 
     pub fn player(&mut self, player: &PlayerInstance) {
@@ -1306,7 +1459,10 @@ impl EntityMesh {
             state ^= state << 17;
             (state >> 11) as f32 / (1u64 << 53) as f32
         };
-        let lamp = [1.0; 3];
+        let lamp = Lamp {
+            rgb: [1.0; 3],
+            ..self.lamp
+        };
         for _ in 0..count.min(MAX_STUCK_ARROWS) {
             let part = (next() * 6.0) as usize;
             let inner = boxes
@@ -1432,7 +1588,7 @@ impl EntityMesh {
         };
         let root = gui * root_matrix(Vec3::ZERO, look.body_yaw, sneaking);
         let cape_root = gui * root_matrix(Vec3::ZERO, look.body_yaw, false);
-        let lamp = std::mem::replace(&mut self.lamp, [1.0; 3]);
+        let lamp = std::mem::replace(&mut self.lamp, Lamp::FULL);
         self.model(&player, root, cape_root, inventory_light(), held, crown);
         self.lamp = lamp;
     }
@@ -1601,10 +1757,12 @@ impl EntityMesh {
         self.held_quads(m, held, light * Mat3::from_mat4(m), hurt);
     }
 
-    pub fn held_lit(&mut self, m: Mat4, held: &HeldItem<'_>, lamp: [f32; 3], hurt: f32) {
-        let before = std::mem::replace(&mut self.lamp, lamp);
+    pub fn held_lit(&mut self, m: Mat4, held: &HeldItem<'_>, lamp: impl Into<Lamp>, hurt: f32) {
+        let before = std::mem::replace(&mut self.lamp, lamp.into());
+        let baked = self.replace_baked(None);
         self.held_quads(m, held, Mat3::from_mat4(m), hurt);
         self.lamp = before;
+        self.replace_baked(baked);
     }
 
     pub fn hand_item(&mut self, m: Mat4, held: &HeldItem<'_>, light: Mat3) {
@@ -1621,7 +1779,7 @@ impl EntityMesh {
         self.box_instances
             && m.is_finite()
             && normals == Mat3::from_mat4(*m)
-            && self.lamp.iter().all(|c| c.is_finite())
+            && self.lamp.rgb.iter().all(|c| c.is_finite())
     }
 
     /// Adds an item as one record. `false` if it has to go quad by quad: its model is new, or its
@@ -1649,7 +1807,7 @@ impl EntityMesh {
             }
             [du, top as f32 + dv]
         };
-        let instance = ModelInstance::new(m, (self.lamp, hurt), to_sheet, held.uv_shift, tints);
+        let instance = ModelInstance::new(m, (self.lamp.rgb, hurt), to_sheet, held.uv_shift, tints);
         self.held_models.push(model, instance);
         if held.enchanted {
             let glint = instance.glint(self.glint_color(1.0));
@@ -1671,7 +1829,6 @@ impl EntityMesh {
             } else {
                 held.tints[usize::from(q.tint).min(held.tints.len() - 1)]
             };
-            let color = lit(tint, light, self.lamp);
             let corners = q.corners.map(|c| m.transform_point3(Vec3::from(c)));
             let uv = q.uv.map(|[u, v]| match skin {
                 Some(origin) => sheet_uv(
@@ -1681,7 +1838,7 @@ impl EntityMesh {
                 ),
                 None => held_uv(u + du, v + dv),
             });
-            self.quad(Layer::Model, corners, uv, color, [1.0, hurt]);
+            self.lit_quad(Layer::Model, corners, uv, (tint, light), [1.0, hurt]);
             if held.enchanted {
                 self.item_glint(corners, q.uv.map(|[u, v]| [u + du, v + dv]), uv);
             }
@@ -1741,10 +1898,9 @@ impl EntityMesh {
             let m = &parts[face.part as usize];
             let normal = m.transform_vector3(face.normal).normalize_or_zero();
             let (light, _) = entity_lights(light * normal);
-            let color = lit(base, light, self.lamp);
             let corners = face.corners.map(|c| m.transform_point3(c * PIXEL));
             let uv = face.uv().map(|[u, v]| sheet_uv(origin, u, v));
-            self.quad(Layer::Model, corners, uv, color, extra);
+            self.lit_quad(Layer::Model, corners, uv, (base, light), extra);
         }
     }
 
@@ -1772,7 +1928,7 @@ impl EntityMesh {
             return false;
         };
         let to_sheet = [origin.0 as f32, origin.1 as f32];
-        let instance = ModelInstance::new(m, (self.lamp, hurt), to_sheet, [0.0; 2], tints);
+        let instance = ModelInstance::new(m, (self.lamp.rgb, hurt), to_sheet, [0.0; 2], tints);
         self.held_models.push(model, instance);
         true
     }
@@ -1809,7 +1965,7 @@ impl EntityMesh {
         if self.box_instances
             && matches!(layer, Layer::Model | Layer::Translucent)
             && light == Mat3::IDENTITY
-            && let Some(instance) = BoxInstance::lit(b, &m, origin, base, self.lamp, extra)
+            && let Some(instance) = BoxInstance::lit(b, &m, origin, base, self.lamp.rgb, extra)
         {
             if self.glint_on {
                 let tint = self.glint_color(ARMOUR_GLINT_STRENGTH);
@@ -1826,17 +1982,12 @@ impl EntityMesh {
         }
         let lights = box_lights(&m, light);
         for ((face, light), rect) in FACE_POINTS.iter().zip(lights).zip(box_uvs(b)) {
-            let color = lit(base, light, self.lamp);
             let [u0, v0, u1, v1] = rect;
             let [left, top] = sheet_uv(origin, u0, v0);
             let [right, bottom] = sheet_uv(origin, u1, v1);
             let uv = [[left, top], [right, top], [right, bottom], [left, bottom]];
             let at = face.map(|i| corners[i]);
-            if whole {
-                self.push_quad(layer, at, uv, color, extra);
-            } else {
-                self.face(layer, at, uv, color, extra);
-            }
+            self.lit_face(layer, at, uv, (base, light), extra);
             if self.glint_on {
                 self.armour_glint(at, [[u0, v0], [u1, v0], [u1, v1], [u0, v1]], uv);
             }
@@ -1858,12 +2009,11 @@ impl EntityMesh {
         for face in box_faces(b) {
             let normal = m.transform_vector3(face.normal).normalize_or_zero();
             let (light, _) = entity_lights(light * normal);
-            let color = lit(base, light, self.lamp);
             let corners = face.corners.map(|c| m.transform_point3(c * PIXEL));
             let [u0, v0, u1, v1] = face.uv;
             let texels = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
             let uv = texels.map(|[u, v]| sheet_uv(origin, u, v));
-            self.face(layer, corners, uv, color, extra);
+            self.lit_face(layer, corners, uv, (base, light), extra);
             if self.glint_on {
                 self.armour_glint(corners, texels, uv);
             }
@@ -1893,9 +2043,9 @@ impl EntityMesh {
                     .normalize_or_zero();
                 let shade = entity_shade(light * normal);
                 let color = [
-                    shade * self.lamp[0],
-                    shade * self.lamp[1],
-                    shade * self.lamp[2],
+                    shade * self.lamp.rgb[0],
+                    shade * self.lamp.rgb[1],
+                    shade * self.lamp.rgb[2],
                     1.0,
                 ];
                 let corners = [(c0, near), (c1, near), (c2, far), (c3, far)]
@@ -1914,7 +2064,7 @@ impl EntityMesh {
                     sheet_uv(origin, u1, vb),
                     sheet_uv(origin, u0, vb),
                 ];
-                self.quad(Layer::Model, corners, uv, color, [1.0, 0.0]);
+                self.shaded_quad(Layer::Model, corners, uv, (color, shade), [1.0, 0.0]);
             }
         }
     }
@@ -2592,6 +2742,9 @@ struct Geometry {
     /// The item models, drawn at the end of the detail layers.
     models: ModelGeometry,
     labels: LabelGeometry,
+    /// The [`PackVertex`]es of the own vertices, and of the inserted ones, if a shader pack draws them.
+    pack_own: Option<ArenaSlice>,
+    pack_crowd: Option<wgpu::Buffer>,
 }
 
 impl Geometry {
@@ -2602,19 +2755,21 @@ impl Geometry {
     fn clear(&mut self) {
         self.own = None;
         self.own_boxes = None;
+        self.pack_own = None;
         self.models.clear();
         self.labels.clear();
         self.draws.clear();
         self.ends = [0; LAYERS];
     }
 
-    /// Returns the most quads any one draw takes from the index buffer.
+    /// Returns the most quads any one draw takes from the index buffer. `for_pack` uploads
+    /// [`PackVertex`]es too.
     fn upload(
         &mut self,
-        device: &wgpu::Device,
-        queue: &GatedQueue,
+        (device, queue): (&wgpu::Device, &GatedQueue),
         arena: &mut FrameArena,
         mesh: &EntityMesh,
+        for_pack: bool,
     ) -> u32 {
         self.clear();
         let bytes = |batches: &[Batch; LAYERS]| {
@@ -2634,7 +2789,8 @@ impl Geometry {
         if crowd.max(crowd_boxes) > device.limits().max_buffer_size {
             return 0;
         }
-        let small = crowd + crowd_boxes <= SMALL_CROWD;
+        // The pack stream goes by the order of the vertices: own ones, then the inserted ones.
+        let small = crowd + crowd_boxes <= SMALL_CROWD && !for_pack;
         if small {
             own += crowd;
             own_boxes += crowd_boxes;
@@ -2709,6 +2865,9 @@ impl Geometry {
                 });
             }
         }
+        if for_pack {
+            self.upload_pack((device, queue), arena, mesh);
+        }
         if small {
             return max_quads;
         }
@@ -2734,7 +2893,44 @@ impl Geometry {
                 }
             }
         }
+        if for_pack {
+            self.upload_pack((device, queue), arena, mesh);
+        }
         max_quads
+    }
+}
+
+impl Geometry {
+    fn upload_pack(
+        &mut self,
+        (device, queue): (&wgpu::Device, &GatedQueue),
+        arena: &mut FrameArena,
+        mesh: &EntityMesh,
+    ) {
+        let (own, crowd) = pack_vertices(mesh);
+        if !own.is_empty() {
+            self.pack_own = arena.upload(bytemuck::cast_slice(&own));
+        }
+        if !crowd.is_empty() {
+            let bytes: Vec<u8> = bytemuck::cast_slice(&crowd).to_vec();
+            reserve_crowd(&mut self.pack_crowd, device, bytes.len() as u64);
+            if let Some(buffer) = &self.pack_crowd {
+                queue.write_buffer_shared(buffer, 0, Box::new(bytes));
+            }
+        }
+    }
+
+    /// The buffers a shader pack's entity pipelines read for a draw of the mesh's own vertices,
+    /// or of the inserted ones.
+    fn pack_buffers(&self, crowd: bool) -> Option<(wgpu::BufferSlice<'_>, wgpu::BufferSlice<'_>)> {
+        if crowd {
+            Some((
+                self.crowd.as_ref()?.slice(..),
+                self.pack_crowd.as_ref()?.slice(..),
+            ))
+        } else {
+            Some((self.own.as_ref()?.slice(), self.pack_own.as_ref()?.slice()))
+        }
     }
 }
 
@@ -2759,6 +2955,126 @@ pub(crate) fn read_back_in_tests() -> wgpu::BufferUsages {
     } else {
         wgpu::BufferUsages::empty()
     }
+}
+
+/// Batches 0 to 2 are the entities themselves; the others are labels, glint and such.
+const BODY_LAYERS: usize = Layer::Translucent as usize + 1;
+/// One pipeline for the solid quads and one for the translucent ones.
+const PACK_PIPELINES: usize = 2;
+
+/// Where shader packs find white in the sheet, for quads without a texture. No skin or cape is there.
+const WHITE_ORIGIN: (u32, u32) = (SHEET_WIDTH - WHITE_SIZE, HD_CAPE_TOP);
+const WHITE_SIZE: u32 = 4;
+const _: () = assert!(HD_CAPES as u32 * HD_CAPE_WIDTH <= SHEET_WIDTH - WHITE_SIZE);
+
+/// What a shader pack gets of `base`, a color lit with `own`, the mesh lamp, when `lamp` is the whole light of the
+/// quad: the light of a place baked into `base` comes out, a tint or dye stays.
+fn unlit(base: Color, own: [f32; 3], lamp: Lamp) -> Color {
+    // Never near zero: even without any light there is a rest of it.
+    let plain = |n: usize| base[n] * own[n] / lamp.rgb[n].max(1e-4);
+    [plain(0), plain(1), plain(2), base[3]]
+}
+
+/// The middle of the white spot, as a texture coordinate.
+pub(crate) fn white_uv() -> [f32; 2] {
+    let middle = WHITE_SIZE as f32 / 2.0;
+    [
+        (WHITE_ORIGIN.0 as f32 + middle) / SHEET_WIDTH as f32,
+        (WHITE_ORIGIN.1 as f32 + middle) / SHEET_HEIGHT as f32,
+    ]
+}
+
+/// The vertices the entity pipelines take.
+pub(crate) const ENTITY_VERTICES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: VERTEX_SIZE as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x2
+    ],
+};
+
+/// What goes with each of the [`ENTITY_VERTICES`] for shader packs. They light entities themselves, so the color
+/// has no light in it.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
+struct PackVertex {
+    color: [u16; 4],
+    normal: [i8; 4],
+    /// Block light and sky light.
+    light: [u8; 4],
+}
+
+pub(crate) const ENTITY_PACK_VERTICES: wgpu::VertexBufferLayout<'static> =
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<PackVertex>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &wgpu::vertex_attr_array![6 => Unorm16x4, 4 => Snorm8x4, 5 => Unorm8x4],
+    };
+
+/// The pack vertices that go with `vertices`, quad by quad.
+fn extend_pack(made: &mut Vec<PackVertex>, vertices: &[EntityVertex], paints: &[Option<Paint>]) {
+    for (index, quad) in vertices.as_chunks::<4>().0.iter().enumerate() {
+        let paint = paints.get(index).copied().flatten().unwrap_or(Paint {
+            color: quad[0].color,
+            light: [15, 15],
+        });
+        let [block, sky] = paint.light.map(|level| level.min(15) * 17);
+        let vertex = PackVertex {
+            color: paint
+                .color
+                .map(|c| (c.clamp(0.0, 1.0) * 65535.0).round() as u16),
+            normal: quad_normal(quad),
+            light: [block, sky, 0, 0],
+        };
+        made.extend_from_slice(&[vertex; 4]);
+    }
+}
+
+/// For the vertices of the layers that shader packs draw, in the order [`Geometry::upload`] writes them: the mesh's
+/// own, and those of its inserted meshes. Both start with the body layers, so they line up with the first vertices
+/// of their buffers. Nothing without a pack.
+fn pack_vertices(mesh: &EntityMesh) -> (Vec<PackVertex>, Vec<PackVertex>) {
+    let (mut own, mut crowd) = (Vec::new(), Vec::new());
+    let Some(pack) = &mesh.pack else {
+        return (own, crowd);
+    };
+    for (layer, paints) in pack.layers.iter().enumerate() {
+        let mut quads = 0;
+        mesh.pieces(layer, |part, piece| {
+            let Piece::Quads(run) = piece else { return };
+            match part {
+                None => {
+                    let rest = paints.get(quads..).unwrap_or_default();
+                    extend_pack(&mut own, run, rest);
+                    quads += run.len() / 4;
+                }
+                Some(part) => {
+                    let paints = part
+                        .pack
+                        .as_ref()
+                        .map_or(&[][..], |pack| &pack.layers[layer][..]);
+                    extend_pack(&mut crowd, run, paints);
+                }
+            }
+        });
+    }
+    (own, crowd)
+}
+
+/// How a shader pack draws entities or the hand. Its own bind groups have to be set already.
+pub(crate) struct PackEntities<'a> {
+    /// For the solid and the translucent quads.
+    pub pipelines: &'a [wgpu::RenderPipeline; PACK_PIPELINES],
+    /// Where the pipelines have the entities' own bind group.
+    pub group: u32,
+}
+
+/// The outward normal of a quad, as the index order winds it.
+fn quad_normal(quad: &[EntityVertex; 4]) -> [i8; 4] {
+    let [a, b, c, d] = quad.each_ref().map(|v| Vec3::from(v.pos));
+    // Across both diagonals, so that a quad with two equal corners still has one.
+    let normal = (d - b).cross(c - a).normalize_or(Vec3::Y) * 127.0;
+    [normal.x as i8, normal.y as i8, normal.z as i8, 0]
 }
 
 struct Stream {
@@ -2824,7 +3140,7 @@ impl Stream {
         arena: &mut FrameArena,
         (view_proj, origin): (&Mat4, Vec3),
         mesh: &EntityMesh,
-        glint_time: f32,
+        (glint_time, for_pack): (f32, bool),
     ) -> u32 {
         self.geometry.clear();
         if mesh.is_empty() {
@@ -2836,7 +3152,37 @@ impl Stream {
             worn_glint: worn_glint_offsets(glint_time),
         };
         uniforms.set(self.slot, bytemuck::bytes_of(&frame));
-        self.geometry.upload(device, queue, arena, mesh)
+        self.geometry.upload((device, queue), arena, mesh, for_pack)
+    }
+
+    fn draw_pack(
+        &self,
+        look: &PackEntities<'_>,
+        indices: &wgpu::Buffer,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) {
+        if self.is_empty() {
+            return;
+        }
+        let geometry = &self.geometry;
+        pass.set_bind_group(look.group, &self.bind_group, &[]);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
+        let mut start = 0;
+        for (layer, &end) in geometry.ends.iter().enumerate().take(BODY_LAYERS) {
+            for draw in &geometry.draws[start..end] {
+                if draw.boxes {
+                    continue;
+                }
+                let Some((vertices, pack)) = geometry.pack_buffers(draw.crowd) else {
+                    continue;
+                };
+                pass.set_pipeline(&look.pipelines[QUAD_PIPELINE[layer]]);
+                pass.set_vertex_buffer(0, vertices);
+                pass.set_vertex_buffer(1, pack);
+                pass.draw_indexed(0..draw.count / 4 * 6, draw.first as i32, 0..1);
+            }
+            start = end;
+        }
     }
 
     fn draw(
@@ -2844,6 +3190,7 @@ impl Stream {
         pipelines: &Deferred<[wgpu::RenderPipeline; PIPELINES]>,
         indices: &wgpu::Buffer,
         pass: &mut wgpu::RenderPass<'_>,
+        first: usize,
     ) {
         if self.is_empty() {
             return;
@@ -2853,6 +3200,10 @@ impl Stream {
         pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
         let mut start = 0;
         for (layer, &end) in geometry.ends.iter().enumerate() {
+            if layer < first {
+                start = end;
+                continue;
+            }
             if let Some(index) = LABEL_LAYERS.iter().position(|l| *l as usize == layer) {
                 geometry
                     .labels
@@ -2910,6 +3261,10 @@ fn box_pipeline(layer: usize) -> usize {
 }
 
 pub struct EntityRenderer {
+    layout: wgpu::BindGroupLayout,
+    sheet_view: wgpu::TextureView,
+    /// Whether a shader pack draws the bodies, which takes [`PackVertex`]es.
+    for_pack: bool,
     pipelines: Deferred<[wgpu::RenderPipeline; PIPELINES]>,
     depth_reset: Deferred<wgpu::RenderPipeline>,
     sheet: wgpu::Texture,
@@ -3041,14 +3396,7 @@ impl EntityRenderer {
                         .into(),
                     ),
                 });
-                let vertex = wgpu::VertexBufferLayout {
-                    array_stride: VERTEX_SIZE as u64,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![
-                        0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x2
-                    ],
-                };
-                let vertices = [Some(vertex)];
+                let vertices = [Some(ENTITY_VERTICES)];
                 let boxes = [Some(BOX_LAYOUT)];
                 let models = MODEL_LAYOUTS.map(Some);
                 let labels = [Some(LABEL_LAYOUT)];
@@ -3296,6 +3644,9 @@ impl EntityRenderer {
             ENTITY_QUAD_WINDING,
         );
         Self {
+            layout,
+            sheet_view: view,
+            for_pack: false,
             pipelines,
             depth_reset,
             sheet,
@@ -3562,7 +3913,7 @@ impl EntityRenderer {
             arena,
             (view_proj, origin),
             mesh,
-            self.glint_time,
+            (self.glint_time, self.for_pack),
         );
         if quads > 0 {
             self.quad_indices.ensure(device, quads);
@@ -3584,7 +3935,7 @@ impl EntityRenderer {
             arena,
             (projection, Vec3::ZERO),
             mesh,
-            self.glint_time,
+            (self.glint_time, false),
         );
         if quads > 0 {
             self.quad_indices.ensure(device, quads);
@@ -3606,7 +3957,7 @@ impl EntityRenderer {
             arena,
             (projection, Vec3::ZERO),
             mesh,
-            self.glint_time,
+            (self.glint_time, self.for_pack),
         );
         if quads > 0 {
             self.quad_indices.ensure(device, quads);
@@ -3624,7 +3975,56 @@ impl EntityRenderer {
 
     pub fn draw_hand(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.hand
-            .draw(&self.pipelines, self.quad_indices.buffer(), pass);
+            .draw(&self.pipelines, self.quad_indices.buffer(), pass, 0);
+    }
+
+    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    /// The view shader packs read; unlike `sheet_view()` it stays the same.
+    pub(crate) fn pack_sheet(&self) -> &wgpu::TextureView {
+        &self.sheet_view
+    }
+
+    /// Call before the `prepare` functions: whether `draw_pack` and `draw_pack_hand` will be used.
+    pub(crate) fn set_pack(&mut self, queue: &GatedQueue, active: bool) {
+        if active && !self.for_pack {
+            let white = [255; (WHITE_SIZE * WHITE_SIZE * 4) as usize];
+            let layout = Region::image(WHITE_SIZE, WHITE_SIZE);
+            self.write_region(queue, &white, WHITE_ORIGIN, layout);
+        }
+        self.for_pack = active;
+    }
+
+    /// How many indices `draw_pack` draws, once everything is prepared.
+    #[cfg(test)]
+    pub(crate) fn pack_indices(&self) -> u32 {
+        let geometry = &self.world.geometry;
+        geometry.draws[..geometry.ends[BODY_LAYERS - 1]]
+            .iter()
+            .filter(|draw| !draw.boxes && geometry.pack_buffers(draw.crowd).is_some())
+            .map(|draw| draw.count / 4 * 6)
+            .sum()
+    }
+
+    pub(crate) fn draw_pack(&self, pass: &mut wgpu::RenderPass<'_>, look: &PackEntities<'_>) {
+        self.world.draw_pack(look, self.quad_indices.buffer(), pass);
+    }
+
+    pub(crate) fn draw_pack_hand(&self, pass: &mut wgpu::RenderPass<'_>, look: &PackEntities<'_>) {
+        self.hand.draw_pack(look, self.quad_indices.buffer(), pass);
+    }
+
+    /// What `draw_pack` leaves out: labels, glint, glowing eyes and the world border.
+    pub(crate) fn draw_extras(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let indices = self.quad_indices.buffer();
+        self.world.draw(&self.pipelines, indices, pass, BODY_LAYERS);
+    }
+
+    pub(crate) fn draw_hand_extras(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let indices = self.quad_indices.buffer();
+        self.hand.draw(&self.pipelines, indices, pass, BODY_LAYERS);
     }
 
     pub fn has_gui(&self) -> bool {
@@ -3633,12 +4033,12 @@ impl EntityRenderer {
 
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.world
-            .draw(&self.pipelines, self.quad_indices.buffer(), pass);
+            .draw(&self.pipelines, self.quad_indices.buffer(), pass, 0);
     }
 
     pub fn draw_gui(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.gui
-            .draw(&self.pipelines, self.quad_indices.buffer(), pass);
+            .draw(&self.pipelines, self.quad_indices.buffer(), pass, 0);
     }
 }
 
@@ -3672,6 +4072,13 @@ impl Region {
 mod tests {
     use super::*;
     use mako_world::SKIN_PARTS_ALL;
+
+    /// The pack vertices of a mesh without inserted meshes.
+    fn own_pack(mesh: &EntityMesh) -> Vec<PackVertex> {
+        let (own, crowd) = pack_vertices(mesh);
+        assert!(crowd.is_empty());
+        own
+    }
 
     /// The size and place compared with pictures of the real client wearing a hat from a resource pack.
     #[test]
@@ -5331,6 +5738,25 @@ mod tests {
     }
 
     #[test]
+    fn packs_get_a_glowing_model_and_its_sparks_fully_lit() {
+        let made = |lamp: Lamp| {
+            let mut mesh = EntityMesh::default();
+            mesh.clear_for_pack(true);
+            mesh.set_lamp(lamp);
+            mesh.cosmetic_model(&halo(0.1), Mat4::IDENTITY, Mat3::IDENTITY, 0.0);
+            own_pack(&mesh)
+        };
+        let dark = made(Lamp {
+            rgb: [0.1; 3],
+            block: 1,
+            sky: 0,
+        });
+        assert!(!dark.is_empty());
+        assert!(dark.iter().all(|v| v.light == [255, 255, 0, 0]));
+        assert_eq!(dark, made(Lamp::FULL));
+    }
+
+    #[test]
     fn a_hidden_animated_model_leaves_nothing_behind() {
         let mut faint = EntityMesh::default();
         faint.set_ghost(true);
@@ -5408,6 +5834,151 @@ mod tests {
         mesh.player(&sneaking);
         let rise = top(&mesh) - top(&bare);
         assert!((0.05..0.16).contains(&rise), "{rise}");
+    }
+
+    /// A pig, a sheep's dyed wool, a held item and an arrow in the light of `lamp`.
+    fn lit_by(lamp: Lamp, hurt: bool) -> EntityMesh {
+        use crate::mob_model::{MobInstance, MobKind, MobLook};
+        let model = sword();
+        let held = HeldItem {
+            model: &model,
+            enchanted: true,
+            uv_shift: [0.0; 2],
+            skull_skin: None,
+            tints: [[0.5, 0.25, 1.0, 1.0]; 5],
+        };
+        let mut mesh = EntityMesh::default();
+        mesh.clear_for_pack(true);
+        for kind in [MobKind::Pig, MobKind::Sheep, MobKind::Slime] {
+            let look = MobLook {
+                color: 14,
+                ..MobLook::default()
+            };
+            let mut mob = MobInstance::new(kind, look, Vec3::ZERO);
+            mob.light = lamp;
+            mob.hurt = hurt;
+            mesh.mob(&mob);
+        }
+        mesh.item_entity(Vec3::ZERO, 0.3, 0.0, 1, &held, lamp);
+        mesh.arrow(Vec3::ZERO, Vec3::X, lamp);
+        mesh.set_lamp(lamp);
+        let mut body = player(SkinModel::Classic, true);
+        body.armour = suit(LEATHER_MATERIAL, Some(0x336699));
+        mesh.player_held(&body, Some(&held));
+        mesh
+    }
+
+    #[test]
+    fn packs_get_the_light_of_an_entity_apart_from_its_color() {
+        let night = crate::Lighting {
+            sun: 0.2,
+            ..crate::Lighting::FULL
+        };
+        let lamp = |block: u8, sky: u8| Lamp {
+            rgb: night.light(sky, block),
+            block,
+            sky,
+        };
+        let full = own_pack(&lit_by(Lamp::FULL, false));
+        assert!(full.iter().all(|v| v.light == [255, 255, 0, 0]));
+        assert!(full.iter().any(|v| v.color == [u16::MAX; 4]));
+        for (block, sky) in [(0, 0), (4, 0), (14, 3), (0, 15)] {
+            let mesh = lit_by(lamp(block, sky), false);
+            let made = own_pack(&mesh);
+            let bodies = &mesh.batches[..BODY_LAYERS];
+            let count: usize = bodies.iter().map(|batch| batch.vertices.len()).sum();
+            assert_eq!((made.len(), full.len()), (count, count));
+            for (v, bright) in made.iter().zip(&full) {
+                // The shader gets these from 0 to 1 and multiplies with 240, which makes 16 for each level.
+                let coord = v.light.map(|c| f32::from(c) / 255.0 * 240.0);
+                assert!((coord[0] - f32::from(block) * 16.0).abs() < 1e-3);
+                assert!((coord[1] - f32::from(sky) * 16.0).abs() < 1e-3);
+                assert_eq!(v.normal, bright.normal);
+                // The dyes stay, and nothing of the light or the shade of the faces does.
+                for (a, b) in v.color.iter().zip(bright.color) {
+                    assert!(a.abs_diff(b) <= 1, "{:?} {:?}", v.color, bright.color);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stock_quads_have_no_pack_stream() {
+        let mut mesh = EntityMesh::default();
+        mesh.quad(
+            Layer::Model,
+            [Vec3::ZERO; 4],
+            [[0.0; 2]; 4],
+            [1.0; 4],
+            [0.0; 2],
+        );
+        assert_eq!(mesh.quad_count(), 1);
+        assert!(own_pack(&mesh).is_empty());
+    }
+
+    #[test]
+    fn only_pack_body_layers_record_paints_and_disabling_releases_them() {
+        let mut mesh = EntityMesh::default();
+        let emit = |mesh: &mut EntityMesh, layer| {
+            mesh.quad(layer, [Vec3::ZERO; 4], [[0.0; 2]; 4], [1.0; 4], [0.0; 2]);
+        };
+        emit(&mut mesh, Layer::Model);
+        assert!(mesh.pack.is_none());
+        mesh.clear_for_pack(true);
+        assert!(mesh.is_empty());
+        emit(&mut mesh, Layer::Translucent);
+        emit(&mut mesh, Layer::Model);
+        emit(&mut mesh, Layer::Label);
+        assert_eq!(own_pack(&mesh).len(), 8);
+        mesh.clear();
+        assert!(own_pack(&mesh).is_empty());
+        emit(&mut mesh, Layer::Model);
+        assert_eq!(own_pack(&mesh).len(), 4);
+        mesh.clear_for_pack(false);
+        emit(&mut mesh, Layer::Model);
+        assert!(mesh.pack.is_none());
+        assert!(own_pack(&mesh).is_empty());
+    }
+
+    #[test]
+    fn without_a_pack_the_light_stays_in_the_color() {
+        let rgb = [0.5, 0.25, 0.125];
+        let lamp = Lamp {
+            rgb,
+            block: 3,
+            sky: 2,
+        };
+        let white = |mesh: &mut EntityMesh| mesh.leash_knot(Vec3::ZERO, lamp);
+        let mut mesh = EntityMesh::default();
+        white(&mut mesh);
+        let quads = mesh.batches[Layer::Model as usize]
+            .vertices
+            .as_chunks::<4>()
+            .0;
+        for quad in quads {
+            let shade = quad[0].color[0] / rgb[0];
+            // A face can take more than full light before its color is cut, as in the real client.
+            assert!((0.3..=1.6).contains(&shade), "{shade}");
+            assert_eq!(
+                quad[0].color,
+                [rgb[0] * shade, rgb[1] * shade, rgb[2] * shade, 1.0]
+            );
+        }
+        assert!(mesh.pack.is_none());
+        mesh.clear_for_pack(true);
+        white(&mut mesh);
+        let made = own_pack(&mesh);
+        assert!(!made.is_empty());
+        assert!(made.iter().all(|v| v.color == [u16::MAX; 4]));
+        assert!(made.iter().all(|v| v.light == [51, 34, 0, 0]));
+    }
+
+    #[test]
+    fn the_hit_flash_is_the_same_for_packs() {
+        let (calm, hurt) = (lit_by(Lamp::FULL, false), lit_by(Lamp::FULL, true));
+        assert_eq!(own_pack(&calm), own_pack(&hurt));
+        let flash = |mesh: &EntityMesh| mesh.batches[0].vertices[0].extra[1];
+        assert_eq!((flash(&calm), flash(&hurt) > 0.0), (0.0, true));
     }
 
     #[test]
@@ -5588,6 +6159,98 @@ mod tests {
             .collect()
     }
 
+    /// The pack vertices the draws of each body layer read, in drawing order.
+    fn uploaded_pack(
+        device: &wgpu::Device,
+        queue: &GatedQueue,
+        geometry: &Geometry,
+    ) -> Vec<Vec<PackVertex>> {
+        let size = std::mem::size_of::<PackVertex>();
+        let own = geometry.pack_own.as_ref().map(|own| {
+            let bytes = read_back(device, queue, own.buffer());
+            (bytes, own.offset() as usize)
+        });
+        let crowd = geometry
+            .pack_crowd
+            .as_ref()
+            .map(|crowd| (read_back(device, queue, crowd), 0));
+        let mut start = 0;
+        geometry.ends[..BODY_LAYERS]
+            .iter()
+            .map(|&end| {
+                let mut layer = Vec::new();
+                for draw in &geometry.draws[start..end] {
+                    let source = if draw.crowd { &crowd } else { &own };
+                    let (bytes, at) = source.as_ref().unwrap();
+                    let from = at + draw.first as usize * size;
+                    let len = draw.count as usize * size;
+                    layer.extend_from_slice(bytemuck::cast_slice(&bytes[from..from + len]));
+                }
+                start = end;
+                layer
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_crowd_built_on_other_threads_gives_packs_the_same_vertices_in_draw_order() {
+        let (device, queue) = noop_device();
+        let mut arena = FrameArena::new(&device);
+        let mut geometry = Geometry::default();
+        let mut builder = crate::MobCrowd::with_threads(2);
+        let night = Lamp {
+            rgb: [0.3, 0.3, 0.4],
+            block: 2,
+            sky: 9,
+        };
+        let frame = |mesh: &mut EntityMesh, builder: &mut crate::MobCrowd| {
+            mesh.clear_for_pack(true);
+            mesh.set_lamp(night);
+            mesh.player(&player(SkinModel::Classic, true));
+            let mut list = mobs(200, 0.0);
+            for (i, mob) in list.iter_mut().enumerate() {
+                mob.mob.light = Lamp {
+                    block: (i % 16) as u8,
+                    ..night
+                };
+            }
+            builder.draw(mesh, &list);
+            mesh.player(&player(SkinModel::Slim, true));
+        };
+        let mut threaded = EntityMesh::default();
+        frame(&mut threaded, &mut builder);
+        assert!(
+            !threaded.parts().is_empty(),
+            "the mobs were built on other threads"
+        );
+        // The same frame on one thread, which is what the pack has to see.
+        let mut alone = EntityMesh::default();
+        frame(&mut alone, &mut crate::MobCrowd::with_threads(1));
+        assert!(alone.parts().is_empty());
+        let (one, none) = pack_vertices(&alone);
+        assert!(none.is_empty());
+        let split = alone.batches[0].vertices.len();
+        assert!(split > 0 && split < one.len());
+        let want = vec![one[..split].to_vec(), Vec::new(), one[split..].to_vec()];
+        assert!(want[0].iter().any(|v| v.light[0] == 15 * 17));
+
+        geometry.upload((&device, &queue), &mut arena, &threaded, true);
+        arena.flush(&device, &queue);
+        assert!(uploaded_pack(&device, &queue, &geometry) == want);
+        // And its vertices are where the stock ones are.
+        let drawn = uploaded(&device, &queue, &geometry);
+        for (layer, pack) in want.iter().enumerate() {
+            assert_eq!(drawn[layer].len() / VERTEX_SIZE, pack.len());
+        }
+        // Without a pack, nothing of this is made or uploaded.
+        threaded.clear_for_pack(false);
+        builder.draw(&mut threaded, &mobs(200, 0.0));
+        assert!(threaded.parts().iter().all(|part| part.pack.is_none()));
+        let mut stock = Geometry::default();
+        stock.upload((&device, &queue), &mut arena, &threaded, false);
+        assert!(stock.pack_own.is_none() && stock.pack_crowd.is_none());
+    }
+
     #[test]
     fn a_crowd_reaches_the_buffers_in_draw_order_while_two_frames_wait_to_be_written() {
         let (device, queue) = noop_device();
@@ -5601,7 +6264,7 @@ mod tests {
             let waiting = [0.0, 45.0].map(|turn| {
                 crowd_frame(&mut mesh, &mut builder, turn + round as f32);
                 let want = expected(&mesh);
-                geometry.upload(&device, &queue, &mut arena, &mesh);
+                geometry.upload((&device, &queue), &mut arena, &mesh, false);
                 arena.flush(&device, &queue);
                 (
                     want,
@@ -5630,7 +6293,7 @@ mod tests {
         let mut mesh = EntityMesh::default();
         queue.set_deferred(true);
         crowd_frame(&mut mesh, &mut builder, 0.0);
-        geometry.upload(&device, &queue, &mut arena, &mesh);
+        geometry.upload((&device, &queue), &mut arena, &mesh, false);
         arena.flush(&device, &queue);
         queue.flush_deferred();
         assert!(uploaded(&device, &queue, &geometry) == expected(&mesh));
@@ -5648,7 +6311,7 @@ mod tests {
             mesh.player(&player(SkinModel::Classic, true));
             builder.draw(&mut mesh, &mobs(count, 0.0));
             mesh.player(&player(SkinModel::Slim, true));
-            geometry.upload(&device, &queue, &mut arena, &mesh);
+            geometry.upload((&device, &queue), &mut arena, &mesh, false);
             arena.flush(&device, &queue);
             assert!(uploaded(&device, &queue, &geometry) == expected(&mesh));
             let from_crowd = geometry.draws.iter().any(|draw| draw.crowd);
@@ -5666,7 +6329,7 @@ mod tests {
         let mut mesh = EntityMesh::default();
         crate::MobCrowd::with_threads(2).draw(&mut mesh, &mobs(2000, 0.0));
         assert!(mesh.quad_count() * 4 * VERTEX_SIZE > 8 << 20);
-        let quads = geometry.upload(&device, &queue, &mut arena, &mesh);
+        let quads = geometry.upload((&device, &queue), &mut arena, &mesh, false);
         assert!(quads > 0 && geometry.own.is_none());
         assert!(uploaded(&device, &queue, &geometry) == expected(&mesh));
     }
@@ -5682,7 +6345,10 @@ mod tests {
         let mut mesh = EntityMesh::default();
         crate::MobCrowd::with_threads(2).draw(&mut mesh, &mobs(200, 0.0));
         assert!(mesh.quad_count() * 4 * VERTEX_SIZE > 1 << 20);
-        assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
+        assert_eq!(
+            geometry.upload((&device, &queue), &mut arena, &mesh, false),
+            0
+        );
         assert!(geometry.is_empty());
     }
 
@@ -5709,7 +6375,7 @@ mod tests {
                 mesh.player_held(&player(SkinModel::Classic, true), Some(&held));
             }
             let mut geometry = Geometry::default();
-            geometry.upload(&device, &queue, &mut arena, &mesh);
+            geometry.upload((&device, &queue), &mut arena, &mesh, false);
             arena.flush(&device, &queue);
             let draws = geometry.draws.len();
             assert!(draws < 200, "one in {every} armed: {draws} draws");
@@ -5798,7 +6464,7 @@ mod tests {
             for i in 0..30 {
                 mesh.player_held(&player(SkinModel::Classic, true), Some(&held(i % 2 == 0)));
             }
-            geometry.upload(&device, &queue, &mut arena, &mesh);
+            geometry.upload((&device, &queue), &mut arena, &mesh, false);
             arena.flush(&device, &queue);
             let (draws, bytes) = geometry.models.draws_and_bytes();
             if frame == 0 {
@@ -5812,7 +6478,10 @@ mod tests {
         }
         mesh.clear();
         assert!(mesh.is_empty());
-        assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
+        assert_eq!(
+            geometry.upload((&device, &queue), &mut arena, &mesh, false),
+            0
+        );
         assert!(geometry.is_empty());
     }
 
@@ -5839,7 +6508,7 @@ mod tests {
             .collect();
         builder.draw_players(&mut mesh, &players);
         builder.draw(&mut mesh, &mobs(200, 0.0));
-        geometry.upload(&device, &queue, &mut arena, &mesh);
+        geometry.upload((&device, &queue), &mut arena, &mesh, false);
         arena.flush(&device, &queue);
         assert!(uploaded(&device, &queue, &geometry) == expected(&mesh));
         assert!(geometry.draws.len() < 200, "{} draws", geometry.draws.len());
@@ -5853,16 +6522,22 @@ mod tests {
         let mut builder = crate::MobCrowd::with_threads(2);
         let mut mesh = EntityMesh::default();
         crowd_frame(&mut mesh, &mut builder, 0.0);
-        geometry.upload(&device, &queue, &mut arena, &mesh);
+        geometry.upload((&device, &queue), &mut arena, &mesh, false);
         mesh.clear();
         assert!(mesh.is_empty());
-        assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
+        assert_eq!(
+            geometry.upload((&device, &queue), &mut arena, &mesh, false),
+            0
+        );
         assert!(geometry.is_empty());
         let mut unseen = mobs(100, 0.0);
         unseen.iter_mut().for_each(|mob| mob.body = false);
         builder.draw(&mut mesh, &unseen);
         assert!(mesh.is_empty());
-        assert_eq!(geometry.upload(&device, &queue, &mut arena, &mesh), 0);
+        assert_eq!(
+            geometry.upload((&device, &queue), &mut arena, &mesh, false),
+            0
+        );
         assert!(geometry.is_empty());
     }
 }

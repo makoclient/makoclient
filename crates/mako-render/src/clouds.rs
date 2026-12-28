@@ -354,6 +354,21 @@ struct MeshKey {
     walls: bool,
 }
 
+/// How a shader pack draws the clouds. Its own bind groups have to be set already.
+pub(crate) struct PackClouds<'a> {
+    /// Only depth, then color; without and with culling.
+    pub pipelines: &'a [[wgpu::RenderPipeline; 2]; 2],
+    /// Where the pipelines have the clouds' own bind group.
+    pub group: u32,
+}
+
+/// The vertices the cloud pipelines take.
+pub(crate) const CLOUD_VERTICES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: VERTEX_SIZE,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32],
+};
+
 struct Pipelines {
     depth: wgpu::RenderPipeline,
     color: wgpu::RenderPipeline,
@@ -364,6 +379,7 @@ struct Pipelines {
 pub struct CloudRenderer {
     device: wgpu::Device,
     queue: GatedQueue,
+    layout: wgpu::BindGroupLayout,
     group: wgpu::BindGroup,
     vertices: wgpu::Buffer,
     capacity: usize,
@@ -437,11 +453,7 @@ impl CloudRenderer {
                             module: &shader,
                             entry_point: Some("vs_main"),
                             compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: VERTEX_SIZE,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32],
-                            })],
+                            buffers: &[Some(CLOUD_VERTICES)],
                         },
                         primitive: wgpu::PrimitiveState {
                             cull_mode: cull,
@@ -480,6 +492,7 @@ impl CloudRenderer {
             vertices: Self::buffer(device, INITIAL_VERTICES),
             capacity: INITIAL_VERTICES,
             indices: QuadIndices::new(device, "cloud indices", INITIAL_QUADS, QUAD_WINDING),
+            layout,
             group,
             scratch: Vec::new(),
             tiles: Vec::new(),
@@ -629,22 +642,45 @@ impl CloudRenderer {
         self.active &= !self.visible.is_empty();
     }
 
+    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let (depth, color) = if self.cull {
+            (&self.pipelines.culled_depth, &self.pipelines.culled_color)
+        } else {
+            (&self.pipelines.depth, &self.pipelines.color)
+        };
+        self.draw_with(pass, 0, depth, color);
+    }
+
+    pub(crate) fn draw_pack(&self, pass: &mut wgpu::RenderPass<'_>, look: &PackClouds<'_>) {
+        let [depth, color] = &look.pipelines[usize::from(self.cull)];
+        self.draw_with(pass, look.group, depth, color);
+    }
+
+    fn draw_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        group: u32,
+        depth: &wgpu::RenderPipeline,
+        color: &wgpu::RenderPipeline,
+    ) {
         if !self.active {
             return;
         }
-        pass.set_bind_group(0, &self.group, &[]);
+        pass.set_bind_group(group, &self.group, &[]);
         pass.set_vertex_buffer(
             0,
             self.vertices
                 .slice(..u64::from(self.vertex_count) * VERTEX_SIZE),
         );
         pass.set_index_buffer(self.indices.buffer().slice(..), wgpu::IndexFormat::Uint32);
-        let (depth, color) = if self.cull {
-            (&self.pipelines.culled_depth, &self.pipelines.culled_color)
-        } else {
-            (&self.pipelines.depth, &self.pipelines.color)
-        };
         if self.fancy {
             pass.set_pipeline(depth);
             for range in &self.visible {

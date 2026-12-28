@@ -80,6 +80,74 @@ fn draw_quads(pass: &mut wgpu::RenderPass<'_>, run: Range<u32>) {
     }
 }
 
+pub(crate) const TILE_VERTICES: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: VERTEX_SIZE,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![
+        0 => Float32x3, 1 => Float32x2, 2 => Unorm16x4, 3 => Unorm16x2
+    ],
+};
+
+pub(crate) const TILE_NORMALS: wgpu::VertexBufferLayout<'static> = wgpu::VertexBufferLayout {
+    array_stride: std::mem::size_of::<[f32; 4]>() as u64,
+    step_mode: wgpu::VertexStepMode::Vertex,
+    attributes: &wgpu::vertex_attr_array![4 => Float32x4],
+};
+
+/// The normals of a vertex stream, one per vertex, only while a shader pack runs.
+#[derive(Default)]
+struct Normals {
+    buffer: Option<wgpu::Buffer>,
+    quads: u32,
+}
+
+impl Normals {
+    fn upload(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &GatedQueue,
+        label: &str,
+        normals: &[[f32; 4]],
+    ) {
+        self.quads = (normals.len() / 4) as u32;
+        let bytes: &[u8] = bytemuck::cast_slice(normals);
+        if bytes.is_empty() {
+            return;
+        }
+        let len = bytes.len() as u64;
+        if self
+            .buffer
+            .as_ref()
+            .is_none_or(|buffer| buffer.size() < len)
+        {
+            self.buffer = Some(device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: len.next_power_of_two(),
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }));
+        }
+        if let Some(buffer) = &self.buffer {
+            queue.write_buffer(buffer, 0, bytes);
+        }
+    }
+
+    /// `false` if these are not the normals of a stream of `quads` quads, which then must not be
+    /// drawn with them.
+    fn bind(&self, pass: &mut wgpu::RenderPass<'_>, quads: u32) -> bool {
+        let Some(buffer) = self
+            .buffer
+            .as_ref()
+            .filter(|_| self.quads == quads && quads > 0)
+        else {
+            return false;
+        };
+        let len = u64::from(quads) * 4 * TILE_NORMALS.array_stride;
+        pass.set_vertex_buffer(1, buffer.slice(..len));
+        true
+    }
+}
+
 #[derive(Default)]
 struct Stream {
     buffer: Option<wgpu::Buffer>,
@@ -275,6 +343,7 @@ struct Pipelines {
 
 struct Sheet {
     texture: wgpu::Texture,
+    view: wgpu::TextureView,
     bind_group: wgpu::BindGroup,
 }
 
@@ -291,6 +360,8 @@ pub struct TileRenderer {
     statics: Statics,
     dynamics: Stream,
     beams: Stream,
+    static_normals: Normals,
+    dynamic_normals: Normals,
     /// The integer block all tile vertices are relative to (`StaticMesh::origin`).
     origin: IVec3,
 }
@@ -358,13 +429,7 @@ impl TileRenderer {
                             module: &shader,
                             entry_point: Some(vertex),
                             compilation_options: Default::default(),
-                            buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: VERTEX_SIZE,
-                                step_mode: wgpu::VertexStepMode::Vertex,
-                                attributes: &wgpu::vertex_attr_array![
-                                    0 => Float32x3, 1 => Float32x2, 2 => Unorm16x4, 3 => Unorm16x2
-                                ],
-                            })],
+                            buffers: &[Some(TILE_VERTICES)],
                         },
                         primitive: wgpu::PrimitiveState::default(),
                         depth_stencil: Some(wgpu::DepthStencilState {
@@ -411,6 +476,8 @@ impl TileRenderer {
             statics: Statics::default(),
             dynamics: Stream::default(),
             beams: Stream::default(),
+            static_normals: Normals::default(),
+            dynamic_normals: Normals::default(),
             origin: IVec3::ZERO,
         }
     }
@@ -466,6 +533,7 @@ impl TileRenderer {
             });
             Sheet {
                 texture,
+                view,
                 bind_group,
             }
         })
@@ -547,6 +615,7 @@ impl TileRenderer {
         } else {
             mesh.clusters.clone()
         };
+        self.static_normals.quads = 0;
         self.origin = mesh.origin;
         self.statics.upload(device, queue, &mesh.opaque, known);
         self.beams
@@ -561,9 +630,72 @@ impl TileRenderer {
         queue: &GatedQueue,
         vertices: &[TileVertex],
     ) {
+        self.dynamic_normals.quads = 0;
         self.dynamics
             .upload(device, queue, "animated tile entities", vertices);
         self.indices.reserve(device, self.dynamics.quads);
+    }
+
+    /// The normals of the static mesh just uploaded. The next upload of vertices drops them.
+    pub(crate) fn upload_static_normals(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &GatedQueue,
+        normals: &[[f32; 4]],
+    ) {
+        self.static_normals
+            .upload(device, queue, "tile normals", normals);
+    }
+
+    pub(crate) fn upload_dynamic_normals(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &GatedQueue,
+        normals: &[[f32; 4]],
+    ) {
+        self.dynamic_normals
+            .upload(device, queue, "animated tile normals", normals);
+    }
+
+    pub(crate) fn clear_normals(&mut self) {
+        self.static_normals = Normals::default();
+        self.dynamic_normals = Normals::default();
+    }
+
+    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    pub(crate) fn sheet_view(&self) -> &wgpu::TextureView {
+        &self.sheet().view
+    }
+
+    pub(crate) fn has_beams(&self) -> bool {
+        self.beams.quads > 0
+    }
+
+    /// Draws with the pipeline of a shader pack, which has the tiles' own bind group at `group`.
+    pub(crate) fn draw_opaque_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        pipeline: &wgpu::RenderPipeline,
+        group: u32,
+    ) {
+        if self.statics.visible.is_empty() && self.dynamics.quads == 0 {
+            return;
+        }
+        let (Some(sheet), Some(indices)) = (self.sheet.get(), &self.indices.buffer) else {
+            return;
+        };
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(group, &sheet.bind_group, &[]);
+        pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint16);
+        if self.static_normals.bind(pass, self.statics.stream.quads) {
+            self.statics.stream.draw(pass, &self.statics.visible);
+        }
+        if self.dynamic_normals.bind(pass, self.dynamics.quads) {
+            self.dynamics.draw_all(pass);
+        }
     }
 
     pub fn prepare(

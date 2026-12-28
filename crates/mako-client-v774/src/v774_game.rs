@@ -3033,6 +3033,7 @@ impl Game {
 
     /// Uploads everything the 1.21.11 world, HUD and screens draw with.
     fn install(&mut self, renderer: &mut Renderer) {
+        renderer.set_v774(true);
         renderer.set_low_latency(self.options.low_latency);
         renderer.set_modern_crumbs(true);
         renderer.set_cloud_settings(cloud_settings(self.drawn_quality().clouds));
@@ -10387,6 +10388,7 @@ impl Game {
                  window,
                  mut renderer,
              }| {
+                renderer.set_v774(false);
                 renderer.leave_game();
                 (window, renderer)
             },

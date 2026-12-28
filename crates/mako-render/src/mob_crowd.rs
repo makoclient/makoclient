@@ -99,7 +99,7 @@ pub struct PlayerDraw<'a> {
     pub bed: Option<[f32; 2]>,
     /// Stuck arrows and the seed that places them.
     pub arrows: (u8, i32),
-    pub lamp: [f32; 3],
+    pub lamp: crate::daylight::Lamp,
     pub ghost: bool,
 }
 
@@ -112,7 +112,7 @@ impl PlayerDraw<'_> {
             hat: None,
             bed: None,
             arrows: (0, 0),
-            lamp: [1.0; 3],
+            lamp: crate::daylight::Lamp::FULL,
             ghost: false,
         }
     }
@@ -337,7 +337,7 @@ mod tests {
                 p.rose = (n % 2) as f32;
                 p.beg = (n % 2) as f32;
                 p.flip = if n % 9 == 8 { 1.0 } else { 0.0 };
-                p.light = [0.4 + (n % 3) as f32 * 0.2, 0.7, 1.0];
+                p.light = [0.4 + (n % 3) as f32 * 0.2, 0.7, 1.0].into();
                 if i == 100 {
                     p.position.x = f32::NAN;
                 }
@@ -592,7 +592,7 @@ mod tests {
                     hat: (i % 5 == 2).then(hat),
                     bed: (i % 13 == 5).then_some([1.0, 0.0]),
                     arrows: (if i % 9 == 4 { 3 } else { 0 }, i as i32),
-                    lamp: [0.4 + (i % 3) as f32 * 0.2, 0.7, 1.0],
+                    lamp: [0.4 + (i % 3) as f32 * 0.2, 0.7, 1.0].into(),
                     ghost: i % 10 == 8,
                     ..PlayerDraw::new(player)
                 }

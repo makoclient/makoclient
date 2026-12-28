@@ -1,3 +1,4 @@
+use mako_assets::Image;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::mpsc;
@@ -11,7 +12,7 @@ use mako_world::blocks::render_tables;
 use wgpu::util::DeviceExt;
 
 use crate::arena::{Dirty, FreeList};
-use crate::atlas::{TileMips, mip_chain};
+use crate::atlas::{TileMips, data_mip_chain, mip_chain};
 use crate::cull::{GpuCull, Record};
 use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
@@ -88,7 +89,7 @@ const fn id_attribute(location: u32) -> [wgpu::VertexAttribute; 1] {
 }
 
 const SECTION_ID: [wgpu::VertexAttribute; 1] = id_attribute(1);
-const SECTION_ID_LAYOUT: wgpu::VertexBufferLayout<'static> = id_layout(&SECTION_ID);
+pub(crate) const SECTION_ID_LAYOUT: wgpu::VertexBufferLayout<'static> = id_layout(&SECTION_ID);
 
 fn instance_ids(device: &wgpu::Device, count: u32) -> wgpu::Buffer {
     let ids: Vec<u32> = (0..count).collect();
@@ -407,13 +408,54 @@ pub struct WorldStats {
 /// numbers.
 struct Page {
     buffer: Option<wgpu::Buffer>,
+    /// Four bytes per vertex: which block it is from. Only there while a shader pack asks for it.
+    entities: Option<wgpu::Buffer>,
     free: FreeList,
+}
+
+/// How a shader pack draws one kind of terrain. Its own bind groups have to be set already.
+pub(crate) struct PackTerrain<'a> {
+    pub pipeline: &'a wgpu::RenderPipeline,
+    /// Where the pipeline has the terrain's own bind group.
+    pub group: u32,
+    /// Whether it reads the block of each vertex, from vertex buffer 2.
+    pub entities: bool,
+}
+
+/// What `mc_Entity` is per block state: `(id << 4) | meta`, with an id from the pack or the block's own.
+pub(crate) type EntityTable = Box<[i32]>;
+
+/// `mc_Entity` where the block is not known.
+const NO_ENTITY: i32 = -16;
+
+const ENTITY_SIZE: u64 = std::mem::size_of::<i32>() as u64;
+
+fn entity_buffer(device: &wgpu::Device, vertices: u32) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("section blocks"),
+        size: u64::from(vertices) * ENTITY_SIZE,
+        usage: wgpu::BufferUsages::VERTEX
+            | wgpu::BufferUsages::COPY_SRC
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// The entity stream of a section with `len` vertices.
+fn entity_stream(table: &[i32], blocks: &[u16], len: u32, out: &mut Vec<i32>) {
+    out.clear();
+    for block in blocks {
+        let entity = table.get(usize::from(*block)).copied();
+        out.extend_from_slice(&[entity.unwrap_or(NO_ENTITY); 4]);
+    }
+    out.resize(len as usize, NO_ENTITY);
 }
 
 impl Page {
     fn closed() -> Self {
         Self {
             buffer: None,
+            entities: None,
             free: FreeList::new(0),
         }
     }
@@ -539,6 +581,7 @@ pub struct WorldRenderer {
     pipelines: Deferred<[wgpu::RenderPipeline; 4]>,
     /// The same passes for a 1.21.11 atlas, built when one is set.
     pipelines_v774: Option<Deferred<[wgpu::RenderPipeline; 4]>>,
+    translucent_depth: std::sync::OnceLock<wgpu::RenderPipeline>,
     color_format: wgpu::TextureFormat,
     bind_group: wgpu::BindGroup,
     layout: wgpu::BindGroupLayout,
@@ -606,6 +649,10 @@ pub struct WorldRenderer {
     atlas_texture: wgpu::Texture,
     atlas_view: wgpu::TextureView,
     atlas_sampler: wgpu::Sampler,
+    companion_source: Option<Box<BlockAtlas>>,
+    /// The `_n` and the `_s` atlas, from when a shader pack first reads them.
+    companions: [Option<wgpu::TextureView>; 2],
+    checked: [bool; 2],
     animator: Option<Animator>,
     tile_mips: TileMips,
     page_vertices: u32,
@@ -636,6 +683,22 @@ pub struct WorldRenderer {
     /// The page and draw of every visible run of translucent faces, far to near.
     translucent: Vec<(u32, DrawIndexedIndirect)>,
     see_through: SeeThrough,
+    /// Distinguishes pack changes even when they happen between two queue pumps.
+    block_generation: u64,
+    entity_table: Option<EntityTable>,
+    entity_scratch: Vec<i32>,
+    shadow: ShadowDraws,
+}
+
+/// The terrain a shader pack's light sees, which is not what the camera sees.
+#[derive(Default)]
+struct ShadowDraws {
+    /// The slots of the sections, by page.
+    slots: Vec<(u32, u32)>,
+    draws: Vec<DrawIndexedIndirect>,
+    /// Which of `draws` are for each kind of terrain and page.
+    groups: [Vec<DrawGroup>; 3],
+    buffer: Option<wgpu::Buffer>,
 }
 
 fn section_min(pos: SectionPos) -> Vec3 {
@@ -772,6 +835,54 @@ fn write_tile(
     );
 }
 
+/// A texture with the levels of `chain`. Its values are read as they are, not as sRGB.
+fn chain_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    chain: &[Image],
+) -> wgpu::Texture {
+    let size = |image: &Image| wgpu::Extent3d {
+        width: image.width,
+        height: image.height,
+        depth_or_array_layers: 1,
+    };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some(label),
+        size: chain.first().map(size).unwrap_or_default(),
+        mip_level_count: chain.len() as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (level, image) in chain.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: level as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &image.rgba,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(image.width * 4),
+                rows_per_image: Some(image.height),
+            },
+            size(image),
+        );
+    }
+    texture
+}
+
+/// The atlas, kept only if it has `_n` or `_s` tiles for a shader pack to read.
+fn companion_source(atlas: &BlockAtlas) -> Option<Box<BlockAtlas>> {
+    let has = |name: &String| name.ends_with("_n") || name.ends_with("_s");
+    atlas.tiles.keys().any(has).then(|| Box::new(atlas.clone()))
+}
+
 fn atlas_texture(device: &wgpu::Device, queue: &wgpu::Queue, atlas: &BlockAtlas) -> wgpu::Texture {
     let image = &atlas.image;
     let chain = match &atlas.mips {
@@ -861,6 +972,27 @@ fn index_data() -> Vec<u32> {
     out
 }
 
+/// Writes `draws` to `buffer`, which grows as needed.
+fn upload_indirect(
+    (device, queue): (&wgpu::Device, &GatedQueue),
+    label: &str,
+    draws: &[DrawIndexedIndirect],
+    buffer: &mut Option<wgpu::Buffer>,
+) {
+    let bytes: &[u8] = bytemuck::cast_slice(draws);
+    let size = bytes.len() as u64;
+    let fits = buffer.take().filter(|buffer| buffer.size() >= size);
+    let buffer = buffer.insert(fits.unwrap_or_else(|| {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size.next_power_of_two().max(1 << 16),
+            usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }));
+    queue.write_buffer(buffer, 0, bytes);
+}
+
 fn world_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
@@ -906,6 +1038,77 @@ fn world_bind_group(
     })
 }
 
+/// Makes pipelines of the terrain shader `source`: label, fragment function, culled side, blending,
+/// whether depth is written, and the channels that are.
+fn terrain_pipeline_factory(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    color_format: wgpu::TextureFormat,
+    source: Cow<'static, str>,
+    vertex: &'static str,
+) -> impl Fn(
+    &str,
+    &str,
+    Option<wgpu::Face>,
+    Option<wgpu::BlendState>,
+    bool,
+    wgpu::ColorWrites,
+) -> wgpu::RenderPipeline {
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("world"),
+        bind_group_layouts: &[Some(layout)],
+        immediate_size: 0,
+    });
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("terrain"),
+        source: wgpu::ShaderSource::Wgsl(source),
+    });
+    let device = device.clone();
+    move |label, fragment, cull, blend, depth_write, write_mask| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some(vertex),
+                compilation_options: Default::default(),
+                buffers: &[
+                    Some(wgpu::VertexBufferLayout {
+                        array_stride: VERTEX_SIZE,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &wgpu::vertex_attr_array![0 => Uint32x3],
+                    }),
+                    Some(SECTION_ID_LAYOUT),
+                ],
+            },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: cull,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fragment),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend,
+                    write_mask,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    }
+}
+
 /// The opaque, cutout and translucent pass of a terrain shader, then the one-sided cutout pass. The
 /// four names are its vertex function and their fragment functions.
 fn terrain_pipelines(
@@ -917,59 +1120,12 @@ fn terrain_pipelines(
     cutout_cull: Option<wgpu::Face>,
     see_through_depth: bool,
 ) -> Deferred<[wgpu::RenderPipeline; 4]> {
-    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("world"),
-        bind_group_layouts: &[Some(layout)],
-        immediate_size: 0,
-    });
-    let device = device.clone();
+    let (device, layout) = (device.clone(), layout.clone());
     Deferred::after_first_frame(move || {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("terrain"),
-            source: wgpu::ShaderSource::Wgsl(source),
-        });
+        let factory = terrain_pipeline_factory(&device, &layout, color_format, source, vertex);
         let make = |label, fragment, cull, blend, depth_write| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(&pipeline_layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vertex),
-                    compilation_options: Default::default(),
-                    buffers: &[
-                        Some(wgpu::VertexBufferLayout {
-                            array_stride: VERTEX_SIZE,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &wgpu::vertex_attr_array![0 => Uint32x3],
-                        }),
-                        Some(SECTION_ID_LAYOUT),
-                    ],
-                },
-                primitive: wgpu::PrimitiveState {
-                    cull_mode: cull,
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fragment),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: color_format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
+            let all = wgpu::ColorWrites::ALL;
+            factory(label, fragment, cull, blend, depth_write, all)
         };
         let back = Some(wgpu::Face::Back);
         let cutout_one_sided = make("cutout one-sided", cutout, back, None, true);
@@ -1191,6 +1347,7 @@ impl WorldRenderer {
                 .mips
                 .is_some()
                 .then(|| v774_pipelines(device, &layout, color_format)),
+            translucent_depth: Default::default(),
             color_format,
             bind_group,
             layout,
@@ -1249,6 +1406,9 @@ impl WorldRenderer {
             atlas_texture,
             atlas_view,
             atlas_sampler: sampler,
+            companion_source: companion_source(atlas),
+            companions: [None, None],
+            checked: [false; 2],
             animator: None,
             tile_mips: TileMips::default(),
             page_vertices,
@@ -1276,6 +1436,235 @@ impl WorldRenderer {
             culling_now: false,
             translucent: Vec::new(),
             see_through: SeeThrough::default(),
+            block_generation: 0,
+            entity_table: None,
+            entity_scratch: Vec::new(),
+            shadow: ShadowDraws::default(),
+        }
+    }
+
+    pub(crate) fn layout(&self) -> &wgpu::BindGroupLayout {
+        &self.layout
+    }
+
+    /// Whether synchronous section rebuilds need per-quad states too.
+    pub fn needs_block_ids(&self) -> bool {
+        self.entity_table.is_some()
+    }
+
+    pub(crate) fn block_generation(&self) -> Option<u64> {
+        self.needs_block_ids().then_some(self.block_generation)
+    }
+
+    /// Release the terrain streams, shadow draws and depth pipeline on unload.
+    pub(crate) fn clear_pack_resources(&mut self) {
+        self.set_entity_table(None);
+        self.shadow = ShadowDraws::default();
+        self.companions = [None, None];
+        self.checked = [false; 2];
+        self.translucent_depth.take();
+    }
+
+    /// Starts (or stops) keeping the block of each vertex on the GPU.
+    pub(crate) fn set_entity_table(&mut self, table: Option<EntityTable>) {
+        if table.is_none() && self.entity_table.is_none() {
+            return;
+        }
+        self.entity_table = table;
+        let Some(table) = &self.entity_table else {
+            self.entity_scratch = Vec::new();
+            for page in &mut self.pages {
+                page.entities = None;
+            }
+            return;
+        };
+        self.block_generation = self.block_generation.wrapping_add(1);
+        for page in &mut self.pages {
+            if page.buffer.is_some() {
+                let vertices = page.free.capacity();
+                page.entities
+                    .get_or_insert_with(|| entity_buffer(&self.device, vertices));
+            }
+        }
+        // Existing sections have no CPU copy of their states. Use the unknown
+        // sentinel until the queue replaces them, not stale IDs from another pack.
+        for section in self.slots.iter().flatten() {
+            entity_stream(table, &[], section.len, &mut self.entity_scratch);
+            if let Some(buffer) = &self.pages[section.page as usize].entities {
+                self.queue.write_buffer(
+                    buffer,
+                    u64::from(section.offset) * ENTITY_SIZE,
+                    bytemuck::cast_slice(&self.entity_scratch),
+                );
+            }
+        }
+    }
+
+    fn upload_blocks(&mut self, mesh: &SectionMesh, page: usize, offset: u32) {
+        if let (Some(table), Some(buffer)) = (&self.entity_table, &self.pages[page].entities) {
+            let len = mesh.vertices.len() as u32;
+            entity_stream(table, &mesh.blocks, len, &mut self.entity_scratch);
+            self.queue.write_buffer(
+                buffer,
+                u64::from(offset) * ENTITY_SIZE,
+                bytemuck::cast_slice(&self.entity_scratch),
+            );
+        }
+    }
+
+    /// Draws one kind of terrain (0 opaque, 1 cutout, 2 translucent), with a shader pack's pipeline if there is
+    /// one. `late` is the second half of two-phase culling.
+    pub(crate) fn draw_kind(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        kind: usize,
+        late: bool,
+        look: Option<&PackTerrain<'_>>,
+    ) {
+        if kind == TRANSLUCENT {
+            if !late {
+                self.draw_translucent_with(pass, look);
+            }
+        } else if self.culling_now {
+            self.draw_culled_with(pass, kind..kind + 1, u32::from(late), look);
+        } else if !late {
+            self.draw_listed(pass, kind, look);
+        }
+    }
+
+    /// The translucent terrain draws no depth, so that what is behind it can still be drawn. Shader packs need
+    /// to know where the water is, though: this draws nothing but that, after the color.
+    pub(crate) fn draw_translucent_depth(&self, pass: &mut wgpu::RenderPass<'_>) {
+        let look = PackTerrain {
+            pipeline: self.translucent_depth.get_or_init(|| {
+                let make = terrain_pipeline_factory(
+                    &self.device,
+                    &self.layout,
+                    self.color_format,
+                    include_str!("shader.wgsl").into(),
+                    "vs_main",
+                );
+                make(
+                    "translucent depth",
+                    "fs_cutout",
+                    Some(wgpu::Face::Back),
+                    None,
+                    true,
+                    wgpu::ColorWrites::empty(),
+                )
+            }),
+            group: 0,
+            entities: false,
+        };
+        self.draw_kind(pass, TRANSLUCENT, false, Some(&look));
+    }
+
+    /// Finds the sections for `draw_shadow`. `view_proj` maps positions relative to the render origin, and nothing
+    /// further than `reach` from the eye casts a shadow. Call after `prepare`.
+    pub(crate) fn prepare_shadow(&mut self, view_proj: &Mat4, reach: Option<f32>) {
+        profiling::scope!("world prepare shadow");
+        let Some(relative) = self.relative else {
+            return;
+        };
+        let frustum = Frustum::from_view_proj(view_proj);
+        let shift = relative.origin.as_vec3();
+        let shadow = &mut self.shadow;
+        shadow.slots.clear();
+        shadow.draws.clear();
+        shadow.groups.iter_mut().for_each(Vec::clear);
+        for (slot, section) in (0..).zip(&self.slots) {
+            let Some(section) = section else { continue };
+            let min = section_min(section.pos);
+            let [lo, hi] = section
+                .bounds
+                .map(|b| min + Vec3::from(b.map(f32::from)) - shift);
+            let near = relative.eye.clamp(lo, hi);
+            if reach.is_none_or(|reach| near.distance_squared(relative.eye) <= reach * reach)
+                && frustum.intersects_aabb(lo, hi)
+            {
+                shadow.slots.push((section.page, slot));
+            }
+        }
+        shadow.slots.sort_unstable();
+        for (kind, groups) in shadow.groups.iter_mut().enumerate() {
+            for (page, slot) in &shadow.slots {
+                let Some(section) = &self.slots[*slot as usize] else {
+                    continue;
+                };
+                if section.counts[kind] == 0 {
+                    continue;
+                }
+                if groups.last().is_none_or(|group| group.page != *page) {
+                    groups.push(DrawGroup {
+                        page: *page,
+                        first: shadow.draws.len() as u32,
+                        count: 0,
+                    });
+                }
+                if let Some(group) = groups.last_mut() {
+                    group.count += 1;
+                }
+                let before: u32 = section.counts[..kind].iter().sum();
+                shadow.draws.push(DrawIndexedIndirect {
+                    index_count: section.counts[kind] / 4 * 6,
+                    instance_count: 1,
+                    first_index: 0,
+                    base_vertex: (section.offset + before) as i32,
+                    first_instance: *slot,
+                });
+            }
+        }
+        if self.multi_draw && !shadow.draws.is_empty() {
+            let bytes: &[u8] = bytemuck::cast_slice(&shadow.draws);
+            let size = bytes.len() as u64;
+            if shadow.buffer.as_ref().is_none_or(|b| b.size() < size) {
+                shadow.buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("shadow draws"),
+                    size: size.next_power_of_two(),
+                    usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            if let Some(buffer) = &shadow.buffer {
+                self.queue.write_buffer(buffer, 0, bytes);
+            }
+        }
+    }
+
+    /// Draws one kind of the terrain that `prepare_shadow` found.
+    pub(crate) fn draw_shadow(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        kind: usize,
+        look: &PackTerrain<'_>,
+    ) {
+        let shadow = &self.shadow;
+        let groups = &shadow.groups[kind];
+        if groups.is_empty() {
+            return;
+        }
+        self.bind_world(pass, Some(look));
+        pass.set_pipeline(look.pipeline);
+        for group in groups {
+            if !self.set_page(pass, group.page, Some(look)) {
+                continue;
+            }
+            match shadow.buffer.as_ref().filter(|_| self.multi_draw) {
+                Some(buffer) => {
+                    let offset = u64::from(group.first) * INDIRECT_STRIDE;
+                    pass.multi_draw_indexed_indirect(buffer, offset, group.count);
+                }
+                None => {
+                    let first = group.first as usize;
+                    for draw in &shadow.draws[first..first + group.count as usize] {
+                        pass.draw_indexed(
+                            0..draw.index_count,
+                            draw.base_vertex,
+                            draw.first_instance..draw.first_instance + 1,
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -1287,6 +1676,43 @@ impl WorldRenderer {
 
     pub fn atlas_view(&self) -> &wgpu::TextureView {
         &self.atlas_view
+    }
+
+    /// The `_n` and the `_s` textures of the atlas, each only if it is `wanted` and there are any.
+    pub(crate) fn companions(&mut self, wanted: [bool; 2]) -> [Option<wgpu::TextureView>; 2] {
+        let Self {
+            companion_source,
+            companions,
+            device,
+            queue,
+            terrain,
+            ..
+        } = self;
+        let images = [
+            ("block normals", "_n", crate::atlas::FLAT_NORMAL),
+            ("block specular", "_s", crate::atlas::NO_SPECULAR),
+        ];
+        for (index, ((slot, wanted), (label, suffix, default))) in
+            companions.iter_mut().zip(wanted).zip(images).enumerate()
+        {
+            if !wanted {
+                *slot = None;
+                self.checked[index] = false;
+                continue;
+            }
+            if std::mem::replace(&mut self.checked[index], true) {
+                continue;
+            }
+            let image = companion_source
+                .as_deref()
+                .and_then(|atlas| crate::atlas::companion(atlas, suffix, default));
+            if let Some(image) = image {
+                let chain = data_mip_chain(&image, terrain.mipmap_levels);
+                let texture = chain_texture(device, queue, label, &chain);
+                *slot = Some(texture.create_view(&Default::default()));
+            }
+        }
+        companions.clone()
     }
 
     #[cfg(test)]
@@ -1497,6 +1923,7 @@ impl WorldRenderer {
         });
         self.dirty_slots.mark(slot, 1);
         self.track_section(slot);
+        self.upload_blocks(mesh, page, offset);
         Some(VertexPlace {
             buffer: self.pages[page].buffer.clone()?,
             offset: u64::from(offset) * VERTEX_SIZE,
@@ -1649,6 +2076,7 @@ impl WorldRenderer {
     pub(crate) fn set_atlas(&mut self, atlas: &BlockAtlas) {
         self.atlas_tiles.clone_from(&atlas.tiles);
         self.atlas_copies = own_copies(atlas);
+        self.companion_source = companion_source(atlas);
         self.atlas_texture = atlas_texture(&self.device, &self.queue, atlas);
         if atlas.mips.is_some() && self.pipelines_v774.is_none() {
             self.pipelines_v774 = Some(v774_pipelines(
@@ -1815,6 +2243,8 @@ impl WorldRenderer {
         self.atlas_view = view;
         self.atlas_sampler = sampler;
         self.bind();
+        self.companions = [None, None];
+        self.checked = [false; 2];
     }
 
     pub fn set_tile_table(&mut self, tiles: Vec<[f32; 4]>) {
@@ -1897,6 +2327,14 @@ impl WorldRenderer {
             culling_now: _,
             translucent: _,
             pipelines_v774: _,
+            translucent_depth: _,
+            companion_source: _,
+            companions: _,
+            checked: _,
+            block_generation: _,
+            entity_table: _,
+            entity_scratch: _,
+            shadow: _,
             color_format: _,
             fade_seconds: _,
             fade_clock: _,
@@ -2122,17 +2560,26 @@ impl WorldRenderer {
         kinds: std::ops::Range<usize>,
         phase: u32,
     ) {
+        self.draw_culled_with(pass, kinds, phase, None);
+    }
+
+    fn draw_culled_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        kinds: std::ops::Range<usize>,
+        phase: u32,
+        look: Option<&PackTerrain<'_>>,
+    ) {
         let Some(cull) = &self.cull else {
             return;
         };
-        self.bind_world(pass);
+        self.bind_world(pass, look);
         for kind in kinds {
-            pass.set_pipeline(self.pipeline(kind));
+            pass.set_pipeline(self.look_pipeline(kind, look));
             for (page, command, count, room) in cull.draws(kind, phase) {
-                let Some(buffer) = self.page_buffer(page) else {
+                if !self.set_page(pass, page, look) {
                     continue;
-                };
-                pass.set_vertex_buffer(0, buffer.slice(..));
+                }
                 pass.multi_draw_indexed_indirect_count(
                     &cull.commands,
                     command,
@@ -2200,10 +2647,6 @@ impl WorldRenderer {
         }
     }
 
-    fn page_buffer(&self, page: u32) -> Option<&wgpu::Buffer> {
-        self.pages.get(page as usize)?.buffer.as_ref()
-    }
-
     fn open_pages(&self) -> usize {
         self.pages.iter().filter(|p| p.buffer.is_some()).count()
     }
@@ -2261,6 +2704,10 @@ impl WorldRenderer {
         let offset = free.alloc(len)?;
         let page = Page {
             buffer: Some(buffer),
+            entities: self
+                .entity_table
+                .is_some()
+                .then(|| entity_buffer(&self.device, vertices)),
             free,
         };
         let index = match self.pages.iter().position(|p| p.buffer.is_none()) {
@@ -2401,6 +2848,15 @@ impl WorldRenderer {
                     buffer,
                     u64::from(offset) * VERTEX_SIZE,
                     u64::from(s.len) * VERTEX_SIZE,
+                );
+            }
+            if let (Some(old), Some(new)) = (&self.pages[page].entities, &self.pages[to].entities) {
+                encoder.copy_buffer_to_buffer(
+                    old,
+                    u64::from(s.offset) * ENTITY_SIZE,
+                    new,
+                    u64::from(offset) * ENTITY_SIZE,
+                    u64::from(s.len) * ENTITY_SIZE,
                 );
             }
             self.pages[page].free.free(s.offset, s.len);
@@ -2682,23 +3138,12 @@ impl WorldRenderer {
     }
 
     fn write_indirect(&mut self) {
-        let bytes: &[u8] = bytemuck::cast_slice(&self.indirect);
-        let size = bytes.len() as u64;
-        if self
-            .indirect_buffer
-            .as_ref()
-            .is_none_or(|b| b.size() < size)
-        {
-            self.indirect_buffer = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("chunk draws"),
-                size: size.next_power_of_two().max(1 << 16),
-                usage: wgpu::BufferUsages::INDIRECT | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
-        }
-        if let Some(buffer) = &self.indirect_buffer {
-            self.queue.write_buffer(buffer, 0, bytes);
-        }
+        upload_indirect(
+            (&self.device, &self.queue),
+            "chunk draws",
+            &self.indirect,
+            &mut self.indirect_buffer,
+        );
     }
 
     fn translucent_quads(&self) -> u64 {
@@ -2767,7 +3212,7 @@ impl WorldRenderer {
             self.draw_culled(pass, 0..1, 0);
             return;
         }
-        self.draw_listed(pass, 0);
+        self.draw_listed(pass, 0, None);
     }
 
     pub fn draw_cutout(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -2776,48 +3221,89 @@ impl WorldRenderer {
             self.draw_culled(pass, 1..2, 0);
             return;
         }
-        self.draw_listed(pass, CUTOUT);
+        self.draw_listed(pass, CUTOUT, None);
     }
 
     pub fn draw_translucent(&self, pass: &mut wgpu::RenderPass<'_>) {
         profiling::scope!("world draw translucent");
+        self.draw_translucent_with(pass, None);
+    }
+
+    fn draw_translucent_with(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        look: Option<&PackTerrain<'_>>,
+    ) {
         if self.translucent.is_empty() {
             return;
         }
-        self.bind_world(pass);
-        pass.set_pipeline(self.pipeline(TRANSLUCENT));
+        self.bind_world(pass, look);
+        pass.set_pipeline(self.look_pipeline(TRANSLUCENT, look));
         let mut bound = u32::MAX;
         for (page, draw) in &self.translucent {
             if bound != *page {
-                let Some(buffer) = self.page_buffer(*page) else {
+                if !self.set_page(pass, *page, look) {
                     continue;
-                };
+                }
                 bound = *page;
-                pass.set_vertex_buffer(0, buffer.slice(..));
             }
             draw.draw(pass);
         }
     }
 
-    fn bind_world(&self, pass: &mut wgpu::RenderPass<'_>) {
-        pass.set_bind_group(0, &self.bind_group, &[]);
+    fn bind_world(&self, pass: &mut wgpu::RenderPass<'_>, look: Option<&PackTerrain<'_>>) {
+        pass.set_bind_group(look.map_or(0, |look| look.group), &self.bind_group, &[]);
         pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
         pass.set_vertex_buffer(1, self.section_ids.slice(..));
     }
 
-    fn draw_listed(&self, pass: &mut wgpu::RenderPass<'_>, kind: usize) {
+    fn look_pipeline<'a>(
+        &'a self,
+        kind: usize,
+        look: Option<&PackTerrain<'a>>,
+    ) -> &'a wgpu::RenderPipeline {
+        look.map_or_else(|| self.pipeline(kind), |look| look.pipeline)
+    }
+
+    /// Binds the buffers of a page. `false` if the page is closed.
+    fn set_page(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        page: u32,
+        look: Option<&PackTerrain<'_>>,
+    ) -> bool {
+        let Some(page) = self.pages.get(page as usize) else {
+            return false;
+        };
+        let Some(buffer) = &page.buffer else {
+            return false;
+        };
+        pass.set_vertex_buffer(0, buffer.slice(..));
+        if look.is_some_and(|look| look.entities)
+            && let Some(entities) = &page.entities
+        {
+            pass.set_vertex_buffer(2, entities.slice(..));
+        }
+        true
+    }
+
+    fn draw_listed(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        kind: usize,
+        look: Option<&PackTerrain<'_>>,
+    ) {
         let groups = &self.draw_groups[kind];
         if groups.is_empty() {
             return;
         }
         let commands = self.indirect_buffer.as_ref().filter(|_| self.multi_draw);
-        self.bind_world(pass);
-        pass.set_pipeline(self.pipeline(kind));
+        self.bind_world(pass, look);
+        pass.set_pipeline(self.look_pipeline(kind, look));
         for group in groups.iter().filter(|group| group.count > 0) {
-            let Some(buffer) = self.page_buffer(group.page) else {
+            if !self.set_page(pass, group.page, look) {
                 continue;
-            };
-            pass.set_vertex_buffer(0, buffer.slice(..));
+            }
             if let Some(commands) = commands {
                 let offset = u64::from(group.first) * INDIRECT_STRIDE;
                 pass.multi_draw_indexed_indirect(commands, offset, group.count);
@@ -2841,6 +3327,12 @@ impl WorldRenderer {
 
     pub fn view_turns(&self) -> u64 {
         self.view_turns
+    }
+
+    /// wgpu cannot check indirect draws on its noop backend.
+    #[cfg(test)]
+    pub(crate) fn draw_directly_for_tests(&mut self) {
+        self.multi_draw = false;
     }
 
     #[cfg(test)]
@@ -3174,6 +3666,7 @@ mod tests {
                 tints: [0xFF_FFFF; crate::mesher::PALETTE_SIZE],
                 bounds: crate::mesher::SECTION_BOUNDS,
                 sorted: false,
+                blocks: vec![1 << 4],
                 digest: 0,
             },
         );
@@ -3199,6 +3692,7 @@ mod tests {
             tints: [0xFF_FFFF; crate::mesher::PALETTE_SIZE],
             bounds: crate::mesher::SECTION_BOUNDS,
             sorted: false,
+            blocks: vec![2 << 4],
             digest: 0,
         }
     }
@@ -3813,6 +4307,52 @@ mod tests {
         assert_eq!(r.stats().draw_calls, 1 + 4);
         assert_eq!(r.stats().draw_api_calls, 1 + 4);
         assert_eq!(r.stats().drawn_quads, 5);
+    }
+
+    #[test]
+    fn pack_resources_are_opt_in_and_released() {
+        let mut r = renderer();
+        r.update_section(pos(0), quad());
+        assert!(r.translucent_depth.get().is_none());
+        assert!(r.pages[0].entities.is_none());
+        assert_eq!(r.entity_scratch.capacity(), 0);
+        r.set_entity_table(Some(vec![42; 64].into_boxed_slice()));
+        assert!(r.pages[0].entities.is_some());
+        r.update_section(pos(1), quad());
+        assert_eq!(r.entity_scratch, [42; 4]);
+        r.clear_pack_resources();
+        assert!(r.pages[0].entities.is_none());
+        assert_eq!(r.entity_scratch.capacity(), 0);
+        assert!(!r.needs_block_ids());
+    }
+
+    #[test]
+    fn shadows_come_from_sections_the_camera_does_not_see() {
+        let mut r = renderer();
+        let mut uniforms = FrameUniforms::new(&r.device);
+        for x in [-3, 0, 3, 40] {
+            r.update_section(pos(x), quad());
+        }
+        let eye = eye(0);
+        let look = Mat4::look_to_rh(eye, Vec3::X, Vec3::Y);
+        let camera = Mat4::perspective_rh(1.0, 1.0, 0.05, 1000.0) * look;
+        r.set_relative_view(Some(RelativeView {
+            view_proj: camera,
+            origin: IVec3::ZERO,
+            eye,
+        }));
+        r.prepare(&mut uniforms, &camera, eye);
+        let down = Mat4::look_to_rh(eye + Vec3::Y * 100.0, Vec3::NEG_Y, Vec3::Z);
+        let light = Mat4::orthographic_rh(-100.0, 100.0, -100.0, 100.0, 0.05, 256.0) * down;
+        let mut found = |reach| {
+            r.prepare_shadow(&light, reach);
+            assert_eq!(r.shadow.draws.len(), r.shadow.slots.len());
+            r.shadow.slots.len()
+        };
+        // Also the one behind the camera, but not the one outside of the light's box.
+        assert_eq!(found(None), 3);
+        assert_eq!(found(Some(20.0)), 1);
+        assert_eq!(found(None), 3);
     }
 
     #[test]
