@@ -4486,6 +4486,9 @@ impl Game {
             }
             PlayEvent::PlayerInfoUpdate(p) => {
                 for entry in &p.entries {
+                    if entry.name.as_deref() == Some(self.player.name.as_str()) {
+                        self.chat.set_own_uuid(entry.uuid);
+                    }
                     if let Some(session) = &entry.chat_session {
                         self.chat.set_chat_session(entry.uuid, session.is_some());
                     }
