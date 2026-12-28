@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::Arc;
 
 use mako_protocol::v774::play::{
     COMMAND_NODE_ARGUMENT, COMMAND_NODE_LITERAL, CommandNode, CommandProperties,
@@ -11,9 +12,14 @@ use mako_protocol::v774::play::{
 use mako_world_v774::RegistryLookups;
 
 use crate::v774_command_faults::{
-    Fault, NOWHERE, Number, components_end, fault, range_end, selector_end, word_fault,
+    Fault, NOWHERE, Number, components_end, fault, particle_needs, range_end, selector_end,
+    word_fault,
 };
-use crate::v774_offers::{Names, Offers, quote_end};
+use crate::v774_command_values::{
+    block_end, component_end, compound_end, dialog_end, particle_options, path_end, predicate_end,
+    value,
+};
+use crate::v774_offers::{COLORS, Names, Offers, Properties, full, quote_end};
 use crate::v774_suggest::{CommandTree, GAMEMODES, MAX_DEPTH, MAX_VISITS, argument_length};
 
 /// The text before an error's `<--[HERE]` (real frames: `...eative @s <--[HERE]`).
@@ -25,7 +31,11 @@ const MAX_LINES: usize = 32;
 
 /// The registry names an argument can be checked against, without `minecraft:`.
 #[derive(Default)]
-pub struct KnownNames(HashMap<String, HashSet<String>>);
+pub struct KnownNames {
+    registries: HashMap<String, HashSet<String>>,
+    block_tags: HashSet<String>,
+    properties: Arc<HashMap<String, Properties>>,
+}
 
 impl KnownNames {
     /// The items, the blocks and every registry the tree's arguments name.
@@ -41,6 +51,7 @@ impl KnownNames {
             "minecraft:entity_type",
             "minecraft:particle_type",
             "minecraft:data_component_type",
+            "minecraft:enchantment",
         ]) {
             if known.contains_key(registry) {
                 continue;
@@ -51,12 +62,40 @@ impl KnownNames {
                 .collect();
             known.insert(registry.to_string(), names);
         }
-        Self(known)
+        let block_tags = lookups
+            .tags("minecraft:block")
+            .map(|(name, _)| name.strip_prefix("minecraft:").unwrap_or(name).to_string())
+            .collect();
+        Self {
+            registries: known,
+            block_tags,
+            properties: Arc::default(),
+        }
+    }
+
+    /// The properties of every block, without which any property is taken.
+    pub fn set_properties(&mut self, properties: Arc<HashMap<String, Properties>>) {
+        self.properties = properties;
+    }
+
+    fn properties_of(&self, block: &str) -> Option<&[(String, Vec<String>)]> {
+        (!self.properties.is_empty()).then(|| {
+            self.properties
+                .get(&full(block))
+                .map_or(&[][..], Vec::as_slice)
+        })
+    }
+
+    fn lacks_block_tag(&self, tag: &str) -> bool {
+        !self.block_tags.is_empty()
+            && !self
+                .block_tags
+                .contains(tag.strip_prefix("minecraft:").unwrap_or(tag))
     }
 
     /// Whether the registry is known and has no such entry.
     fn lacks(&self, registry: &str, name: &str) -> bool {
-        self.0.get(registry).is_some_and(|names| {
+        self.registries.get(registry).is_some_and(|names| {
             !names.is_empty() && !names.contains(name.strip_prefix("minecraft:").unwrap_or(name))
         })
     }
@@ -130,7 +169,12 @@ impl CommandLine {
         let word = parsed.end + (rest.len() - rest.trim_start_matches(' ').len());
         let wrong = word < line.len();
         let hint = if wrong && cursor == line.len() && !offered {
-            Some(Hint::Errors(parsed.errors(line, word, lang)))
+            // The real client points past one space only (`/ give`, `/execute  as`).
+            let at = match parsed.steps.is_empty() {
+                true => parsed.end,
+                false => word.min(parsed.end + 1),
+            };
+            Some(Hint::Errors(parsed.errors(line, at, lang)))
         } else {
             let (parent, at) = parsed
                 .steps
@@ -311,11 +355,13 @@ fn argument_end(
     let length = argument_length(node, rest).unwrap_or(rest.len());
     let taken = &rest[..length];
     let id = &taken[..taken.find(['[', '{']).unwrap_or(length)];
-    let full = || match id.contains(':') {
-        true => id.to_string(),
-        false => format!("minecraft:{id}"),
-    };
+    let id_of = || full(id);
+    let within = |end: Result<usize, Fault>| end.map_err(|fault| fault.within(at));
     match node.parser {
+        Some(5) if node.properties == CommandProperties::StringMode(0) => {
+            let run = rest.find(|c: char| !name_char(c)).unwrap_or(rest.len());
+            return Ok(at + run);
+        }
         Some(0) => match taken {
             "true" | "false" => {}
             _ => return fault("parsing.bool.invalid", &[taken], at),
@@ -330,11 +376,15 @@ fn argument_end(
             };
             let whole = matches!(node.parser, Some(8 | 9));
             let mut from = at;
+            let local = matches!(node.parser, Some(8 | 10)) && rest.starts_with('^');
             for place in 0..places {
                 let word = &line[from..at + length];
                 let word = &word[..word.find(' ').unwrap_or(word.len())];
                 if word.is_empty() {
-                    return fault(incomplete, &[], at);
+                    return fault("parsing.double.expected", &[], from);
+                }
+                if word.starts_with('^') != local {
+                    return fault("argument.pos.mixed", &[], if local { at } else { from });
                 }
                 let offset = word.strip_prefix(['~', '^']);
                 if offset != Some("") {
@@ -360,28 +410,70 @@ fn argument_end(
                 }
             }
         }
-        Some(12) if known.lacks("minecraft:block", id) => {
-            return fault("argument.block.id.invalid", &[&full()], at);
+        Some(parser @ (12 | 13)) => {
+            let name = &taken[..taken.find(['[', '{', ']']).unwrap_or(length)];
+            let tag = name.strip_prefix('#').filter(|_| parser == 13);
+            match tag {
+                Some(tag) if known.lacks_block_tag(tag) => {
+                    return fault("arguments.block.tag.unknown", &[tag], at);
+                }
+                None if known.lacks("minecraft:block", name) => {
+                    let name = full(name);
+                    return fault("argument.block.id.invalid", &[&name], at);
+                }
+                _ => {}
+            }
+            let values = tag.map_or_else(|| known.properties_of(name), |_| None);
+            return within(block_end(line, at + name.len(), name, values));
         }
         Some(14) if known.lacks("minecraft:item", id) => {
-            return fault("argument.item.id.invalid", &[&full()], at);
+            return fault("argument.item.id.invalid", &[&id_of()], at);
         }
         Some(14) if taken.starts_with(&format!("{id}[")) => {
             let end = components_end(line, at + id.len() + 1, &|registry, name| {
                 known.lacks(registry, name)
             });
-            return end.map_err(|fault| fault.within(at));
+            return within(end);
+        }
+        Some(14) if taken.starts_with(&format!("{id}{{")) => return Ok(at + id.len()),
+        Some(15) if taken.starts_with(&format!("{id}[")) => {
+            return within(predicate_end(line, at + id.len()));
+        }
+        Some(18) => return within(component_end(line, at, false)),
+        Some(19) => return within(component_end(line, at, true)),
+        Some(21) => return within(compound_end(line, at)),
+        Some(22) => return within(value(line, at).map(|(_, end)| end)),
+        Some(23) => return within(path_end(line, at)),
+        Some(25) if !criterion(taken) => {
+            return fault("argument.criteria.invalid", &[taken], at);
+        }
+        Some(27) => {
+            let name = full(id);
+            if known.lacks("minecraft:particle_type", &name) {
+                return fault("particle.notFound", &[&name], at + id.len());
+            }
+            let (needed, missing) = particle_needs(&name);
+            if taken.len() > id.len() {
+                return within(particle_options(line, at + id.len(), needed, missing));
+            }
+            if !needed.is_empty() {
+                return fault("particle.invalidOptions", &[missing], NOWHERE);
+            }
         }
         Some(42) if !GAMEMODES.contains(&taken) => {
             return fault("argument.gamemode.invalid", &[taken], at + length);
         }
+        Some(46) if taken.starts_with('#') => {
+            return fault("argument.resource.invalid_type", &[taken], at);
+        }
+        Some(55) if taken.starts_with('{') => return within(dialog_end(line, at)),
         Some(46) => {
             if let CommandProperties::Registry(registry) = &node.properties
                 && known.lacks(registry, taken)
             {
                 return fault(
                     "argument.resource.not_found",
-                    &[&full(), registry],
+                    &[&id_of(), registry],
                     at + length,
                 );
             }
@@ -432,14 +524,12 @@ fn entity_end(
             && taken
                 .bytes()
                 .all(|byte| byte == b'-' || byte.is_ascii_hexdigit());
-        let name = taken.len() <= MAX_NAME
-            && !taken.is_empty()
-            && taken
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'+'));
-        return match uuid || name {
-            true => Ok(end),
-            false => fault("argument.entity.invalid", &[], at),
+        // What stands after the name is the error of a missing space.
+        let name = taken.find(|c: char| !name_char(c)).unwrap_or(taken.len());
+        return match () {
+            () if uuid => Ok(end),
+            () if (1..=MAX_NAME).contains(&name) => Ok(at + name),
+            () => fault("argument.entity.invalid", &[], at),
         };
     };
     let (kind, options) = selector.split_at(selector.find('[').unwrap_or(selector.len()));
@@ -467,6 +557,33 @@ fn entity_end(
         "e" | "n" if players => fault("argument.player.entities", &[], at),
         _ => Ok(end),
     }
+}
+
+fn name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '+')
+}
+
+/// Whether a scoreboard can count this. Statistics are not checked past their namespace.
+fn criterion(word: &str) -> bool {
+    const PLAIN: [&str; 11] = [
+        "air",
+        "armor",
+        "deathCount",
+        "dummy",
+        "food",
+        "health",
+        "level",
+        "playerKillCount",
+        "totalKillCount",
+        "trigger",
+        "xp",
+    ];
+    let team = word
+        .strip_prefix("teamkill.")
+        .or_else(|| word.strip_prefix("killedByTeam."));
+    PLAIN.contains(&word)
+        || team.is_some_and(|color| COLORS.contains(&color))
+        || (word.starts_with("minecraft.") && word.contains(':'))
 }
 
 fn number_end(properties: &CommandProperties, line: &str, at: usize) -> Result<usize, Fault> {

@@ -1,6 +1,7 @@
 //! Why an argument of a command line does not fit, as the real client words it. The rules and the
 //! places the errors point to were read off `1.21.11-chat-line`; the texts are the language file's.
 
+use crate::v774_command_values::stack_value_end;
 use crate::v774_offers::{
     COLORS, HIDDEN_COMPONENTS, OPTIONS, SORTS, Selector, full, skip_spaces, slots, string, tag_end,
     word_end,
@@ -279,7 +280,6 @@ pub fn word_fault(parser: i32, word: &str, at: usize, lacks: &Lacks) -> Result<(
         26 if !["%=", "*=", "+=", "-=", "/=", "<", "=", ">", "><"].contains(&word) => {
             fault("arguments.operation.invalid", &[], NOWHERE)
         }
-        27 => particle_fault(word, at, lacks),
         30 => {
             let team = word.strip_prefix("sidebar.team.");
             let team = team.is_some_and(|color| COLORS.contains(&color));
@@ -308,28 +308,22 @@ pub fn word_fault(parser: i32, word: &str, at: usize, lacks: &Lacks) -> Result<(
 /// Stands for an error that points nowhere: only its message is shown.
 pub const NOWHERE: usize = usize::MAX - 1;
 
-fn particle_fault(word: &str, at: usize, lacks: &Lacks) -> Result<(), Fault> {
-    let id = &word[..word.find('{').unwrap_or(word.len())];
-    let name = full(id);
-    if lacks("minecraft:particle_type", &name) {
-        return fault("particle.notFound", &[&name], at + id.len());
-    }
-    // What a particle needs is the game's own wording; these were recorded.
-    let missing = match name.trim_start_matches("minecraft:") {
+/// The options a particle cannot do without and how the game words their lack, which was
+/// recorded.
+pub fn particle_needs(name: &str) -> (&'static [&'static str], &'static str) {
+    match name.trim_start_matches("minecraft:") {
         "block" | "block_crumble" | "block_marker" | "dust_pillar" | "falling_dust" => {
-            "No key block_state in MapLike[{}]"
+            (&["block_state"], "No key block_state in MapLike[{}]")
         }
-        "dust" => "No key scale in MapLike[{}]; No key color in MapLike[{}]",
-        _ => return Ok(()),
-    };
-    match id.len() == word.len() {
-        true => fault("particle.invalidOptions", &[missing], NOWHERE),
-        false => Ok(()),
+        "dust" => (
+            &["scale", "color"],
+            "No key scale in MapLike[{}]; No key color in MapLike[{}]",
+        ),
+        _ => (&[], ""),
     }
 }
 
-/// Checks the components in the brackets of a stack, from the byte after the bracket on. What a
-/// component may hold is not checked.
+/// Checks the components in the brackets of a stack, from the byte after the bracket on.
 pub fn components_end(line: &str, mut at: usize, lacks: &Lacks) -> Result<usize, Fault> {
     let mut used: Vec<String> = Vec::new();
     loop {
@@ -351,20 +345,13 @@ pub fn components_end(line: &str, mut at: usize, lacks: &Lacks) -> Result<usize,
         if used.contains(&name) {
             return fault("arguments.item.component.repeated", &[&name], NOWHERE);
         }
-        used.push(name);
+        used.push(name.clone());
         at = skip_spaces(line, end);
         if !removed {
             if !line[at..].starts_with('=') {
                 return fault("parsing.expected", &["="], at);
             }
-            let value = skip_spaces(line, at + 1);
-            at = match tag_end(line, value) {
-                Some(end) => skip_spaces(line, end),
-                None if value == line.len() => {
-                    return fault("snbt.parser.expected_unquoted_string", &[], value);
-                }
-                None => return fault("command.unknown.argument", &[], WHOLE),
-            };
+            at = skip_spaces(line, stack_value_end(line, at + 1, &name, lacks)?);
         }
         match line[at..].chars().next() {
             Some(',') => at += 1,

@@ -150,7 +150,7 @@ impl Offers {
     }
 }
 
-type Properties = Vec<(String, Vec<String>)>;
+pub(crate) type Properties = Vec<(String, Vec<String>)>;
 
 /// The names the arguments offer. Those of the server's registries and tags change with it.
 #[derive(Default)]

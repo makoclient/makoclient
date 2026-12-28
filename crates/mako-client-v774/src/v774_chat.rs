@@ -1706,6 +1706,7 @@ impl ChatOverlay {
         if self.names.properties.is_empty() {
             self.names.properties = Arc::new(block_properties(blocks));
         }
+        self.known.set_properties(self.names.properties.clone());
         if let Some(input) = &mut self.input {
             input.command = None;
         }

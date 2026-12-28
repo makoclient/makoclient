@@ -223,6 +223,14 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
         let context = [
             ("command.context.parse_error", "%s at position %s: %s"),
             ("command.context.here", "<--[HERE]"),
+            (
+                "particle.invalidOptions",
+                "Can't parse particle options: %s",
+            ),
+            (
+                "arguments.item.component.repeated",
+                "Item component '%s' was repeated, but only one value can be specified",
+            ),
         ];
         let context = context.map(|(key, text)| (key.to_owned(), text.to_owned()));
         let mut chat = ChatOverlay::new(HashMap::from(context));
@@ -392,7 +400,6 @@ fn the_chat_offers_and_asks_what_the_real_client_does() -> Result {
         failures.len(),
         failures.join("\n")
     );
-    // Mostly NBT, component values and block properties, which are not checked (see the checklist).
     assert!(
         wrong_keys.iter().eq(KNOWN_WRONG_LINES.lines()),
         "the list of wrong lines is another one"
