@@ -3680,6 +3680,24 @@ mod tests {
     }
 
     #[test]
+    fn the_tag_bar_marks_what_the_real_client_marks() {
+        let mut overlay = ChatOverlay::new(HashMap::new());
+        overlay.set_chat_session(0, true);
+        let now = Instant::now();
+        let last = |overlay: &ChatOverlay| overlay.messages.back().and_then(|m| m.tag);
+        overlay.player_chat(&signed_chat("signed", 1), now);
+        assert_eq!(last(&overlay), None);
+        overlay.player_chat(&player_chat("unsigned"), now);
+        assert_eq!(last(&overlay), Some(TAG_GREY));
+        overlay.set_own_uuid(player_chat("mine").sender);
+        overlay.player_chat(&player_chat("mine"), now);
+        assert_eq!(last(&overlay), None);
+        overlay.enforce_secure_chat = true;
+        overlay.player_chat(&player_chat("refused"), now);
+        assert_eq!(last(&overlay), Some(TAG_ERROR));
+    }
+
+    #[test]
     fn unsigned_content_replaces_the_message_body() {
         let mut overlay = ChatOverlay::new(lang());
         let now = Instant::now();
