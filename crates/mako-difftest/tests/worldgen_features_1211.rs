@@ -52,6 +52,12 @@ fn read_golden(path: &Path) -> Golden {
     }
 }
 
+fn places_nothing(data: &FeatureData, placed: &str) -> bool {
+    let feature = &data.placed[placed]["feature"];
+    let feature = feature.as_str().map_or(feature, |id| &data.configured[id]);
+    feature["type"] == "minecraft:no_op"
+}
+
 struct World {
     blocks: Blocks,
     decorator: Decorator,
@@ -92,11 +98,13 @@ impl World {
         classes[usize::from(LAVA)] = blocks.intern("minecraft:lava[level=0]");
         let decorator =
             Decorator::new(&feature_data, &mut blocks, seed, &order, &names).expect("features");
-        assert!(
-            decorator.unsupported().is_empty(),
-            "{:?}",
-            decorator.unsupported()
-        );
+        let missing: Vec<&str> = decorator
+            .unsupported()
+            .iter()
+            .filter(|(id, _)| !places_nothing(&feature_data, id))
+            .map(|(_, reason)| reason.as_str())
+            .collect();
+        assert!(missing.is_empty(), "{missing:?}");
 
         let xs = || golden.chunks.iter().map(|c| c.0);
         let zs = || golden.chunks.iter().map(|c| c.1);

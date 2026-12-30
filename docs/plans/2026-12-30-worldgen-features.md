@@ -16,7 +16,7 @@ What a feature can use:
 | Need | Use |
 | --- | --- |
 | Read a block, a height, a biome | `cx.level.state(at)`, `cx.level.surface(kind, x, z)`, `cx.level.biome(at)` |
-| Write a block | `cx.set(at, state)`. Writes outside the 3x3 chunks around the decorated chunk are dropped |
+| Write a block | `cx.set(at, state)`. Only ores use `cx.set_below_heightmaps`. Writes outside the 3x3 chunks around the decorated chunk are dropped |
 | Random numbers | `cx.random`. The seed is already set. The order of the draws matters |
 | A block state from data | `builder.blocks.parse(json)` when building, never in `place` |
 | A changed property | `builder.blocks.with(state, key, value)` when building |
@@ -59,8 +59,10 @@ Vanilla decorates neighbouring chunks in an order that depends on its threads: t
 | Noise counts use one 2D simplex noise with the fixed seed 2345 for all worlds | Formula from the wiki, noise from cubiomes `noise.c`, seed found by search over PF output |
 | `WORLD_SURFACE_WG` and `OCEAN_FLOOR_WG` stay as the terrain left them. The other four follow new blocks | Measured HM |
 | Ore: a line of spheres, spheres inside other spheres removed, sine table for the radius, exact sine for the direction | Own fit, measured OR for sizes 3 to 64 |
-| Ore: one draw for each matching block when the discard chance is between 0 and 1 | Measured OR |
+| Ore blocks do not update any heightmap, so later features still see the old surface | Measured HM |
 | Ore: starts only if the ocean floor is high enough somewhere under its box | Hint in the wiki, limits measured OS |
+| Ore: the direction and both heights are drawn before that check | Measured OS |
+| Ore: one draw for each matching block when the discard chance is between 0 and 1 | Measured OR |
 | Scattered ore: distance grows with the attempt number, up to 7 | Measured OR |
 | Disk: full circle, from the top layer down, one draw for the radius | Measured OR |
 | Lake: 4 to 7 ellipsoids in a 16x8x16 box, lower half fluid, upper half `cave_air`, then the border | Measured LK |

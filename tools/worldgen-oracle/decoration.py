@@ -264,6 +264,18 @@ def heightmap_probes():
         out.append((marker_feature(8 + i), [mod("count", count=4), SQUARE, height("uniform", 198, 208), depth]))
     out.append((marker_feature(14), [mod("count", count=12), SQUARE, mod("surface_water_depth_filter", max_water_depth=0), height("uniform", 190, 190)]))
     out.append((marker_feature(15), [mod("count", count=12), SQUARE, mod("surface_water_depth_filter", max_water_depth=2), height("uniform", 185, 185)]))
+    above = [mod("rarity_filter", chance=2), SQUARE, height("uniform", 203, 206)]
+    markers = [mod("count", count=24), SQUARE, mod("heightmap", heightmap="WORLD_SURFACE")]
+    out.append((ore("scattered_ore", 48, MARKERS[16], target=None), above))
+    out.append((marker_feature(17), markers))
+    disk = {
+        "half_height": 1,
+        "radius": 5,
+        "state_provider": {"fallback": simple(MARKERS[18]), "rules": []},
+        "target": mod("true"),
+    }
+    out.append(({"type": "minecraft:disk", "config": disk}, above))
+    out.append((marker_feature(19), markers))
     return out
 
 

@@ -32,14 +32,14 @@ impl Config {
         })
     }
 
-    fn replace(&self, cx: &mut Context<'_>, at: Pos) -> bool {
+    fn replacement(&self, cx: &mut Context<'_>, at: Pos) -> Option<State> {
         let current = cx.level.state(at);
         for (test, state) in &self.targets {
             if test.test(cx.blocks, current) && self.keeps(cx, at) {
-                return cx.set(at, *state);
+                return Some(*state);
             }
         }
-        false
+        None
     }
 
     fn keeps(&self, cx: &mut Context<'_>, at: Pos) -> bool {
@@ -70,13 +70,27 @@ fn along(t: f64, from: f64, to: f64) -> f64 {
     from + t * (to - from)
 }
 
-fn balls(cx: &mut Context<'_>, size: i32, at: Pos) -> Vec<Ball> {
-    let angle = f64::from(cx.random.next_float() * std::f32::consts::PI);
-    let reach = f64::from(size as f32 / 8.0);
-    let (x, y, z) = (f64::from(at.x), f64::from(at.y), f64::from(at.z));
-    let (dx, dz) = (angle.sin() * reach, angle.cos() * reach);
-    let y_from = y + f64::from(cx.random.next_int(3) - 2);
-    let y_to = y + f64::from(cx.random.next_int(3) - 2);
+struct Line {
+    from: [f64; 3],
+    to: [f64; 3],
+}
+
+impl Line {
+    fn draw(cx: &mut Context<'_>, size: i32, at: Pos) -> Self {
+        let angle = f64::from(cx.random.next_float() * std::f32::consts::PI);
+        let reach = f64::from(size as f32 / 8.0);
+        let (x, y, z) = (f64::from(at.x), f64::from(at.y), f64::from(at.z));
+        let (dx, dz) = (angle.sin() * reach, angle.cos() * reach);
+        let y_from = y + f64::from(cx.random.next_int(3) - 2);
+        let y_to = y + f64::from(cx.random.next_int(3) - 2);
+        Self {
+            from: [x + dx, y_from, z + dz],
+            to: [x - dx, y_to, z - dz],
+        }
+    }
+}
+
+fn balls(cx: &mut Context<'_>, size: i32, line: &Line) -> Vec<Ball> {
     let mut balls: Vec<Ball> = (0..size)
         .map(|i| {
             let t = i as f32 / size as f32;
@@ -84,11 +98,7 @@ fn balls(cx: &mut Context<'_>, size: i32, at: Pos) -> Vec<Ball> {
             let bulge = f64::from(math::sin(std::f32::consts::PI * t) + 1.0);
             let t = f64::from(t);
             Ball {
-                center: [
-                    along(t, x + dx, x - dx),
-                    along(t, y_from, y_to),
-                    along(t, z + dz, z - dz),
-                ],
+                center: std::array::from_fn(|k| along(t, line.from[k], line.to[k])),
                 radius: (bulge * scale + 1.0) / 2.0,
             }
         })
@@ -121,6 +131,7 @@ fn drop_covered(balls: &mut Vec<Ball>) {
 impl Feature for Ore {
     fn place(&self, cx: &mut Context<'_>, at: Pos) -> bool {
         let size = self.0.size;
+        let line = Line::draw(cx, size, at);
         let widest = (size as f32 / 16.0 * 2.0 + 1.0) / 2.0;
         let margin = widest.ceil() as i32;
         let reach = (size as f32 / 8.0).ceil() as i32 + margin;
@@ -132,7 +143,7 @@ impl Feature for Ore {
         if !grounded {
             return false;
         }
-        let balls = balls(cx, size, at);
+        let balls = balls(cx, size, &line);
         let width = (reach + 2) * 2;
         let corner = at.offset(-reach - 2, -margin - 4, -reach - 2);
         let tall = margin * 2 + 8;
@@ -159,7 +170,10 @@ impl Feature for Ore {
                         if std::mem::replace(slot, true) {
                             continue;
                         }
-                        placed |= self.0.replace(cx, Pos::new(x, y, z));
+                        let spot = Pos::new(x, y, z);
+                        if let Some(state) = self.0.replacement(cx, spot) {
+                            placed |= cx.set_below_heightmaps(spot, state);
+                        }
                     }
                 }
             }
@@ -188,7 +202,10 @@ impl Feature for ScatteredOre {
                 (difference * spread + 0.5).floor() as i32
             };
             let (x, y, z) = (shift(), shift(), shift());
-            self.0.replace(cx, at.offset(x, y, z));
+            let spot = at.offset(x, y, z);
+            if let Some(state) = self.0.replacement(cx, spot) {
+                cx.set(spot, state);
+            }
         }
         true
     }

@@ -165,6 +165,10 @@ impl Context<'_> {
         self.level.set(self.blocks, at, state)
     }
 
+    pub fn set_below_heightmaps(&mut self, at: Pos, state: State) -> bool {
+        self.level.set_below_heightmaps(at, state)
+    }
+
     pub fn place_configured(&mut self, feature: FeatureId, at: Pos) -> bool {
         let features = self.features;
         features

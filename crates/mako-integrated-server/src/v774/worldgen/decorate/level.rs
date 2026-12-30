@@ -82,6 +82,7 @@ pub trait Level {
     fn height(&self) -> i32;
     fn state(&self, at: Pos) -> State;
     fn set(&mut self, blocks: &Blocks, at: Pos, state: State) -> bool;
+    fn set_below_heightmaps(&mut self, at: Pos, state: State) -> bool;
     fn surface(&self, kind: Heightmap, x: i32, z: i32) -> i32;
     fn biome(&self, at: Pos) -> u16;
 
@@ -173,6 +174,15 @@ impl Region {
             .unwrap_or_default()
     }
 
+    fn writable(&self, at: Pos) -> Option<usize> {
+        let (cx, cz) = (at.x >> 4, at.z >> 4);
+        let near = (cx - self.center.0).abs() <= 1 && (cz - self.center.1).abs() <= 1;
+        if !near || !self.contains_y(at.y) {
+            return None;
+        }
+        self.column_index(cx, cz)
+    }
+
     fn cell(at: Pos) -> usize {
         ((at.z & 15) * 16 + (at.x & 15)) as usize
     }
@@ -204,13 +214,17 @@ impl Level for Region {
         self.columns[column].states[(at.y - self.min_y) as usize * 256 + Self::cell(at)]
     }
 
-    fn set(&mut self, blocks: &Blocks, at: Pos, state: State) -> bool {
-        let (cx, cz) = (at.x >> 4, at.z >> 4);
-        let near = (cx - self.center.0).abs() <= 1 && (cz - self.center.1).abs() <= 1;
-        if !near || !self.contains_y(at.y) {
+    fn set_below_heightmaps(&mut self, at: Pos, state: State) -> bool {
+        let Some(index) = self.writable(at) else {
             return false;
-        }
-        let Some(index) = self.column_index(cx, cz) else {
+        };
+        let cell = (at.y - self.min_y) as usize * 256 + Self::cell(at);
+        self.columns[index].states[cell] = state;
+        true
+    }
+
+    fn set(&mut self, blocks: &Blocks, at: Pos, state: State) -> bool {
+        let Some(index) = self.writable(at) else {
             return false;
         };
         let cell = Self::cell(at);
@@ -279,5 +293,8 @@ mod tests {
         assert_eq!(region.surface(Heightmap::OceanFloor, 3, 3), -12);
         assert_eq!(region.surface(Heightmap::MotionBlocking, 3, 3), -10);
         assert!(!region.set(&blocks, Pos::new(-1, 0, 0), stone));
+        assert!(region.set_below_heightmaps(Pos::new(3, 5, 3), stone));
+        assert_eq!(region.state(Pos::new(3, 5, 3)), stone);
+        assert_eq!(region.surface(Heightmap::WorldSurface, 3, 3), -10);
     }
 }
