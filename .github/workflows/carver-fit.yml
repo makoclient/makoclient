@@ -1,0 +1,31 @@
+name: Carver fit
+
+on:
+  push:
+    branches: ['feat/worldgen-carvers']
+    paths:
+      - 'tools/worldgen-oracle/carver_fit.py'
+      - '.github/workflows/carver-fit.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: carver-fit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PROBE_RUNS: 52794616620 52796233740 52798030990
+    steps:
+      - uses: actions/checkout@v7
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for run in $PROBE_RUNS; do gh run download "$run" -n carver-probes -D "probes/$run"; done
+          python3 -m venv venv && venv/bin/pip -q install numpy scipy numba
+      - run: venv/bin/python -u tools/worldgen-oracle/carver_fit.py probes
