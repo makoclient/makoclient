@@ -9,7 +9,7 @@ PROBE_NOISE = "data/minecraft/worldgen/noise/mako_probe.json"
 FAR_SURFACE = 1000.0
 
 
-def probe(scale, factor, offset=0.0):
+def probe(scale, factor, offset=0.0, y_scale=None):
     return {
         "type": "minecraft:add",
         "argument1": offset,
@@ -20,7 +20,7 @@ def probe(scale, factor, offset=0.0):
                 "type": "minecraft:noise",
                 "noise": "minecraft:mako_probe",
                 "xz_scale": scale,
-                "y_scale": scale,
+                "y_scale": scale if y_scale is None else y_scale,
             },
         },
     }
@@ -32,6 +32,7 @@ QUIET = {"barrier": 0.0, "fluid_level_spread": 0.0, "lava": 0.0}
 LOCAL = {"fluid_level_floodedness": 0.6}
 SOLID = {"final_density": 1.0}
 SWEEP = probe(0.0371, 1.5, -1.0)
+SURFACE = probe(0.0131, 60.0, 50.0, 0.0)
 
 AQUIFER = {
     "S1": {},
@@ -39,9 +40,9 @@ AQUIFER = {
     "AQ_LEVEL": {**OPEN, **QUIET, **LOCAL, "fluid_level_spread": None},
     "AQ_LAVA": {**OPEN, **QUIET, **LOCAL, "fluid_level_spread": None, "lava": None},
     "AQ_FLOOD": {**OPEN, **QUIET, "fluid_level_floodedness": None},
-    "AQ_SURF": {"final_density": -1000.0, **QUIET, "fluid_level_floodedness": None, "erosion": 0.0, "depth": 0.0},
-    "AQ_SURFN": {"final_density": -1000.0, **QUIET, "fluid_level_floodedness": probe(0.0713, 1.5), "fluid_level_spread": None, "erosion": 0.0, "depth": 0.0},
-    "AQ_DARK": {**OPEN, **QUIET, "fluid_level_floodedness": 1.0, "erosion": None, "depth": None},
+    "AQ_SURF": {**OPEN, **QUIET, "fluid_level_floodedness": probe(0.0713, 1.5), "preliminary_surface_level": SURFACE},
+    "AQ_SURFL": {**OPEN, **QUIET, "fluid_level_floodedness": probe(0.0713, 1.5), "fluid_level_spread": None, "preliminary_surface_level": SURFACE},
+    "AQ_DARK": {**OPEN, **QUIET, "fluid_level_floodedness": 1.0, "erosion": probe(0.031, 1.0, -0.2), "depth": probe(0.047, 1.0, 0.9)},
     "AQ_BAR0": {**OPEN, **QUIET, **LOCAL, "fluid_level_spread": None, "lava": None, "final_density": SWEEP},
     "AQ_BARN": {**OPEN, **LOCAL, "fluid_level_spread": None, "lava": None, "barrier": None, "final_density": SWEEP},
     "AQ_OPEN": {"final_density": -1000.0},

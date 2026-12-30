@@ -352,6 +352,8 @@ def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
     server = Server(server_jar, root)
     try:
         server.wait_for("Done (", 900)
+        if stage in aquifer_stages.STAGES:
+            server.send("tick freeze")
         want = set(chunks)
         # forceload takes at most 256 chunks per command: 16 x 16 blocks of chunks.
         tiles = {(cx >> 4, cz >> 4) for cx, cz in want}
