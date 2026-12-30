@@ -1,176 +1,236 @@
 {
- "canyon_starts": {
+ "canyon_thin": {
   "seeds": [
    "0",
-   "12345"
+   "12345",
+   "777",
+   "-9"
   ],
-  "radius": 10,
+  "radius": 15,
   "carvers": [
    {
     "base": "canyon",
     "set": {
-     "probability": 0.1,
+     "probability": 0.012,
      "y": {
-      "absolute": -20
+      "absolute": -15
      },
-     "yScale": 3.0,
-     "vertical_rotation": 0.0,
-     "shape": {
-      "distance_factor": 0.05,
-      "thickness": 3.0,
-      "horizontal_radius_factor": 1.0,
-      "vertical_radius_center_factor": 0.0,
-      "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 1
-     }
-    }
-   },
-   {
-    "base": "canyon",
-    "set": {
-     "probability": 0.1,
-     "y": {
-      "absolute": 100
-     },
-     "yScale": 3.0,
-     "vertical_rotation": 0.0,
-     "shape": {
-      "distance_factor": 0.05,
-      "thickness": 3.0,
-      "horizontal_radius_factor": 1.0,
-      "vertical_radius_center_factor": 0.0,
-      "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 1
-     }
-    }
-   },
-   {
-    "base": "canyon",
-    "set": {
-     "probability": 0.1,
-     "y": {
-      "absolute": 220
-     },
-     "yScale": 3.0,
-     "vertical_rotation": 0.0,
-     "shape": {
-      "distance_factor": 0.05,
-      "thickness": 3.0,
-      "horizontal_radius_factor": 1.0,
-      "vertical_radius_center_factor": 0.0,
-      "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 1
-     }
-    }
-   }
-  ]
- },
- "canyon_paths": {
-  "seeds": [
-   "0",
-   "12345"
-  ],
-  "radius": 14,
-  "carvers": [
-   {
-    "base": "canyon",
-    "set": {
-     "probability": 0.004,
-     "y": {
-      "absolute": -10
-     },
-     "yScale": 3.0,
+     "yScale": 1.0,
      "vertical_rotation": 0.0,
      "shape": {
       "distance_factor": 1.0,
-      "thickness": 3.0,
+      "thickness": 0.0,
       "horizontal_radius_factor": 1.0,
       "vertical_radius_center_factor": 0.0,
       "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 1
+      "width_smoothness": 1000
      }
     }
    },
    {
     "base": "canyon",
     "set": {
-     "probability": 0.004,
+     "probability": 0.012,
      "y": {
       "absolute": 120
      },
-     "yScale": 3.0,
-     "vertical_rotation": 0.1,
+     "yScale": 1.0,
+     "vertical_rotation": 0.0,
      "shape": {
       "distance_factor": 1.0,
-      "thickness": 3.0,
+      "thickness": 0.0,
       "horizontal_radius_factor": 1.0,
       "vertical_radius_center_factor": 0.0,
       "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 1
+      "width_smoothness": 1000
      }
     }
    },
    {
     "base": "canyon",
     "set": {
-     "probability": 0.004,
+     "probability": 0.012,
      "y": {
-      "absolute": 240
+      "absolute": 250
      },
-     "yScale": 3.0,
+     "yScale": 1.0,
      "vertical_rotation": 0.0,
      "shape": {
       "distance_factor": 1.0,
-      "thickness": 3.0,
+      "thickness": 0.0,
       "horizontal_radius_factor": 1.0,
       "vertical_radius_center_factor": 0.0,
       "vertical_radius_default_factor": 1.0,
-      "width_smoothness": 3
+      "width_smoothness": 1000
      }
     }
    }
   ]
  },
- "cave_paths": {
+ "canyon_thin_rot": {
   "seeds": [
    "0",
    "12345"
   ],
-  "radius": 14,
+  "radius": 15,
   "carvers": [
    {
-    "base": "cave",
+    "base": "canyon",
     "set": {
-     "probability": 0.01,
+     "probability": 0.012,
      "y": {
-      "absolute": 0
+      "absolute": -15
      },
-     "yScale": 0.5,
-     "horizontal_radius_multiplier": 1.0,
-     "vertical_radius_multiplier": 1.0,
-     "floor_level": -1.0
+     "yScale": 1.0,
+     "vertical_rotation": 0.1,
+     "shape": {
+      "distance_factor": 1.0,
+      "thickness": 0.0,
+      "horizontal_radius_factor": 1.0,
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     }
+    }
+   },
+   {
+    "base": "canyon",
+    "set": {
+     "probability": 0.012,
+     "y": {
+      "absolute": 120
+     },
+     "yScale": 1.0,
+     "vertical_rotation": 0.3,
+     "shape": {
+      "distance_factor": 1.0,
+      "thickness": 0.0,
+      "horizontal_radius_factor": 1.0,
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     }
+    }
+   },
+   {
+    "base": "canyon",
+    "set": {
+     "probability": 0.012,
+     "y": {
+      "absolute": 250
+     },
+     "yScale": 1.0,
+     "vertical_rotation": -0.1,
+     "shape": {
+      "distance_factor": 1.0,
+      "thickness": 0.0,
+      "horizontal_radius_factor": 1.0,
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     }
     }
    }
   ]
  },
- "cave_paths_high": {
+ "canyon_fat": {
   "seeds": [
    "0",
    "12345"
   ],
-  "radius": 14,
+  "radius": 15,
   "carvers": [
    {
-    "base": "cave",
+    "base": "canyon",
     "set": {
-     "probability": 0.01,
+     "probability": 0.012,
+     "y": {
+      "absolute": 120
+     },
+     "yScale": 1.0,
+     "vertical_rotation": 0.0,
+     "shape": {
+      "distance_factor": 0.3,
+      "thickness": 8.0,
+      "horizontal_radius_factor": 1.0,
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     }
+    }
+   }
+  ]
+ },
+ "canyon_rand": {
+  "seeds": [
+   "0",
+   "12345"
+  ],
+  "radius": 15,
+  "carvers": [
+   {
+    "base": "canyon",
+    "set": {
+     "probability": 0.012,
      "y": {
       "absolute": 0
      },
-     "yScale": 0.5,
-     "horizontal_radius_multiplier": 3.0,
-     "vertical_radius_multiplier": 3.0,
-     "floor_level": -1.0
+     "yScale": 1.0,
+     "vertical_rotation": {
+      "type": "uniform",
+      "min_inclusive": -0.2,
+      "max_exclusive": 0.2
+     },
+     "shape": {
+      "distance_factor": {
+       "type": "uniform",
+       "min_inclusive": 0.1,
+       "max_exclusive": 0.6
+      },
+      "thickness": {
+       "type": "uniform",
+       "min_inclusive": 0.0,
+       "max_exclusive": 6.0
+      },
+      "horizontal_radius_factor": {
+       "type": "uniform",
+       "min_inclusive": 0.5,
+       "max_exclusive": 1.5
+      },
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     },
+     "lava_level": {
+      "absolute": -60
+     }
+    }
+   },
+   {
+    "base": "canyon",
+    "set": {
+     "probability": 0.012,
+     "y": {
+      "absolute": {
+       "type": "uniform",
+       "min_inclusive": {
+        "absolute": 100
+       },
+       "max_inclusive": {
+        "absolute": 280
+       }
+      }
+     },
+     "yScale": 1.0,
+     "vertical_rotation": 0.0,
+     "shape": {
+      "distance_factor": 0.3,
+      "thickness": 0.0,
+      "horizontal_radius_factor": 1.0,
+      "vertical_radius_center_factor": 0.0,
+      "vertical_radius_default_factor": 1.0,
+      "width_smoothness": 1000
+     }
     }
    }
   ]
