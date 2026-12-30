@@ -16,6 +16,7 @@ Five pixel-art designs for one calm sakura cape. The maintainer picks one. None 
 
 - One calm sky, a dark shape in front, and pink mostly in the flowers.
 - Muted colours. The first versions were too bright, too pink and too full.
+- The main thing stands on one side and the moon on the other. Nothing big in the middle.
 - Sakura blossoms only: no cherry fruit, no bows, no photo look.
 
 All art is our own and comes from `draw.py`. The skins in the preview are our own too.
