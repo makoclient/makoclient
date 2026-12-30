@@ -325,7 +325,7 @@ def run_reports(server_jar, dest):
         raise SystemExit(f"data generator wrote no {path}")
 
 
-def run_world(server_jar, client_jar, seed, stage, square, root, export, preset):
+def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset):
     if os.path.exists(root):
         shutil.rmtree(root)
     world = os.path.join(root, "world")

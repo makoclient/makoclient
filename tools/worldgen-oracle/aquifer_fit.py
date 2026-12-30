@@ -169,6 +169,64 @@ def ties(d):
     for ax in range(0,16): print('x shift',ax,run(ax,0,best[1],best[2]),flush=True)
     for ay in range(-6,7): print('y shift',ay,run(None,ay,best[1],best[2]),flush=True)
 
+def clear(A,g,gap=30):
+    """Blocks whose nearest centre is far closer than the second one, grouped by centre."""
+    D,px,py,pz=A.nearest(g.x,g.y,g.z,2); k=(D[1]-D[0]>gap)&np.isin(g.kind,(0,2,3))
+    K=np.stack([px[0][k],py[0][k],pz[0][k]],1); u_,inv=np.unique(K,axis=0,return_inverse=True)
+    return u_,inv.ravel(),g.y[k],g.kind[k]
+
+def surf(x,z,n): return 50+60*n(x*.0131,0.,z*.0131)
+
+def states(A,g):
+    """Per centre: a level range (above the highest fluid, up to the lowest air)."""
+    c,inv,y,kind=clear(A,g); lo=np.full(len(c),-999.); hi=np.full(len(c),999.)
+    f=kind>=2; np.maximum.at(lo,inv[f],y[f]+1); np.minimum.at(hi,inv[~f],y[~f])
+    return c,lo,hi
+
+def grid(d):
+    for seed in ('0','mako'):
+        A=Aq(seed); g=Gold(d,seed,'AQ_GRID',-54,63); n=noise(A.pos,'mako_probe'); D,px,py,pz=A.nearest(g.x,g.y,g.z,2)
+        v=n(px[0]*.713,py[0]*.713,pz[0]*.713)*100
+        L=np.where(py[0]<-54,-54,np.where(v>.8,63,np.where(v>.4,py[0]//40*40+20,-999)))
+        bad=((g.y<L)!=(g.kind==2))&(D[0]!=D[1]); print(seed,'wrong',bad.sum(),'of',len(bad))
+        for i in np.nonzero(bad)[0][:12]: print('  ',g.x[i],g.y[i],g.z[i],g.palette[g.raw[i]],round(v[i],3),D[:,i],py[:,i])
+        for t in (-57,-56,-55,-54,-53,-52):
+            q=(py[0]==t)&(v>.8)&(D[1]-D[0]>20); print('  centre y',t,'water',(g.kind[q]==2).sum(),'air',(g.kind[q]==0).sum())
+
+def surface(d):
+    """AQ_SURF: which preliminary surface samples raise a centre to sea level."""
+    rows=[]
+    for seed in ('0','mako'):
+        A=Aq(seed); g=Gold(d,seed,'AQ_SURF',-54,150); n=noise(A.pos,'mako_probe'); c,lo,hi=states(A,g)
+        v=np.clip(1.5*n(c[:,0]*.0713,c[:,1]*.0713,c[:,2]*.0713),-1,1)
+        o={(i,j):surf(c[:,0]+16*i,c[:,2]+16*j,n) for i in range(-4,5) for j in range(-3,4)}
+        rows.append((c,lo,hi,v,o))
+    c,lo,hi,v=[np.concatenate([r[k] for r in rows]) for k in range(4)]; o={k:np.concatenate([r[4][k] for r in rows]) for k in rows[0][4]}
+    sea=(lo<=63)&(hi>=63)&(lo>-999); empty=(lo==-999)&(hi<999); y=c[:,1]; S=o[0,0]
+    use=(y>-54)&(y<62); print('centres',use.sum(),'sea',(sea&use).sum(),'empty',(empty&use).sum(),'other',(use&~sea&~empty).sum())
+    for i in np.nonzero(use&~sea&~empty)[0][:10]: print('  other',c[i],lo[i],hi[i],round(v[i],2),round(S[i],1))
+    print('y - own surface, for v<0.4: flooded vs empty')
+    for t in range(-40,41,4):
+        q=use&(v<-.95)&(y-S>=t)&(y-S<t+4); print('  ',t,'sea',(q&sea).sum(),'empty',(q&empty).sum())
+    base=use&(v<.35)&(v>-1.01)&(y-S<-14)
+    print('below own surface: sea',(base&sea).sum(),'empty',(base&empty).sum())
+    for j in range(-3,4): print('  '+' '.join('%5.1f/%5.1f'%(np.median(o[i,j][base&sea]),np.median(o[i,j][base&empty])) for i in range(-4,5)))
+    P=np.stack([o[k] for k in sorted(o)],1); keys=sorted(o); print('own surface above sea+8, own y far below, still sea:')
+    q=base&sea&(S>75)
+    for i in np.nonzero(q)[0][:15]: print('  ',c[i],'v',round(v[i],2),'S',round(S[i],1),{k:round(float(P[i,a]),1) for a,k in enumerate(keys) if P[i,a]<64 and abs(k[0])<4})
+    need=np.array([[ (P[np.ix_(q,[a])]<63).mean()] for a in range(len(keys))]).ravel() if q.any() else []
+    print('share of samples under sea:',{k:round(float(a),2) for k,a in zip(keys,need)})
+    np.savez_compressed('surface.npz',c=c,lo=lo,hi=hi,v=v,P=P,keys=np.array(keys))
+
+def dark(d):
+    for seed in ('0','mako'):
+        A=Aq(seed); g=Gold(d,seed,'AQ_DARK',-54,63); n=noise(A.pos,'mako_probe'); c,lo,hi=states(A,g)
+        e=-.2+n(c[:,0]*.031,c[:,1]*.031,c[:,2]*.031); p=.9+n(c[:,0]*.047,c[:,1]*.047,c[:,2]*.047)
+        u_=c[:,1]>=-54; empty=(lo==-999)&(hi<999)&u_; sea=(lo>0)&u_
+        print(seed,'empty',empty.sum(),'sea',sea.sum())
+        for te in (-.25,-.23,-.225,-.22,-.21,-.2):
+            for tp in (.85,.89,.9,.91,.95): print('  erosion <',te,'depth >',tp,'wrong',(((e<te)&(p>tp))!=empty)[empty|sea].sum())
+
 def main():
     global JAR
     ap=argparse.ArgumentParser(); ap.add_argument('--work',required=True); ap.add_argument('--golden',required=True); ap.add_argument('--checks',nargs='+',default=['ties'])
