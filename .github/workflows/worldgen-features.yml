@@ -2,7 +2,7 @@ name: Worldgen features
 
 on:
   push:
-    branches: ['feat/worldgen-features*']
+    branches: ['feat/worldgen-features*', 'feat/worldgen-trees']
     paths:
       - 'crates/mako-integrated-server/src/v774/worldgen/**'
       - 'crates/mako-difftest/tests/worldgen_features_1211.rs'

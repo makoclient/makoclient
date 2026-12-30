@@ -7,11 +7,15 @@ pub mod number;
 mod order;
 mod ore;
 mod place;
+mod plant;
 pub mod predicate;
 pub mod provider;
 pub mod random;
+mod selector;
 mod simple_block;
 mod spring;
+mod survive;
+mod tree;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -34,13 +38,19 @@ pub type Build = fn(&Value, &mut Builder<'_>) -> Result<Box<dyn Feature>, String
 
 fn feature_type(name: &str) -> Option<Build> {
     Some(match name {
+        "block_column" => plant::build_column,
         "disk" => disk::build,
+        "flower" | "no_bonemeal_flower" | "random_patch" => plant::build_patch,
         "lake" => lake::build,
         "no_op" => no_op,
         "ore" => ore::build,
+        "random_boolean_selector" => selector::build_coin,
+        "random_selector" => selector::build_chances,
         "scattered_ore" => ore::build_scattered,
         "simple_block" => simple_block::build,
+        "simple_random_selector" => selector::build_one_of,
         "spring_feature" => spring::build,
+        "tree" => tree::build,
         _ => return None,
     })
 }

@@ -4,6 +4,8 @@ on:
   push:
     branches: ['feat/worldgen-trees']
     paths:
+      - 'crates/mako-integrated-server/src/v774/worldgen/**'
+      - 'crates/mako-difftest/tests/worldgen_trees_1211.rs'
       - 'tools/worldgen-oracle/features.py'
       - '.github/workflows/worldgen-feature-probe.yml'
   workflow_dispatch:
@@ -14,6 +16,9 @@ permissions:
 concurrency:
   group: worldgen-feature-probe-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
   probe:
@@ -34,3 +39,16 @@ jobs:
           name: worldgen-feature-samples
           path: samples/
           retention-days: 3
+      - name: System libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libudev-dev libfontconfig1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: worldgen-features
+      - name: Compare our trees and plants
+        env:
+          MAKO_WORLDGEN_JAR: ${{ runner.temp }}/wg/client-1.21.11.jar
+          MAKO_WORLDGEN_SAMPLES: ${{ github.workspace }}/samples
+        run: cargo test --release -p mako-difftest --test worldgen_trees_1211 -- --nocapture

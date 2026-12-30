@@ -256,6 +256,23 @@ impl Blocks {
         }
     }
 
+    pub fn in_tag(&self, state: State, tag: &str) -> bool {
+        self.tag_holds(tag, &self.info(state).block, 0)
+    }
+
+    fn tag_holds(&self, tag: &str, block: &str, depth: usize) -> bool {
+        depth <= 16
+            && self
+                .tags
+                .get(tag)
+                .into_iter()
+                .flatten()
+                .any(|entry| match entry.strip_prefix('#') {
+                    Some(inner) => self.tag_holds(inner, block, depth + 1),
+                    None => entry == block,
+                })
+    }
+
     pub fn set_of(&self, value: &Value) -> Result<BlockSet, String> {
         let mut names = Vec::new();
         let mut add = |text: &str| match text.strip_prefix('#') {

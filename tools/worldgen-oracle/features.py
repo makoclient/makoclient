@@ -57,6 +57,37 @@ FORCED = {
 }
 
 
+PAIRS = ["oak", "spruce", "pine", "jungle_tree_no_vine", "forced_beehive", "forced_cocoa", "forced_trunk_vine"]
+SPREAD = [
+    {"type": "minecraft:count", "count": 2},
+    {
+        "type": "minecraft:random_offset",
+        "xz_spread": {"type": "minecraft:uniform", "min_inclusive": -6, "max_inclusive": 6},
+        "y_spread": 0,
+    },
+]
+
+
+def nested(name):
+    return {"feature": "minecraft:" + name, "placement": []}
+
+
+SELECTORS = {
+    "chance_of_spruce": {
+        "type": "minecraft:random_selector",
+        "config": {"features": [{"chance": 0.33333334, "feature": nested("spruce")}], "default": nested("pine")},
+    },
+    "one_of_three": {
+        "type": "minecraft:simple_random_selector",
+        "config": {"features": [nested("oak"), nested("birch"), nested("spruce")]},
+    },
+    "coin": {
+        "type": "minecraft:random_boolean_selector",
+        "config": {"feature_true": nested("oak"), "feature_false": nested("pine")},
+    },
+}
+
+
 def experiments(jar):
     names = set(jar.namelist())
     out = {}
@@ -78,6 +109,11 @@ def experiments(jar):
         config = json.loads(jar.read(FEATURE + base + ".json"))
         config["config"]["decorators"] = decorators
         out[name] = ("mako:" + name, config, GRASS)
+    for name, config in SELECTORS.items():
+        out[name] = ("mako:" + name, config, GRASS)
+    for name in PAIRS:
+        feature, _, layers = out[name]
+        out["two_" + name] = (feature, None, layers, SPREAD)
     return out
 
 
@@ -102,13 +138,13 @@ def build_pack(client_jar, pack, radius):
         {"pack": {"description": "mako feature probe", "pack_format": major, "min_format": [major, minor], "max_format": [major, minor]}},
     )
     base = os.path.join(pack, "data", "mako")
-    for name, (feature, config, layers) in table.items():
+    for name, (feature, config, layers, *extra) in table.items():
         if config is not None:
             write(os.path.join(base, "worldgen", "configured_feature", name + ".json"), config)
         spots = [[cx * 16 + 8, ORIGIN_Y, cz * 16 + 8] for cx, cz in positions(radius)]
         write(
             os.path.join(base, "worldgen", "placed_feature", name + ".json"),
-            {"feature": feature, "placement": [{"type": "minecraft:fixed_placement", "positions": spots}]},
+            {"feature": feature, "placement": [{"type": "minecraft:fixed_placement", "positions": spots}, *(extra[0] if extra else [])]},
         )
         biome = dict(plains)
         biome["carvers"] = []
@@ -177,7 +213,9 @@ def run(args):
     if os.path.exists(root):
         shutil.rmtree(root)
     world = os.path.join(root, "world")
-    table = build_pack(client_jar, os.path.join(world, "datapacks", "probe"), args.radius)
+    pack = os.path.join(world, "datapacks", "probe")
+    table = build_pack(client_jar, pack, args.radius)
+    shutil.copytree(pack, os.path.join(args.out, "pack"))
     with open(os.path.join(root, "eula.txt"), "w") as f:
         f.write("eula=true\n")
     props = {
@@ -195,14 +233,14 @@ def run(args):
     with open(os.path.join(root, "server.properties"), "w") as f:
         for k, v in props.items():
             f.write(f"{k}={v}\n")
-    result = {"seed": args.seed, "step": STEP, "experiments": {}}
+    result = {"seed": args.seed, "experiments": {}}
     server = oracle.Server(server_jar, root)
     try:
         server.wait_for("Done (", 900)
         server.send("gamerule random_tick_speed 0")
         low, high = -args.radius * 16, args.radius * 16 - 1
         half = 0
-        for name, (_, _, layers) in table.items():
+        for name, (_, _, layers, *_) in table.items():
             for x0, x1 in ((low, half - 1), (half, high)):
                 for z0, z1 in ((low, half - 1), (half, high)):
                     server.send(f"execute in mako:{name} run forceload add {x0} {z0} {x1} {z1}")
@@ -234,7 +272,7 @@ def main():
     ap.add_argument("--work", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--seed", default="12345")
-    ap.add_argument("--radius", type=int, default=16)
+    ap.add_argument("--radius", type=int, default=12)
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     run(args)

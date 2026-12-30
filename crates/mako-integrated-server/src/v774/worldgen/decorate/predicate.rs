@@ -1,8 +1,10 @@
 use serde_json::Value;
 
+use super::super::data::full_id;
 use super::blocks::{BlockSet, Blocks, Fluid, State};
 use super::level::{Level, Pos};
 use super::number::{field, kind};
+use super::survive::survives;
 
 #[derive(Debug, Clone)]
 pub enum Predicate {
@@ -14,6 +16,8 @@ pub enum Predicate {
     Fluids(Vec<String>, Shift),
     Solid(Shift),
     InsideWorld(Shift),
+    Replaceable(Shift),
+    WouldSurvive(String, Shift),
 }
 
 type Shift = (i32, i32, i32);
@@ -83,6 +87,13 @@ impl Predicate {
             }
             "matching_fluids" => Self::Fluids(fluid_ids(field(value, "fluids")?)?, shift(value)?),
             "solid" => Self::Solid(shift(value)?),
+            "replaceable" => Self::Replaceable(shift(value)?),
+            "would_survive" => {
+                let name = field(field(value, "state")?, "Name")?
+                    .as_str()
+                    .ok_or("Name is not text")?;
+                Self::WouldSurvive(full_id(name), shift(value)?)
+            }
             "inside_world_bounds" => Self::InsideWorld(shift(value)?),
             other => return Err(format!("unsupported block predicate {other}")),
         })
@@ -105,6 +116,12 @@ impl Predicate {
             }
             Self::Solid(s) => blocks.is_solid(state(s)),
             Self::InsideWorld(s) => level.contains_y(at.y + s.1),
+            Self::Replaceable(s) => {
+                blocks.is_air(state(s)) || blocks.in_tag(state(s), "minecraft:replaceable")
+            }
+            Self::WouldSurvive(block, s) => {
+                survives(level, blocks, at.offset(s.0, s.1, s.2), block)
+            }
         }
     }
 }
