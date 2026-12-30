@@ -11,6 +11,7 @@ pub mod biome;
 pub mod chunk;
 pub mod climate;
 pub mod data;
+pub mod decorate;
 pub mod density;
 pub mod md5;
 pub mod noise;

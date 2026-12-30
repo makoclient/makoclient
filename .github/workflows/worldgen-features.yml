@@ -36,10 +36,24 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Golden worlds from the vanilla server
-        run: python3 -I tools/worldgen-oracle/decoration.py --work "$RUNNER_TEMP/wg" --out golden --stages ${{ matrix.stage }}${{ matrix.stage == 'RF' && ' --reports generated' || '' }}
+        run: python3 -I tools/worldgen-oracle/decoration.py --work "$RUNNER_TEMP/wg" --out golden --stages ${{ matrix.stage }}${{ (matrix.stage == 'RF' || matrix.stage == 'IX') && ' --reports generated' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: features-golden-${{ matrix.stage }}
           path: golden/
           retention-days: 7
+      - name: System libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libudev-dev libfontconfig1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: worldgen-features
+      - name: Compare our decoration
+        env:
+          MAKO_WORLDGEN_JAR: ${{ runner.temp }}/wg/client-1.21.11.jar
+          MAKO_WORLDGEN_FEATURES: ${{ github.workspace }}/golden
+          MAKO_WORLDGEN_BIOME_PARAMS: ${{ github.workspace }}/generated/reports/biome_parameters/minecraft/overworld.json
+        run: cargo test --release -p mako-difftest --test worldgen_features_1211 -- --nocapture
