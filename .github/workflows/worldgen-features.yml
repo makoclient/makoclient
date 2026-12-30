@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [PF, OR, OS, LK, IX, RF]
+        stage: [PF, OR, OS, LK, HM, SP, IX, RF]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5

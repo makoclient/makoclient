@@ -6,12 +6,14 @@ Stages:
   OR  the same stone, ore and disk features at fixed heights on every chunk corner
   OS  vanilla shape, one biome, ores that replace any block near the surface
   LK  the same stone, lakes at fixed heights
+  HM  the same stone, blobs of leaves, water and stone above it, then one marker per heightmap
+  SP  vanilla shape, one biome, many springs of three settings
   IX  the same stone, vanilla biomes packed 16 times denser, every placed feature of a biome list
       replaced by one marker block of its own (IX.datapack/markers.json), so its seed can be read
   RF  vanilla shape (no surface rule, aquifers, veins, carvers) and vanilla biomes with vanilla
       feature lists; every feature type outside SUPPORTED becomes no_op, so order stays vanilla
 
-Usage: decoration.py --work DIR --out DIR [--stages PF OR OS LK IX RF] [--seeds 0 mako] [--radius 8]
+Usage: decoration.py --work DIR --out DIR [--stages PF OR OS LK HM SP IX RF] [--seeds 0 mako] [--radius 8]
        [--center CX CZ] [--reports DIR]
 """
 
@@ -25,7 +27,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle  # noqa: E402
 
-STAGES = ("PF", "OR", "OS", "LK", "IX", "RF")
+STAGES = ("PF", "OR", "OS", "LK", "HM", "SP", "IX", "RF")
 SUPPORTED = {"ore", "scattered_ore", "disk", "spring_feature", "lake"}
 COLORS = (
     "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black"
@@ -231,6 +233,63 @@ def lake_probes():
     return out
 
 
+HEIGHTMAPS = (
+    "WORLD_SURFACE_WG",
+    "OCEAN_FLOOR_WG",
+    "WORLD_SURFACE",
+    "OCEAN_FLOOR",
+    "MOTION_BLOCKING",
+    "MOTION_BLOCKING_NO_LEAVES",
+)
+
+
+def heightmap_probes():
+    blobs = [
+        ("minecraft:oak_leaves", {"distance": "7", "persistent": "true", "waterlogged": "false"}),
+        ("minecraft:water", {"level": "0"}),
+        ("minecraft:stone", {}),
+        ("minecraft:glass", {}),
+    ]
+    out = []
+    for name, props in blobs:
+        feature = ore("ore", 25, name, target=None)
+        feature["config"]["targets"][0]["state"] = state(name, **props)
+        out.append((feature, [mod("rarity_filter", chance=2), SQUARE, height("uniform", 201, 204)]))
+    for i, kind in enumerate(HEIGHTMAPS):
+        out.append((marker_feature(i), [mod("count", count=12), SQUARE, mod("heightmap", heightmap=kind)]))
+    for i in range(6, 8):
+        out.append((ore("ore", 9, MARKERS[i], target=None), [mod("count", count=2), SQUARE, height("uniform", 203, 212)]))
+    for i, kind in enumerate(HEIGHTMAPS):
+        depth = mod("surface_relative_threshold_filter", heightmap=kind, min_inclusive=1)
+        out.append((marker_feature(8 + i), [mod("count", count=4), SQUARE, height("uniform", 198, 208), depth]))
+    out.append((marker_feature(14), [mod("count", count=12), SQUARE, mod("surface_water_depth_filter", max_water_depth=0), height("uniform", 190, 190)]))
+    out.append((marker_feature(15), [mod("count", count=12), SQUARE, mod("surface_water_depth_filter", max_water_depth=2), height("uniform", 185, 185)]))
+    return out
+
+
+def spring(fluid, holes, rocks, below):
+    return {
+        "type": "minecraft:spring_feature",
+        "config": {
+            "hole_count": holes,
+            "requires_block_below": below,
+            "rock_count": rocks,
+            "state": state(f"minecraft:{fluid}", falling="true"),
+            "valid_blocks": ["minecraft:stone"],
+        },
+    }
+
+
+def spring_probes():
+    spread = [mod("count", count=250), SQUARE, height("uniform", 0, 110)]
+    return [
+        (spring("lava", 1, 4, True), spread),
+        (spring("lava", 1, 3, False), spread),
+        (spring("water", 0, 5, False), [mod("count", count=5), SQUARE, height("uniform", 0, 110)]),
+        (spring("lava", 2, 3, True), spread),
+    ]
+
+
 def order_markers():
     out = [state(m) for m in MARKERS]
     out += [
@@ -308,7 +367,7 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                     "from_value": 1.3,
                     "to_value": 0.0,
                 }
-            if stage != "OS":
+            if stage not in ("OS", "SP"):
                 settings["sea_level"] = -64
                 router["final_density"] = {
                     "type": "minecraft:y_clamped_gradient",
@@ -336,7 +395,7 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                 files[settings_file] = settings
                 write_pack(world, export, stage, files, major, minor)
                 return
-            probes = {"PF": placement_probes, "OR": ore_probes, "OS": surface_ore_probes, "LK": lake_probes}[stage]()
+            probes = {"PF": placement_probes, "OR": ore_probes, "OS": surface_ore_probes, "LK": lake_probes, "HM": heightmap_probes, "SP": spring_probes}[stage]()
             ids = []
             for i, (feature, placement) in enumerate(probes):
                 files[f"data/mako/worldgen/placed_feature/p{i}.json"] = {"feature": feature, "placement": placement}
@@ -377,6 +436,16 @@ def write_pack(world, export, stage, files, major, minor):
         )
 
 
+class FrozenServer(oracle.Server):
+    """Stops ticks before the chunks load, so fluids stay where the features put them."""
+
+    def wait_for(self, text, timeout):
+        line = super().wait_for(text, timeout)
+        if text == "Done (":
+            self.send("tick freeze")
+        return line
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--work", required=True)
@@ -389,6 +458,7 @@ def main():
     ap.add_argument("--reports")
     args = ap.parse_args()
     oracle.build_datapack = build_datapack
+    oracle.Server = FrozenServer
     os.makedirs(args.out, exist_ok=True)
     server_jar, client_jar = oracle.fetch_jars(args.version, args.work)
     if args.reports:
