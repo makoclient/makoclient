@@ -1,0 +1,20 @@
+{
+  "item": "autumn_river",
+  "label": "Autumn River",
+  "hint": "A red forest at sunset",
+  "locked": "Not out yet",
+  "about": "A river runs through a red forest while the sun goes down. Matches the Autumn theme.",
+  "order": 120,
+  "category": "cape",
+  "tags": [
+    "hd",
+    "pixel_art",
+    "nature",
+    "autumn"
+  ],
+  "added": "2026-12-30",
+  "creator": null,
+  "collection": null,
+  "source": "private",
+  "price_coins": null
+}

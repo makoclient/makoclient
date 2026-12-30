@@ -1,0 +1,20 @@
+{
+  "item": "winter_cabin",
+  "label": "Winter Cabin",
+  "hint": "A warm cabin by a frozen lake",
+  "locked": "Not out yet",
+  "about": "Lights glow in a small cabin by a frozen lake at sunrise. Matches the Winter theme.",
+  "order": 130,
+  "category": "cape",
+  "tags": [
+    "hd",
+    "pixel_art",
+    "nature",
+    "winter"
+  ],
+  "added": "2026-12-30",
+  "creator": null,
+  "collection": null,
+  "source": "private",
+  "price_coins": null
+}
