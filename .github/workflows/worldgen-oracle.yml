@@ -29,6 +29,12 @@ on:
         description: Compare our generator with the golden worlds (off for probes that only make data)
         type: boolean
         default: true
+      fit_run:
+        description: Run id whose golden artifacts tools/worldgen-oracle/aquifer_fit.py checks (no server run)
+        default: ''
+      fit_checks:
+        description: Checks aquifer_fit.py runs
+        default: ties
       blend:
         description: Blended-noise seeding hypothesis (terrain, world, java or all)
         default: terrain
@@ -37,14 +43,36 @@ permissions:
   contents: read
 
 concurrency:
-  group: worldgen-oracle-${{ github.ref }}
+  group: worldgen-oracle-${{ github.ref }}-${{ inputs.fit_run || 'oracle' }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  fit:
+    if: github.event_name == 'workflow_dispatch' && inputs.fit_run != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: worldgen-golden-*
+          path: golden
+          run-id: ${{ inputs.fit_run }}
+          github-token: ${{ github.token }}
+      - run: pip install numpy
+      - env:
+          CHECKS: ${{ inputs.fit_checks }}
+        run: |
+          read -r -a checks <<< "$CHECKS"
+          python3 tools/worldgen-oracle/aquifer_fit.py --work "$RUNNER_TEMP/wg" --golden golden --checks "${checks[@]}"
   oracle:
+    if: github.event_name == 'push' || inputs.fit_run == ''
     name: oracle (${{ matrix.run.preset }}, center ${{ matrix.run.center }}, radius ${{ matrix.run.radius }})
     runs-on: ubuntu-24.04
     timeout-minutes: 150

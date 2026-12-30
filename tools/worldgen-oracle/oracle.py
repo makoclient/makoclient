@@ -325,7 +325,7 @@ def run_reports(server_jar, dest):
         raise SystemExit(f"data generator wrote no {path}")
 
 
-def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset):
+def run_world(server_jar, client_jar, seed, stage, square, root, export, preset):
     if os.path.exists(root):
         shutil.rmtree(root)
     world = os.path.join(root, "world")
@@ -356,7 +356,7 @@ def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
             server.send("tick freeze")
         want = set(chunks)
         loaded = aquifer_stages.anchors(chunks) if stage in aquifer_stages.STAGES else want
-        ready = aquifer_stages.UNTICKED if stage in aquifer_stages.STAGES else {"minecraft:full"}
+        want = set(loaded)
         # forceload takes at most 256 chunks per command: 16 x 16 blocks of chunks.
         width = 0 if stage in aquifer_stages.STAGES else 4
         tiles = {(cx >> width, cz >> 4) for cx, cz in loaded}
@@ -371,12 +371,12 @@ def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
             time.sleep(10)
             server.send("save-all flush")
             server.wait_for("Saved the game", 600)
-            done = full_chunks(os.path.join(world, "region"), want, ready)
-            print(f"  {seed} {stage}: {len(done)}/{len(want)} chunks ready {statuses(done)}", flush=True)
+            done = full_chunks(os.path.join(world, "region"), want, {"minecraft:full"})
+            print(f"  {seed} {stage}: {len(done)}/{len(want)} chunks ready", flush=True)
             if len(done) == len(want):
                 break
             if time.time() > end:
-                raise SystemExit("chunks never reached the wanted status")
+                raise SystemExit("chunks never reached full status")
     finally:
         server.stop()
     return world
@@ -471,18 +471,14 @@ def region_chunks(region_dir):
 
 
 def full_chunks(region_dir, want, ready):
-    done = {}
+    done = set()
     try:
         for cx, cz, nbt in region_chunks(region_dir):
             if (cx, cz) in want and nbt.get("Status") in ready:
-                done[(cx, cz)] = nbt["Status"]
+                done.add((cx, cz))
     except (struct.error, zlib.error, ValueError):
         pass  # a region being written; try again next round
     return done
-
-
-def statuses(done):
-    return {status: list(done.values()).count(status) for status in sorted(set(done.values()))}
 
 
 def state_string(entry):
@@ -649,17 +645,21 @@ def main():
     server_jar, client_jar = fetch_jars(args.version, args.work)
     if args.reports:
         run_reports(server_jar, args.reports)
-    chunks = area(tuple(args.center), args.radius)
+    square = area(tuple(args.center), args.radius)
     suffix = "" if args.preset == "normal" else f"-{args.preset}"
-    square = chunks
     for stage in args.stages:
-        chunks = aquifer_stages.unticked(square) if stage in aquifer_stages.STAGES else square
         export = os.path.join(args.out, f"{stage}{suffix}.datapack")
         for seed in args.seeds:
             name = f"{seed}-{stage}{suffix}"
             print(f"seed {seed}, stage {stage}, preset {args.preset}", flush=True)
             root = os.path.join(args.work, f"run-{name}")
-            world = run_world(server_jar, client_jar, seed, stage, chunks, root, export, args.preset)
+            world = run_world(server_jar, client_jar, seed, stage, square, root, export, args.preset)
+            chunks = square
+            if stage in aquifer_stages.STAGES:
+                region = os.path.join(world, "region")
+                found = full_chunks(region, set(square), aquifer_stages.UNTICKED)
+                chunks = [c for c in square if c in found]
+                print(f"  {seed} {stage}: {len(chunks)} chunks before their fluids tick", flush=True)
             dump(world, seed, stage, chunks, args.out, name, args.preset)
             shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{name}.server.log"))
             shutil.rmtree(root)
