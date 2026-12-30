@@ -25,6 +25,10 @@ on:
       runs:
         description: JSON list of {preset, center, radius}; one job each
         default: '[{"preset":"normal","center":"0 0","radius":16}]'
+      compare:
+        description: Compare our generator with the golden worlds (off for probes that only make data)
+        type: boolean
+        default: true
       blend:
         description: Blended-noise seeding hypothesis (terrain, world, java or all)
         default: terrain
@@ -92,8 +96,11 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev libfontconfig1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
+        if: github.event_name == 'push' || inputs.compare
       - uses: Swatinem/rust-cache@v2
+        if: github.event_name == 'push' || inputs.compare
       - name: Compare our generator
+        if: github.event_name == 'push' || inputs.compare
         env:
           MAKO_WORLDGEN_JAR: ${{ runner.temp }}/wg/client-1.21.11.jar
           MAKO_WORLDGEN_GOLDEN: ${{ github.workspace }}/golden

@@ -23,6 +23,7 @@ Formats are from the Minecraft Wiki pages "Region file format", "Chunk format" a
 import argparse
 import gzip
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -42,6 +43,12 @@ MIN_SECTION = -4
 SECTIONS = 24
 # S0: terrain shape only. P_*: probes on top of S0 that isolate one part of the density.
 STAGES = ("B0", "S0", "P_NOCAVE", "P_NO3D", "P_3D", "P_3DRAW", "P_NONOODLE", "P_NOODLE", "P_CAVE_IN", "P_CAVE_OUT", "P_SC2", "P_3DLOW", "FULL")
+_spec = importlib.util.spec_from_file_location(
+    "aquifer_stages", os.path.join(os.path.dirname(os.path.abspath(__file__)), "aquifer_stages.py")
+)
+aquifer_stages = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(aquifer_stages)
+STAGES += aquifer_stages.STAGES
 # The cave branch is a range_choice on sloped_cheese (overworld/ or overworld_amplified/, ...).
 SLOPED_SUFFIX = "/sloped_cheese"
 # World preset -> noise settings file it uses.
@@ -152,7 +159,7 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
             "result_state": dict(settings["default_block"]),
         }
         df = "data/minecraft/worldgen/density_function/"
-        if stage != "S0":
+        if not aquifer_stages.apply(stage, settings, files) and stage != "S0":
             router = settings["noise_router"]
             router["final_density"] = strip_caves(
                 router["final_density"],
