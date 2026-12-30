@@ -143,6 +143,7 @@ def main():
     with open(args.probes) as f:
         probes = json.load(f)
     server_jar, client_jar = oracle.fetch_jars("1.21.11", args.work)
+    failed = []
     for name, probe in probes.items():
         if args.only and name not in args.only:
             continue
@@ -150,9 +151,17 @@ def main():
         oracle.build_datapack = pack_builder(probe)
         for seed in probe.get("seeds", ["0"]):
             root = os.path.join(args.work, f"probe-{name}-{seed}")
-            world = oracle.run_world(server_jar, client_jar, seed, name, want, root, None, "normal")
+            try:
+                world = oracle.run_world(server_jar, client_jar, seed, name, want, root, None, "normal")
+            except SystemExit as error:
+                failed.append(f"{name} seed {seed}: {error}")
+                with open(os.path.join(root, "server.log")) as f:
+                    print("".join(f.readlines()[-40:]), flush=True)
+                continue
             dump(world, name, seed, probe, want, args.out)
             shutil.rmtree(root)
+    if failed:
+        raise SystemExit("\n".join(failed))
 
 
 if __name__ == "__main__":
