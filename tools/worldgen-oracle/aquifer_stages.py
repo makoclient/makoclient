@@ -58,6 +58,23 @@ VEINS = {
 
 STAGES = (*AQUIFER, *VEINS)
 
+# A chunk that becomes full runs its waiting fluid updates at once, so lakes have already moved when
+# it is saved. Chunks 3 to 5 steps from a force-loaded one stop before that. The server loads
+# columns of chunks 8 apart and we read only the untouched ones between them.
+COLUMN_STEP = 8
+UNTICKED = {
+    "minecraft:" + status
+    for status in ("carvers", "features", "initialize_light", "light", "spawn", "full")
+}
+
+
+def anchors(chunks):
+    return {(cx - (cx - 4) % COLUMN_STEP + d, cz) for cx, cz in chunks for d in (0, COLUMN_STEP)}
+
+
+def unticked(square):
+    return [(cx, cz) for cx, cz in square if (cx - 4) % COLUMN_STEP in (3, 4, 5)]
+
 
 def apply(stage, settings, files):
     """Edits `settings` (a noise settings file) for `stage`; extra files go into `files`."""

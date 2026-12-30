@@ -355,11 +355,14 @@ def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
         if stage in aquifer_stages.STAGES:
             server.send("tick freeze")
         want = set(chunks)
+        loaded = aquifer_stages.anchors(chunks) if stage in aquifer_stages.STAGES else want
+        ready = aquifer_stages.UNTICKED if stage in aquifer_stages.STAGES else {"minecraft:full"}
         # forceload takes at most 256 chunks per command: 16 x 16 blocks of chunks.
-        tiles = {(cx >> 4, cz >> 4) for cx, cz in want}
+        width = 0 if stage in aquifer_stages.STAGES else 4
+        tiles = {(cx >> width, cz >> 4) for cx, cz in loaded}
         for tx, tz in sorted(tiles):
-            xs = [cx for cx, cz in want if cx >> 4 == tx and cz >> 4 == tz]
-            zs = [cz for cx, cz in want if cx >> 4 == tx and cz >> 4 == tz]
+            xs = [cx for cx, cz in loaded if cx >> width == tx and cz >> 4 == tz]
+            zs = [cz for cx, cz in loaded if cx >> width == tx and cz >> 4 == tz]
             server.send(
                 f"forceload add {min(xs) * 16} {min(zs) * 16} {max(xs) * 16 + 15} {max(zs) * 16 + 15}"
             )
@@ -368,12 +371,12 @@ def run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
             time.sleep(10)
             server.send("save-all flush")
             server.wait_for("Saved the game", 600)
-            done = full_chunks(os.path.join(world, "region"), want)
-            print(f"  {seed} {stage}: {len(done)}/{len(want)} chunks full", flush=True)
+            done = full_chunks(os.path.join(world, "region"), want, ready)
+            print(f"  {seed} {stage}: {len(done)}/{len(want)} chunks ready {statuses(done)}", flush=True)
             if len(done) == len(want):
                 break
             if time.time() > end:
-                raise SystemExit("chunks never reached full status")
+                raise SystemExit("chunks never reached the wanted status")
     finally:
         server.stop()
     return world
@@ -467,15 +470,19 @@ def region_chunks(region_dir):
             yield rx * 32 + (i % 32), rz * 32 + (i // 32), read_nbt(body)
 
 
-def full_chunks(region_dir, want):
-    done = set()
+def full_chunks(region_dir, want, ready):
+    done = {}
     try:
         for cx, cz, nbt in region_chunks(region_dir):
-            if (cx, cz) in want and nbt.get("Status") == "minecraft:full":
-                done.add((cx, cz))
+            if (cx, cz) in want and nbt.get("Status") in ready:
+                done[(cx, cz)] = nbt["Status"]
     except (struct.error, zlib.error, ValueError):
         pass  # a region being written; try again next round
     return done
+
+
+def statuses(done):
+    return {status: list(done.values()).count(status) for status in sorted(set(done.values()))}
 
 
 def state_string(entry):
@@ -644,7 +651,9 @@ def main():
         run_reports(server_jar, args.reports)
     chunks = area(tuple(args.center), args.radius)
     suffix = "" if args.preset == "normal" else f"-{args.preset}"
+    square = chunks
     for stage in args.stages:
+        chunks = aquifer_stages.unticked(square) if stage in aquifer_stages.STAGES else square
         export = os.path.join(args.out, f"{stage}{suffix}.datapack")
         for seed in args.seeds:
             name = f"{seed}-{stage}{suffix}"
