@@ -5,10 +5,12 @@ Stages:
   PF  solid stone up to Y 199, one biome, one marker block per placement modifier question
   OR  the same stone, ore and disk features at fixed heights on every chunk corner
   LK  the same stone, lakes at fixed heights
+  IX  the same stone, vanilla biomes packed 16 times denser, every placed feature of a biome list
+      replaced by one marker block of its own (IX.datapack/markers.json), so its seed can be read
   RF  vanilla shape (no surface rule, aquifers, veins, carvers) and vanilla biomes with vanilla
       feature lists; every feature type outside SUPPORTED becomes no_op, so order stays vanilla
 
-Usage: features.py --work DIR --out DIR [--stages PF OR LK RF] [--seeds 0 mako] [--radius 8]
+Usage: decoration.py --work DIR --out DIR [--stages PF OR LK IX RF] [--seeds 0 mako] [--radius 8]
        [--center CX CZ] [--reports DIR]
 """
 
@@ -22,12 +24,13 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle  # noqa: E402
 
-STAGES = ("PF", "OR", "LK", "RF")
+STAGES = ("PF", "OR", "LK", "IX", "RF")
 SUPPORTED = {"ore", "scattered_ore", "disk", "spring_feature", "lake"}
 COLORS = (
     "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black"
 ).split()
 MARKERS = [f"minecraft:{c}_{k}" for k in ("wool", "concrete", "terracotta", "stained_glass") for c in COLORS]
+WOODS = "oak spruce birch jungle acacia dark_oak mangrove cherry pale_oak".split()
 W = "data/minecraft/worldgen/"
 
 
@@ -220,6 +223,32 @@ def lake_probes():
     return out
 
 
+def order_markers():
+    out = [state(m) for m in MARKERS]
+    out += [
+        state(f"minecraft:{c}_glazed_terracotta", facing=f)
+        for c in COLORS
+        for f in ("north", "south", "east", "west")
+    ]
+    out += [
+        state(f"minecraft:{p}{w}_{k}", axis=a)
+        for w in WOODS
+        for p in ("", "stripped_")
+        for k in ("log", "wood")
+        for a in ("x", "y", "z")
+    ]
+    return out
+
+
+def dense(node, factor):
+    if isinstance(node, dict):
+        out = {k: dense(v, factor) for k, v in node.items()}
+        if out.get("type") == "minecraft:shifted_noise":
+            out["xz_scale"] = out["xz_scale"] * factor
+        return out
+    return node
+
+
 def feature_type(feature):
     return feature["type"].split(":")[-1]
 
@@ -257,6 +286,21 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                     files[name] = feature
         else:
             settings["sea_level"] = -64
+            router = settings["noise_router"]
+            if stage == "IX":
+                df = W + "density_function/overworld/"
+                for key, name in (("continents", "continents"), ("erosion", "erosion")):
+                    router[key] = dense(load(df + name + ".json")["argument"], 16)
+                router["ridges"] = dense(load(df + "ridges.json")["argument"], 16)
+                router["temperature"] = dense(router["temperature"], 16)
+                router["vegetation"] = dense(router["vegetation"], 16)
+                router["depth"] = {
+                    "type": "minecraft:y_clamped_gradient",
+                    "from_y": -64,
+                    "to_y": 200,
+                    "from_value": 1.3,
+                    "to_value": 0.0,
+                }
             settings["noise_router"]["final_density"] = {
                 "type": "minecraft:y_clamped_gradient",
                 "from_y": 192,
@@ -264,6 +308,25 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                 "from_value": 1.0,
                 "to_value": -1.0,
             }
+            if stage == "IX":
+                used = set()
+                for name in biomes:
+                    biome = load(name)
+                    biome["carvers"] = []
+                    files[name] = biome
+                    used.update(f for step in biome["features"] for f in step)
+                markers = dict(zip(sorted(used), order_markers(), strict=False))
+                for name, block in markers.items():
+                    provider = {"type": "minecraft:simple_state_provider", "state": block}
+                    feature = {"type": "minecraft:simple_block", "config": {"to_place": provider}}
+                    files[W + f"placed_feature/{name.split(':')[1]}.json"] = {
+                        "feature": feature,
+                        "placement": [SQUARE, height("uniform", -60, 190)],
+                    }
+                files["markers.json"] = markers
+                files[settings_file] = settings
+                write_pack(world, export, stage, files, major, minor)
+                return
             probes = {"PF": placement_probes, "OR": ore_probes, "LK": lake_probes}[stage]()
             ids = []
             for i, (feature, placement) in enumerate(probes):
@@ -280,6 +343,10 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
             overworld["generator"]["biome_source"] = {"type": "minecraft:fixed", "biome": "minecraft:plains"}
             files[preset_file] = world_preset
         files[settings_file] = settings
+    write_pack(world, export, stage, files, major, minor)
+
+
+def write_pack(world, export, stage, files, major, minor):
     pack = os.path.join(world, "datapacks", "stage")
     for root in filter(None, (pack, export)):
         for name, value in files.items():

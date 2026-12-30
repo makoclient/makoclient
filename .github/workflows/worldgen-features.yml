@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: worldgen-features-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -28,7 +28,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        stage: [PF, OR, LK, RF]
+        stage: [PF, OR, LK, IX, RF]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-java@v5
@@ -36,7 +36,7 @@ jobs:
           distribution: temurin
           java-version: '21'
       - name: Golden worlds from the vanilla server
-        run: python3 -I tools/worldgen-oracle/features.py --work "$RUNNER_TEMP/wg" --out golden --stages ${{ matrix.stage }}
+        run: python3 -I tools/worldgen-oracle/decoration.py --work "$RUNNER_TEMP/wg" --out golden --stages ${{ matrix.stage }}${{ matrix.stage == 'RF' && ' --reports generated' || '' }}
       - uses: actions/upload-artifact@v7
         if: always()
         with:
