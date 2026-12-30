@@ -28,6 +28,7 @@ pub mod v774_chat_events;
 pub mod v774_click_sounds;
 mod v774_command_faults;
 mod v774_command_line;
+mod v774_command_values;
 pub mod v774_configuration;
 pub mod v774_containers;
 pub mod v774_controls;

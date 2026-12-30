@@ -220,7 +220,7 @@ mod tests {
                 ],
                 0,
             );
-            offers(&tree, "/say {a: 1} l")
+            offers(&tree, "/say {text: a} l")
         };
         assert_eq!(next(20).items, Vec::<String>::new());
         for parser in [18, 19, 21, 22, 23] {

@@ -106,6 +106,10 @@ const LINE: f32 = 9.0;
 const INPUT_TEXT: u32 = 0xdddddd;
 /// The grey bar left of a server message.
 const TAG_BAR_WIDTH: f32 = 2.0;
+/// System, disguised and unsigned player messages.
+const TAG_GREY: u32 = 0xd0d0d0;
+/// An unsigned message on a server that enforces signing.
+const TAG_ERROR: u32 = 0xff5555;
 /// Chat Text Size 0 would divide by zero; nothing is drawn below this anyway.
 const MIN_SCALE: f32 = 0.01;
 const BACKGROUND_EXTRA: f32 = 12.0;
@@ -890,15 +894,15 @@ struct Message {
     spans: Vec<FlatSpan>,
     signature: Option<Box<[u8; SIGNATURE_LEN]>>,
     at: Instant,
-    /// A server message (System Chat, Disguised Chat): its lines carry the grey tag bar.
-    server: bool,
+    /// The colour of the bar beside its lines.
+    tag: Option<u32>,
 }
 
 struct Line {
     pieces: Vec<FlatSpan>,
     signature: Option<Box<[u8; SIGNATURE_LEN]>>,
     at: Instant,
-    server: bool,
+    tag: Option<u32>,
 }
 
 struct ActionBar {
@@ -1255,6 +1259,7 @@ pub struct ChatOverlay {
     /// Players with a chat session (a profile key): only their signatures can be verified, so
     /// only their messages can be deleted by signature.
     sessions: std::collections::HashSet<u128>,
+    own_uuid: Option<u128>,
     messages: VecDeque<Message>,
     /// Player and disguised messages waiting for Chat Delay.
     delayed: VecDeque<Message>,
@@ -1296,6 +1301,7 @@ impl ChatOverlay {
             formats: Vec::new(),
             enforce_secure_chat: false,
             sessions: std::collections::HashSet::new(),
+            own_uuid: None,
             messages: VecDeque::new(),
             delayed: VecDeque::new(),
             last_delayed_shown: None,
@@ -1345,6 +1351,11 @@ impl ChatOverlay {
     }
 
     /// A Player Info Update gave (or took) this player's chat session.
+    /// The player's own uuid on this server: the own messages carry no bar.
+    pub fn set_own_uuid(&mut self, uuid: u128) {
+        self.own_uuid = Some(uuid);
+    }
+
     pub fn set_chat_session(&mut self, player: u128, has_session: bool) {
         if has_session {
             self.sessions.insert(player);
@@ -1358,14 +1369,14 @@ impl ChatOverlay {
     }
 
     /// A system message or a line from the client itself: Chat Delay never holds these.
-    fn push_now(&mut self, spans: Vec<FlatSpan>, server: bool, now: Instant) {
+    fn push_now(&mut self, spans: Vec<FlatSpan>, tag: Option<u32>, now: Instant) {
         push_bounded(
             &mut self.messages,
             Message {
                 spans,
                 signature: None,
                 at: now,
-                server,
+                tag,
             },
         );
     }
@@ -1376,7 +1387,7 @@ impl ChatOverlay {
         &mut self,
         spans: Vec<FlatSpan>,
         signature: Option<Box<[u8; SIGNATURE_LEN]>>,
-        server: bool,
+        tag: Option<u32>,
         now: Instant,
     ) {
         if spans.is_empty() {
@@ -1388,7 +1399,7 @@ impl ChatOverlay {
                 spans,
                 signature,
                 at: now,
-                server,
+                tag,
             },
         );
         self.release_delayed(now);
@@ -1424,7 +1435,7 @@ impl ChatOverlay {
         if action_bar {
             self.action_bar = Some(ActionBar::new(spans, now));
         } else {
-            self.push_now(spans, true, now);
+            self.push_now(spans, Some(TAG_GREY), now);
         }
     }
 
@@ -1438,7 +1449,7 @@ impl ChatOverlay {
                 bold: false,
                 marks: 0,
             }],
-            false,
+            None,
             now,
         );
     }
@@ -1468,7 +1479,7 @@ impl ChatOverlay {
         link.events = Some(events);
         let mut spans = vec![plain(before), link, plain(after)];
         spans.retain(|span| !span.text.is_empty());
-        self.push_now(spans, false, now);
+        self.push_now(spans, None, now);
     }
 
     /// The line that says the own world is open to the network (real frames `lan_start-started` and, with the
@@ -1522,7 +1533,7 @@ impl ChatOverlay {
             span(translated("debug.prefix"), prefix, true),
             span(format!(" {}", translated(key)), 0xffffff, false),
         ];
-        self.push_now(spans, false, now);
+        self.push_now(spans, None, now);
     }
 
     /// F3+D: forgets the messages, not what was typed.
@@ -1566,7 +1577,14 @@ impl ChatOverlay {
         } else {
             None
         };
-        self.push_delayed(spans, signature, false, now);
+        let tag = if self.enforce_secure_chat && chat.signature.is_none() {
+            Some(TAG_ERROR)
+        } else if signature.is_none() && self.own_uuid != Some(chat.sender) {
+            Some(TAG_GREY)
+        } else {
+            None
+        };
+        self.push_delayed(spans, signature, tag, now);
     }
 
     pub fn delete(&mut self, packet: &DeleteChat) {
@@ -1615,7 +1633,7 @@ impl ChatOverlay {
         }
         let content = flatten(&chat.message, &self.lang);
         let spans = decorate(&chat.chat_type, content, &self.lang, &self.formats);
-        self.push_delayed(spans, None, true, now);
+        self.push_delayed(spans, None, Some(TAG_GREY), now);
     }
 
     pub fn set_action_bar_moved(&mut self, moved: bool) {
@@ -1721,6 +1739,7 @@ impl ChatOverlay {
         if self.names.properties.is_empty() {
             self.names.properties = Arc::new(block_properties(blocks));
         }
+        self.known.set_properties(self.names.properties.clone());
         if let Some(input) = &mut self.input {
             input.command = None;
         }
@@ -2134,7 +2153,7 @@ impl ChatOverlay {
                     pieces,
                     signature: message.signature.clone(),
                     at: message.at,
-                    server: message.server,
+                    tag: message.tag,
                 });
                 // A scrolled view stays on the same text.
                 if self.scrolled > 0 {
@@ -2267,11 +2286,11 @@ impl ChatOverlay {
             let y = bottom - (row + 1) as f32 * look.line_height;
             let color = rgba(0x000000, look.background_alpha * fade);
             scaled_rect(ui, scale, (0.0, y, chat_width, look.line_height), color);
-            if line.server {
-                // Real frames (oracle `chat_fade`): a 2 px bar of 0xd0d0d0 at the left edge, as high as the
-                // row, fading with the line.
+            if let Some(tag) = line.tag {
+                // Real frames (oracle `chat_fade`, `on_closed`): a 2 px bar at the left edge, as
+                // high as the row, fading with the line.
                 let bar = (0.0, y, TAG_BAR_WIDTH, look.line_height);
-                scaled_rect(ui, scale, bar, rgba(0xd0d0d0, fade));
+                scaled_rect(ui, scale, bar, rgba(tag, fade));
             }
         }
         let show_queue = !self.delayed.is_empty() && limit > 0;
@@ -3673,6 +3692,24 @@ mod tests {
         overlay.player_chat(&filtered, now);
         draw(&mut overlay, &mut ui, now);
         assert_eq!(overlay.lines.len(), count);
+    }
+
+    #[test]
+    fn the_tag_bar_marks_what_the_real_client_marks() {
+        let mut overlay = ChatOverlay::new(HashMap::new());
+        overlay.set_chat_session(0, true);
+        let now = Instant::now();
+        let last = |overlay: &ChatOverlay| overlay.messages.back().and_then(|m| m.tag);
+        overlay.player_chat(&signed_chat("signed", 1), now);
+        assert_eq!(last(&overlay), None);
+        overlay.player_chat(&player_chat("unsigned"), now);
+        assert_eq!(last(&overlay), Some(TAG_GREY));
+        overlay.set_own_uuid(player_chat("mine").sender);
+        overlay.player_chat(&player_chat("mine"), now);
+        assert_eq!(last(&overlay), None);
+        overlay.enforce_secure_chat = true;
+        overlay.player_chat(&player_chat("refused"), now);
+        assert_eq!(last(&overlay), Some(TAG_ERROR));
     }
 
     #[test]
