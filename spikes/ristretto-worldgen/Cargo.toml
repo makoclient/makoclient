@@ -1,0 +1,21 @@
+[package]
+name = "ristretto-worldgen-spike"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+mimalloc = { version = "0.1", default-features = false }
+ristretto_gc = { git = "https://github.com/theseus-rs/ristretto", rev = "f1d3f99aef1fb97515106d4cb656c3ba8f1e504c" }
+ristretto_classloader = { git = "https://github.com/theseus-rs/ristretto", rev = "f1d3f99aef1fb97515106d4cb656c3ba8f1e504c", default-features = false }
+ristretto_vm = { git = "https://github.com/theseus-rs/ristretto", rev = "f1d3f99aef1fb97515106d4cb656c3ba8f1e504c", default-features = false, features = ["tls-rustls-ring"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
