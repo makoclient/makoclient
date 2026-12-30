@@ -1,6 +1,6 @@
 import CARD from "./stats-card-data.mjs";
 
-export const PUBLIC_URL = "https://api.makoclient.com/public";
+export const PUBLIC_URL = "https://telemetry.makoclient.com/public";
 const DAYS = 14;
 const LIMIT = 1e12;
 const SITE = "https://makoclient.com";
