@@ -4,13 +4,14 @@
 Stages:
   PF  solid stone up to Y 199, one biome, one marker block per placement modifier question
   OR  the same stone, ore and disk features at fixed heights on every chunk corner
+  OS  vanilla shape, one biome, ores that replace any block near the surface
   LK  the same stone, lakes at fixed heights
   IX  the same stone, vanilla biomes packed 16 times denser, every placed feature of a biome list
       replaced by one marker block of its own (IX.datapack/markers.json), so its seed can be read
   RF  vanilla shape (no surface rule, aquifers, veins, carvers) and vanilla biomes with vanilla
       feature lists; every feature type outside SUPPORTED becomes no_op, so order stays vanilla
 
-Usage: decoration.py --work DIR --out DIR [--stages PF OR LK IX RF] [--seeds 0 mako] [--radius 8]
+Usage: decoration.py --work DIR --out DIR [--stages PF OR OS LK IX RF] [--seeds 0 mako] [--radius 8]
        [--center CX CZ] [--reports DIR]
 """
 
@@ -24,7 +25,7 @@ import zipfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import oracle  # noqa: E402
 
-STAGES = ("PF", "OR", "LK", "IX", "RF")
+STAGES = ("PF", "OR", "OS", "LK", "IX", "RF")
 SUPPORTED = {"ore", "scattered_ore", "disk", "spring_feature", "lake"}
 COLORS = (
     "white orange magenta light_blue yellow lime pink gray light_gray cyan purple blue brown green red black"
@@ -207,6 +208,13 @@ def ore_probes():
     return out
 
 
+def surface_ore_probes():
+    return [
+        (ore("ore", size, MARKERS[i], target=None), [mod("count", count=2), SQUARE, height("uniform", 40, 110)])
+        for i, size in enumerate((3, 9, 17, 25, 33, 64))
+    ]
+
+
 def lake_probes():
     out = []
     for i, y in enumerate((-40, -10, 20, 50, 80, 110, 140)):
@@ -285,7 +293,6 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                     feature["config"]["target"] = mod("matching_blocks", blocks="minecraft:stone")
                     files[name] = feature
         else:
-            settings["sea_level"] = -64
             router = settings["noise_router"]
             if stage == "IX":
                 df = W + "density_function/overworld/"
@@ -301,13 +308,15 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                     "from_value": 1.3,
                     "to_value": 0.0,
                 }
-            settings["noise_router"]["final_density"] = {
-                "type": "minecraft:y_clamped_gradient",
-                "from_y": 192,
-                "to_y": 208,
-                "from_value": 1.0,
-                "to_value": -1.0,
-            }
+            if stage != "OS":
+                settings["sea_level"] = -64
+                router["final_density"] = {
+                    "type": "minecraft:y_clamped_gradient",
+                    "from_y": 192,
+                    "to_y": 208,
+                    "from_value": 1.0,
+                    "to_value": -1.0,
+                }
             if stage == "IX":
                 used = set()
                 for name in biomes:
@@ -327,7 +336,7 @@ def build_datapack(client_jar, stage, world, export=None, preset="normal"):
                 files[settings_file] = settings
                 write_pack(world, export, stage, files, major, minor)
                 return
-            probes = {"PF": placement_probes, "OR": ore_probes, "LK": lake_probes}[stage]()
+            probes = {"PF": placement_probes, "OR": ore_probes, "OS": surface_ore_probes, "LK": lake_probes}[stage]()
             ids = []
             for i, (feature, placement) in enumerate(probes):
                 files[f"data/mako/worldgen/placed_feature/p{i}.json"] = {"feature": feature, "placement": placement}
@@ -384,6 +393,11 @@ def main():
     server_jar, client_jar = oracle.fetch_jars(args.version, args.work)
     if args.reports:
         oracle.run_reports(server_jar, args.reports)
+        report = os.path.join(args.reports, "reports", "biome_parameters", "minecraft", "overworld.json")
+        with open(report) as f:
+            entries = json.load(f)["biomes"]
+        with open(os.path.join(args.out, "biome_order.json"), "w") as f:
+            json.dump(list(dict.fromkeys(e["biome"] for e in entries)), f)
     chunks = oracle.area(tuple(args.center), args.radius)
     for stage in args.stages:
         export = os.path.join(args.out, f"{stage}.datapack")
