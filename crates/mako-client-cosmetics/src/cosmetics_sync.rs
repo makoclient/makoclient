@@ -256,11 +256,6 @@ impl CosmeticsSync {
         self.known.get(&uuid).is_some_and(|entry| entry.mako)
     }
 
-    pub fn mako_players(&self) -> impl Iterator<Item = u128> + '_ {
-        let mako = self.known.iter().filter(|(_, entry)| entry.mako);
-        mako.map(|(&uuid, _)| uuid)
-    }
-
     pub fn cape(&self, uuid: u128) -> Option<CapeChoice> {
         self.known.get(&uuid).and_then(|entry| entry.cape)
     }

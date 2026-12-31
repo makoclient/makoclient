@@ -126,7 +126,7 @@ impl Cosmetics {
     }
 
     pub(super) fn mako_players(&self) -> impl Iterator<Item = u128> + '_ {
-        self.sync.iter().flat_map(CosmeticsSync::mako_players)
+        self.sync.iter().flat_map(|sync| sync.mako_players(None))
     }
 
     /// The Mako cape of a player, which hides the cape of their Minecraft account.
