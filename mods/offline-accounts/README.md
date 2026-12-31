@@ -6,6 +6,13 @@ A Mako mod for Minecraft 1.8.9 and 1.21.11. It adds offline player names to the 
 - One click goes back to your Microsoft account.
 - Your saved names stay after a restart. Your settings, mods and keys do not change.
 
+This mod works only in the Dev build of Mako (cargo feature `mako-client/dev`). Other builds ignore it. It is not published.
+
+## Pack
+
+1. Run `wasm-tools parse mod.wat -o mod.wasm`.
+2. Zip `manifest.json`, `mod.wasm` and `icon.png` into `offline-accounts.mpk`.
+
 ## Install
 
 Use one of these:

@@ -63,6 +63,7 @@ enum Widget {
     /// The server's own dialog, or the list of them.
     Addition,
     PlayerReporting,
+    #[cfg(feature = "dev")]
     Accounts,
     Quit,
 }
@@ -78,6 +79,7 @@ pub enum PauseAction {
     None,
     Resume,
     Quit,
+    #[cfg(feature = "dev")]
     Accounts,
     /// The Advancements button.
     Advancements,
@@ -121,6 +123,7 @@ impl From<Outcome> for PauseAction {
 pub struct Pause {
     page: Page,
     singleplayer: bool,
+    #[cfg(feature = "dev")]
     account_button: bool,
     /// The LAN World screen while it is open.
     lan: Option<LanScreen>,
@@ -350,6 +353,7 @@ impl Pause {
         self.options.set_singleplayer(singleplayer);
     }
 
+    #[cfg(feature = "dev")]
     pub fn set_account_button(&mut self, shown: bool) {
         self.account_button = shown;
     }
@@ -735,12 +739,13 @@ impl Pause {
         } else {
             out.push((Widget::PlayerReporting, half(3.0, 1.0)));
         }
+        #[cfg(feature = "dev")]
         if self.account_button && !self.singleplayer {
             out.push((Widget::Accounts, full(4.0)));
             out.push((Widget::Quit, full(5.0)));
-        } else {
-            out.push((Widget::Quit, full(4.0)));
+            return out;
         }
+        out.push((Widget::Quit, full(4.0)));
         out
     }
 
@@ -833,6 +838,7 @@ impl Pause {
                 PauseAction::ServerLinks
             }
             Widget::Quit => PauseAction::Quit,
+            #[cfg(feature = "dev")]
             Widget::Accounts => PauseAction::Accounts,
             Widget::Statistics => {
                 self.page = Page::Statistics;
@@ -976,6 +982,7 @@ impl Pause {
                 Widget::PlayerReporting => {
                     self.options.tr("menu.playerReporting", "Player Reporting")
                 }
+                #[cfg(feature = "dev")]
                 Widget::Accounts => "Switch Account",
                 Widget::Quit if self.singleplayer => self
                     .options
@@ -1493,8 +1500,29 @@ mod tests {
         assert!(!pause.is_open());
     }
 
+    #[cfg(not(feature = "dev"))]
     #[test]
-    fn the_account_button_sits_above_disconnect_on_a_server() {
+    fn a_server_pause_menu_has_no_switch_account_entry() {
+        let pause = Pause::new(false);
+        let shown: Vec<Widget> = pause.widgets(SIZE).iter().map(|(w, _)| *w).collect();
+        assert_eq!(
+            shown,
+            [
+                Widget::Resume,
+                Widget::Advancements,
+                Widget::Statistics,
+                Widget::Feedback,
+                Widget::Bugs,
+                Widget::Options,
+                Widget::PlayerReporting,
+                Widget::Quit,
+            ]
+        );
+    }
+
+    #[cfg(feature = "dev")]
+    #[test]
+    fn the_offline_switch_button_sits_above_disconnect_on_a_server() {
         let mut options = GameOptions::default();
         let mut pause = Pause::new(false);
         let plain = pause.widgets(SIZE);
@@ -1515,8 +1543,9 @@ mod tests {
         assert_eq!(pause.widgets(SIZE), plain);
     }
 
+    #[cfg(feature = "dev")]
     #[test]
-    fn singleplayer_never_shows_the_account_button() {
+    fn singleplayer_never_shows_the_offline_switch_button() {
         let mut pause = Pause::new(true);
         let plain = pause.widgets(SIZE);
         pause.set_account_button(true);
