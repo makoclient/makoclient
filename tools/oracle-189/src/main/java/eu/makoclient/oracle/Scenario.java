@@ -18,6 +18,8 @@ final class Scenario {
 	boolean allowDeath;
 	@SerializedName("hit_particles")
 	boolean hitParticles;
+	@SerializedName("born_particles")
+	boolean bornParticles;
 	/** Writes down the class of every particle the client adds, each tick. */
 	@SerializedName("count_particles")
 	boolean countParticles;

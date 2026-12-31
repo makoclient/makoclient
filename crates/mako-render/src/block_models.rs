@@ -167,9 +167,14 @@ impl ModelSet {
                     .checked_sub(self.first_extra_tile)
                     .and_then(|i| self.textures.get(i))
             });
-            let Some(icon) =
-                name.and_then(|name| icon(&format!("blocks/{name}")).or_else(|| icon(name)))
-            else {
+            let Some(icon) = name.and_then(|name| {
+                icon(&format!("blocks/{name}"))
+                    .or_else(|| icon(name))
+                    .or_else(|| {
+                        let own = name.strip_prefix("block/")?;
+                        icon(&format!("blocks/{own}"))
+                    })
+            }) else {
                 continue;
             };
             let at = |c: [u16; 3]| {
@@ -398,7 +403,13 @@ pub fn install_from_jar(jar: &mut VersionJar) {
         return;
     }
     let started = std::time::Instant::now();
-    let set = ModelSet::build(&mut |path| jar.read(path).ok());
+    let set = ModelSet::build(&mut |path| {
+        if path.starts_with("assets/minecraft/blockstates/") {
+            jar.blockstate(path)
+        } else {
+            jar.read(path).ok()
+        }
+    });
     log::info!(
         "baked {} block models ({} quads, {} extra textures) in {:?}",
         set.model_count(),

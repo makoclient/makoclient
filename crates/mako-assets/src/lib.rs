@@ -13,6 +13,7 @@ mod lang;
 mod mips;
 mod mobs;
 mod pack;
+mod pack_blocks;
 mod skin;
 mod store;
 mod tile_items;
@@ -515,9 +516,17 @@ impl VersionJar {
             .ok_or_else(|| Error::MissingFile(BLOCK_TEXTURE_DIRS[0].to_string()))?;
         names.retain(|name| texture_stem(name, dir).is_some());
 
+        let pack_blocks = self.pack_blocks();
+        let added: Vec<(String, &String)> = pack_blocks
+            .textures
+            .iter()
+            .map(|stem| (format!("assets/minecraft/textures/{stem}.png"), stem))
+            .filter(|(path, _)| self.packs.iter().any(|pack| pack.contains(path)))
+            .collect();
         let textures: Vec<(&String, &str)> = names
             .iter()
             .filter_map(|name| Some((name, texture_stem(name, dir)?)))
+            .chain(added.iter().map(|(path, stem)| (path, stem.as_str())))
             .collect();
         let count = textures.len();
         // The files of a pack can be huge: they are read one by one, when they are decoded.
@@ -539,6 +548,14 @@ impl VersionJar {
             match self.usable_image(&name, |image| Some(fit(image))) {
                 Ok(image) => tiles.push((stem, image)),
                 Err(error) => log::warn!("skipping texture {name}: {error}"),
+            }
+        }
+        for (old, new) in &pack_blocks.renamed {
+            let picture = tiles.iter().find(|(stem, _)| stem == new);
+            if let Some(picture) = picture.map(|(_, image)| image.clone())
+                && let Some(tile) = tiles.iter_mut().find(|(stem, _)| stem == old)
+            {
+                tile.1 = picture;
             }
         }
         Ok(DecodedBlocks { dir, tiles })
