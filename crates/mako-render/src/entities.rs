@@ -5,8 +5,8 @@ use glam::{IVec3, Mat3, Mat4, Vec3};
 use mako_assets::{
     ARMOUR_HEIGHT, ARMOUR_TEXTURES, ARMOUR_WIDTH, GLINT_SIZE, GUI_ATLAS_HEIGHT, GUI_ATLAS_SIZE,
     GUI_FONT, GUI_GALACTIC, GUI_ICONS_EXTRA_HEIGHT, GUI_ICONS_EXTRA_TOP, GUI_SKULL_TOP,
-    GUI_WINDOWS_TOP, HeldModel, HeldQuad, Image, MOB_AREA_HEIGHT, MOB_ORIGINS, MOB_TEXTURE_COUNT,
-    MOB_TEXTURES, SKULL_TEXTURE_AT, TINT_NONE,
+    GUI_WINDOWS_TOP, HeldModel, HeldQuad, Image, MOB_AREA_HEIGHT, MOB_AREA_WIDTH, MOB_ORIGINS,
+    MOB_TEXTURE_COUNT, MOB_TEXTURES, SKULL_TEXTURE_AT, TINT_NONE,
 };
 use mako_world::SkinModel;
 use wgpu::util::DeviceExt;
@@ -45,16 +45,20 @@ const ARMOUR_TOP: u32 = SKIN_AREA_HEIGHT;
 const ARMOUR_AREA_HEIGHT: u32 = 64;
 pub(crate) const GUI_TOP: u32 = ARMOUR_TOP + ARMOUR_AREA_HEIGHT;
 pub(crate) const MOB_TOP: u32 = GUI_TOP + GUI_ATLAS_SIZE;
-const GLINT_TOP: u32 = MOB_TOP + MOB_AREA_HEIGHT;
-const MAP_TOP: u32 = GLINT_TOP + GLINT_SIZE;
+pub(crate) const SIDE_LEFT: u32 = GUI_ATLAS_SIZE;
+pub(crate) const ENTITY_ICONS_TOP: u32 = GUI_TOP;
+const BANNER_TOP: u32 = ENTITY_ICONS_TOP + GUI_ICONS_EXTRA_HEIGHT;
+const GLINT_TOP: u32 = BANNER_TOP + BANNER_BAND_HEIGHT;
+const MAP_TOP: u32 = MOB_TOP + MOB_AREA_HEIGHT;
 const MAP_COLUMNS: u32 = SHEET_WIDTH / MAP_PIXELS;
 const MAP_SLOT_ROWS: u32 = (MAP_SLOTS as u32).div_ceil(MAP_COLUMNS);
 const MAP_AREA_HEIGHT: u32 = MAP_SLOT_ROWS * MAP_PIXELS + BORDER_TEXTURE_SIZE;
 const BANNER_BAND_TOP: u32 = GUI_GALACTIC.y;
 const BANNER_BAND_HEIGHT: u32 = GUI_WINDOWS_TOP - GUI_GALACTIC.y;
-const BANNER_TOP: u32 = MAP_TOP + MAP_AREA_HEIGHT;
-pub(crate) const ENTITY_ICONS_TOP: u32 = BANNER_TOP + BANNER_BAND_HEIGHT;
-pub const SHEET_HEIGHT: u32 = ENTITY_ICONS_TOP + GUI_ICONS_EXTRA_HEIGHT;
+pub const SHEET_HEIGHT: u32 = MAP_TOP + MAP_AREA_HEIGHT;
+const _: () = assert!(GLINT_TOP + GLINT_SIZE <= MAP_TOP);
+const _: () = assert!(SIDE_LEFT + GUI_ATLAS_SIZE <= SHEET_WIDTH);
+const _: () = assert!(MOB_AREA_WIDTH <= SIDE_LEFT);
 const _: () = assert!(SHEET_HEIGHT <= 8192);
 pub const HD_CAPES: u16 = 3;
 const FLOATING_MODEL_TILT: f32 = 24.0;
@@ -676,17 +680,19 @@ impl Default for EntityMesh {
 }
 
 fn held_uv(u: f32, v: f32) -> [f32; 2] {
-    sheet_uv((0, held_top(v)), u, v)
+    let [x, y] = held_shift(v);
+    sheet_uv((0, 0), u + x, v + y)
 }
 
-/// How much further down on the sheet the copy of this row of the item atlas is.
-fn held_top(v: f32) -> u32 {
+/// Added to a place in the item atlas in the row `v`: gives the place of its copy on the sheet.
+fn held_shift(v: f32) -> [f32; 2] {
+    let moved = |left: u32, top: u32, from: u32| [left as f32, top as f32 - from as f32];
     if v >= GUI_ICONS_EXTRA_TOP as f32 {
-        ENTITY_ICONS_TOP - GUI_ICONS_EXTRA_TOP
+        moved(SIDE_LEFT, ENTITY_ICONS_TOP, GUI_ICONS_EXTRA_TOP)
     } else if v >= BANNER_BAND_TOP as f32 {
-        BANNER_TOP - BANNER_BAND_TOP
+        moved(SIDE_LEFT, BANNER_TOP, BANNER_BAND_TOP)
     } else {
-        GUI_TOP
+        moved(0, GUI_TOP, 0)
     }
 }
 
@@ -1818,11 +1824,11 @@ impl EntityMesh {
                 y as f32 - SKULL_TEXTURE_AT.1 as f32,
             ]
         } else {
-            let [top, bottom] = model.rows.map(|v| held_top(v + dv));
+            let [top, bottom] = model.rows.map(|v| held_shift(v + dv));
             if top != bottom {
                 return false;
             }
-            [du, top as f32 + dv]
+            [top[0] + du, top[1] + dv]
         };
         let instance = ModelInstance::new(m, (self.lamp.rgb, hurt), to_sheet, held.uv_shift, tints);
         self.held_models.push(model, instance);
@@ -3846,7 +3852,7 @@ impl EntityRenderer {
         self.write_region(
             queue,
             gui_rgba,
-            (0, ENTITY_ICONS_TOP),
+            (SIDE_LEFT, ENTITY_ICONS_TOP),
             Region {
                 offset: u64::from(GUI_ICONS_EXTRA_TOP * GUI_ATLAS_SIZE * 4),
                 stride: GUI_ATLAS_SIZE * 4,
@@ -3871,7 +3877,7 @@ impl EntityRenderer {
             self.write_region(queue, &image.rgba, (x, GUI_TOP + y), layout);
         } else if y >= BANNER_BAND_TOP && y + height <= GUI_WINDOWS_TOP {
             let top = BANNER_TOP + y - BANNER_BAND_TOP;
-            self.write_region(queue, &image.rgba, (x, top), layout);
+            self.write_region(queue, &image.rgba, (SIDE_LEFT + x, top), layout);
         }
         true
     }
@@ -3934,7 +3940,7 @@ impl EntityRenderer {
             return false;
         }
         let layout = Region::image(GLINT_SIZE, GLINT_SIZE);
-        self.write_region(queue, &image.rgba, (0, GLINT_TOP), layout);
+        self.write_region(queue, &image.rgba, (SIDE_LEFT, GLINT_TOP), layout);
         true
     }
 
@@ -4794,7 +4800,7 @@ mod tests {
     fn the_shader_knows_the_sheet_layout() {
         let wgsl = include_str!("entities.wgsl");
         assert!(wgsl.contains(&format!("vec2<f32>({}.0, {}.0)", SHEET_WIDTH, SHEET_HEIGHT)));
-        assert!(wgsl.contains(&format!("vec2<f32>(0.0, {}.0)", GLINT_TOP)));
+        assert!(wgsl.contains(&format!("vec2<f32>({SIDE_LEFT}.0, {GLINT_TOP}.0)")));
         assert!(wgsl.contains(&format!(
             "BORDER_ORIGIN: vec2<f32> = vec2<f32>(0.0, {}.0)",
             BORDER_ORIGIN.1
@@ -4816,29 +4822,39 @@ mod tests {
 
     #[test]
     fn the_sheet_height_matches_the_shader_constant() {
-        assert_eq!(SHEET_HEIGHT, 8064);
+        assert_eq!(SHEET_HEIGHT, 5952);
     }
 
     #[test]
-    fn held_banner_textures_come_from_the_banner_band_below_the_maps() {
+    fn held_textures_come_from_their_copy_beside_the_gui() {
+        let on_sheet = |u, v| {
+            let [x, y] = held_uv(u, v);
+            (
+                (x * SHEET_WIDTH as f32).round() as u32,
+                (y * SHEET_HEIGHT as f32).round() as u32,
+            )
+        };
         let band = BANNER_BAND_TOP as f32;
-        let [_, v] = held_uv(192.0, band + 64.0);
-        assert_eq!((v * SHEET_HEIGHT as f32).round(), (BANNER_TOP + 64) as f32);
-        let [_, v] = held_uv(10.0, 384.0);
-        assert_eq!((v * SHEET_HEIGHT as f32).round(), (GUI_TOP + 384) as f32);
-        const { assert!(BANNER_TOP + BANNER_BAND_HEIGHT == ENTITY_ICONS_TOP) };
-        const { assert!(ENTITY_ICONS_TOP + GUI_ICONS_EXTRA_HEIGHT == SHEET_HEIGHT) };
+        assert_eq!(
+            on_sheet(192.0, band + 64.0),
+            (SIDE_LEFT + 192, BANNER_TOP + 64)
+        );
+        assert_eq!(on_sheet(10.0, 384.0), (10, GUI_TOP + 384));
+        let extra = GUI_ICONS_EXTRA_TOP as f32;
+        assert_eq!(
+            on_sheet(16.0, extra + 32.0),
+            (SIDE_LEFT + 16, ENTITY_ICONS_TOP + 32)
+        );
         const { assert!(BANNER_BAND_TOP >= GUI_ATLAS_SIZE) };
     }
     #[test]
     fn the_sheet_leaves_room_for_armour_and_the_gui_copy() {
         const { assert!(ARMOUR_TOP + 32 <= GUI_TOP) };
         assert_eq!(MOB_TOP, GUI_TOP + GUI_ATLAS_SIZE);
-        assert_eq!(GLINT_TOP, MOB_TOP + MOB_AREA_HEIGHT);
-        assert_eq!(MAP_TOP, GLINT_TOP + GLINT_SIZE);
-        assert_eq!(BANNER_TOP, MAP_TOP + MAP_AREA_HEIGHT);
-        assert_eq!(ENTITY_ICONS_TOP, BANNER_TOP + BANNER_BAND_HEIGHT);
-        assert_eq!(SHEET_HEIGHT, ENTITY_ICONS_TOP + GUI_ICONS_EXTRA_HEIGHT);
+        assert_eq!(MAP_TOP, MOB_TOP + MOB_AREA_HEIGHT);
+        assert_eq!(SHEET_HEIGHT, MAP_TOP + MAP_AREA_HEIGHT);
+        assert_eq!(BANNER_TOP, ENTITY_ICONS_TOP + GUI_ICONS_EXTRA_HEIGHT);
+        assert_eq!(GLINT_TOP, BANNER_TOP + BANNER_BAND_HEIGHT);
         assert!(BORDER_ORIGIN.1 + BORDER_TEXTURE_SIZE <= SHEET_HEIGHT);
         assert!(MAP_ICONS_ORIGIN.0 + MAP_PIXELS <= SHEET_WIDTH);
         assert!(armour_origin(ARMOUR_TEXTURES - 1).0 + ARMOUR_WIDTH <= SHEET_WIDTH);

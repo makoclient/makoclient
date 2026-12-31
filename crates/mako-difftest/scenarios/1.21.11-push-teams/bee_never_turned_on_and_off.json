@@ -1,0 +1,80 @@
+{
+ "name": "bee_never_turned_on_and_off",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {
+  "x": 0.4,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 20,
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    40
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "team add mk_a",
+    "team modify mk_a collisionRule never",
+    "team join mk_a @p",
+    "summon minecraft:bee 0.75 4 3.0 {NoAI:1b,Silent:1b,Invulnerable:1b,NoGravity:1b,PersistenceRequired:1b,Tags:[\"m\"]}"
+   ]
+  },
+  {
+   "tick": 14,
+   "commands": [
+    "team modify mk_a collisionRule always"
+   ]
+  },
+  {
+   "tick": 17,
+   "commands": [
+    "team modify mk_a collisionRule never"
+   ]
+  },
+  {
+   "tick": 20,
+   "commands": [
+    "team leave @p"
+   ]
+  }
+ ],
+ "cleanup": [
+  "kill @e[type=!minecraft:player]",
+  "fill -8 4 -8 8 12 40 minecraft:air",
+  "team remove mk_a"
+ ],
+ "steps": [
+  {
+   "ticks": 8,
+   "keys": ""
+  },
+  {
+   "ticks": 36,
+   "keys": "W"
+  },
+  {
+   "ticks": 16,
+   "keys": ""
+  }
+ ]
+}

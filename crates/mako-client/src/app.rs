@@ -392,6 +392,7 @@ pub struct App {
     /// Where the mouse was last seen while the 1.21.11 game had the window,
     /// so the title screen does not show a stale hover when it comes back.
     hosted_cursor: Option<(f64, f64)>,
+    title_sounds_end: Option<Instant>,
     launcher: Option<crate::launcher_link::LauncherLink>,
     in_game: bool,
     session_started_at: Instant,
@@ -542,6 +543,8 @@ pub struct App {
     first_start: Option<FirstStart>,
     quality: QualityControl,
 }
+
+const TITLE_SOUNDS_LAST: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LookTrigger {
@@ -1206,13 +1209,15 @@ fn open_selected_packs(names: &[String]) -> Vec<ResourcePack> {
         .filter(|name| {
             !name.is_empty() && *name != "." && *name != ".." && !name.contains(['/', '\\', '\0'])
         })
-        .filter_map(|name| match ResourcePack::open(&pack_dir.join(name)) {
-            Ok(pack) => Some(pack),
-            Err(error) => {
-                log::warn!("cannot open selected resource pack {name}: {error}");
-                None
-            }
-        })
+        .filter_map(
+            |name| match ResourcePack::open_local(&pack_dir.join(name)) {
+                Ok(pack) => Some(pack),
+                Err(error) => {
+                    log::warn!("cannot open selected resource pack {name}: {error}");
+                    None
+                }
+            },
+        )
         .collect()
 }
 
@@ -1990,6 +1995,7 @@ impl App {
             modern: options.modern.then(crate::v774_shell::Shell::default),
             hosted: None,
             hosted_cursor: None,
+            title_sounds_end: None,
             in_game: false,
             session_started_at: now,
             connecting: None,
@@ -2523,8 +2529,13 @@ impl App {
                 game.allow_vsync(self.options.vsync);
                 // The game has its own music; the title's would play on under it, deaf to its sliders.
                 self.sounds.set_music(None);
+                self.sounds.forget();
                 self.music_context = None;
                 self.last_frame = Instant::now();
+                self.title_sounds_end = Some(self.last_frame + TITLE_SOUNDS_LAST);
+                self.tile_view = TileView::default();
+                self.mesher = None;
+                self.mob_crowd = MobCrowd::default();
                 self.hosted = Some(game);
             }
             Err(failed) => {
@@ -2613,6 +2624,8 @@ impl App {
         // pages back before the title screen textures load, so those reuse them.
         mako_sysmem::release_freed_memory();
         let left = started.elapsed().as_millis();
+        let silent = self.title_sounds_end.take().is_none();
+        let mut restored = false;
         if let Some((window, renderer)) = gfx {
             let (width, height) = renderer.size();
             let scale = self.gui_scale(width, height);
@@ -2632,11 +2645,15 @@ impl App {
                 self.options.checker,
                 self.game_options.lang.clone(),
             );
-            if let Err(error) = loaded.and_then(|loaded| self.use_packs(loaded)) {
-                log::warn!("cannot restore the title screen textures: {error:#}");
+            match loaded.and_then(|loaded| self.use_packs(loaded)) {
+                Ok(_) => restored = true,
+                Err(error) => log::warn!("cannot restore the title screen textures: {error:#}"),
             }
             self.apply_options();
             self.reupload_icons();
+        }
+        if silent && !restored {
+            self.reload_pack_audio(self.local_packs.clone());
         }
         // Drop what the texture reload left behind as well.
         mako_sysmem::release_freed_memory();
@@ -2846,12 +2863,8 @@ impl App {
     }
 
     fn save_options(&mut self) {
-        if let Err(error) = self
-            .game_options
-            .save(crate::safe_mode::options_save_path(options_path()).as_deref())
-        {
-            log::warn!("cannot save options: {error}");
-        }
+        self.game_options
+            .save_later(crate::safe_mode::options_save_path(options_path()).as_deref());
         self.send_client_settings();
     }
 
@@ -5649,11 +5662,9 @@ impl App {
             .capture_volumes(self.sounds.volumes())
             && !self.options.smoke
             && self.options.benchmark.is_none()
-            && let Err(error) = self
-                .game_options
-                .save(crate::safe_mode::options_save_path(options_path()).as_deref())
         {
-            log::warn!("cannot save options: {error}");
+            self.game_options
+                .save_later(crate::safe_mode::options_save_path(options_path()).as_deref());
         }
     }
 
@@ -5678,9 +5689,7 @@ impl App {
         self.settings.capture_sound(self.sounds.volumes());
         self.settings.cape = crate::cosmetics::current();
         self.settings.hat = crate::model_cosmetics::hat().map(|hat| hat.to_string());
-        if let Err(error) = self.settings.save(settings_path().as_deref()) {
-            log::warn!("cannot save settings: {error}");
-        }
+        self.settings.save_later(settings_path().as_deref());
     }
 
     fn options_event(&mut self, event: &WindowEvent) -> bool {
@@ -10065,12 +10074,19 @@ impl App {
         self.session_stats.frame(interval.as_secs_f32(), activity);
     }
 
+    fn end_title_sounds(&mut self, now: Instant) {
+        if self.title_sounds_end.take_if(|end| now >= *end).is_some() {
+            self.sounds.end_engine();
+        }
+    }
+
     fn begin_hosted_frame(&mut self) {
         let now = Instant::now();
         if let Some(game) = &self.hosted {
             let activity = crate::telemetry::Activity::from_code(game.activity());
             self.count_hosted_frame(now, activity);
         }
+        self.end_title_sounds(now);
         self.sync_perf(now);
         if let Some(perf) = &mut self.perf {
             perf.begin(now);
@@ -10122,8 +10138,14 @@ impl App {
     }
 
     fn record_events(&mut self, started: Option<Instant>) {
-        if let (Some(perf), Some(started)) = (self.perf.as_mut(), started) {
+        let Some(perf) = self.perf.as_mut() else {
+            return;
+        };
+        if let Some(started) = started {
             perf.events(started.elapsed());
+        }
+        if let Some(input) = self.hosted.as_mut().and_then(|game| game.take_slow_input()) {
+            perf.input(input);
         }
     }
 
@@ -10990,11 +11012,10 @@ impl App {
                 self.hud.draw_chat_overlay(ui, now);
             }
         } else {
-            let accent = self
-                .launcher_look
-                .shown()
-                .and_then(|look| look.accent)
-                .unwrap_or(self.mods.config.accent);
+            let theme_accent = self.launcher_look.shown().and_then(|look| look.accent);
+            let accent = theme_accent.unwrap_or(self.mods.config.accent);
+            self.menu
+                .set_logo_accent(self.mods.config.logo_accent(theme_accent));
             self.menu.draw(ui, &self.font, now, accent, &self.lang);
         }
         self.options_menu
@@ -11485,6 +11506,7 @@ impl ApplicationHandler for App {
         }
         self.close_world_save();
         self.wait_for_saves();
+        mako_mods::settle_all();
         self.cosmetics_sync.finish();
         self.report_exit();
     }
@@ -13028,6 +13050,19 @@ mod tests {
         app.count_hosted_frame(at(10), Activity::Menu);
         app.count_hosted_frame(at(11), Activity::Multiplayer);
         assert_eq!(app.session_stats.played(), 4.0, "the world list is a menu");
+    }
+
+    #[test]
+    fn the_title_sounds_end_only_after_the_last_click_was_heard() {
+        let mut app = zoom_app();
+        let end = Instant::now() + TITLE_SOUNDS_LAST;
+        app.title_sounds_end = Some(end);
+        let volumes = Arc::clone(app.sounds.volumes());
+        app.end_title_sounds(end - Duration::from_millis(1));
+        assert_eq!(app.title_sounds_end, Some(end));
+        app.end_title_sounds(end);
+        assert_eq!(app.title_sounds_end, None);
+        assert!(Arc::ptr_eq(&volumes, app.sounds.volumes()));
     }
 
     #[test]

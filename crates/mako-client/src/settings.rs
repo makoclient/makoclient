@@ -32,6 +32,7 @@ impl Settings {
         let Some(path) = path else {
             return Self::default();
         };
+        mako_mods::settle(path);
         let text = match std::fs::metadata(path) {
             Ok(meta) if meta.len() <= MAX_SETTINGS_BYTES => std::fs::read_to_string(path),
             Ok(_) => {
@@ -59,11 +60,22 @@ impl Settings {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
+        mako_mods::settle(path);
         let temp = path.with_extension("json.tmp");
         let mut file = std::fs::File::create(&temp)?;
         file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
         file.sync_all()?;
         std::fs::rename(temp, path)
+    }
+
+    pub fn save_later(&self, path: Option<&Path>) {
+        let Some(path) = path else {
+            return;
+        };
+        match serde_json::to_vec_pretty(self) {
+            Ok(bytes) => mako_mods::save_behind(path, bytes),
+            Err(error) => log::warn!("cannot save settings: {error}"),
+        }
     }
 
     /// Once: each volume becomes the quieter of the two that the versions kept apart, so that

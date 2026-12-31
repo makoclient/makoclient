@@ -28,6 +28,22 @@ pub const LABELS: usize = ENTITIES + 1;
 pub const EVENTS: usize = LABELS + 1;
 pub const RECORD_STAGES: usize = PHASES.len() + RECORD_PHASES.len();
 
+const SLOW_INPUT_MS: f32 = 1.0;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlowInput {
+    pub event: &'static str,
+    pub screen: &'static str,
+    pub ms: f32,
+}
+
+impl SlowInput {
+    pub fn slower(kept: Option<Self>, next: Self) -> Option<Self> {
+        let beats = next.ms >= SLOW_INPUT_MS && kept.is_none_or(|kept| next.ms > kept.ms);
+        if beats { Some(next) } else { kept }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct StageRecord(Option<[Duration; RECORD_STAGES]>);
 

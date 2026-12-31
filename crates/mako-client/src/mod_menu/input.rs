@@ -85,6 +85,11 @@ impl ModMenu {
                     KeyCode::Backspace => Some(EditKey::Backspace),
                     _ => text_field::edit_key(code, held.ctrl),
                 };
+                if edit == Some(EditKey::Paste) && self.profiles.awaiting_code() {
+                    let text = clipboard.get().unwrap_or_default();
+                    self.paste_profile_code(&text, mods);
+                    return Handled::Done;
+                }
                 if let Some(edit) = edit
                     && self.edit_search(edit, held.ctrl, held.shift, clipboard)
                 {

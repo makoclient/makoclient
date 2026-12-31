@@ -236,10 +236,10 @@ fn biomes(terrain: &Terrain, cx: i32, cz: i32) -> [u8; 256] {
 }
 
 fn saved_voxels(terrain: &Terrain, cx: i32, cz: i32, chunk: &SavedChunk) -> VoxelChunk {
-    let mut sections: [Option<&[u16; 4096]>; 16] = [None; 16];
-    for (y, blocks) in &chunk.sections {
+    let mut sections: [Option<&Section>; 16] = [None; 16];
+    for (y, section) in &chunk.sections {
         if let Some(slot) = sections.get_mut(usize::from(*y)) {
-            *slot = Some(blocks);
+            *slot = Some(section);
         }
     }
     let highest = chunk
@@ -252,9 +252,9 @@ fn saved_voxels(terrain: &Terrain, cx: i32, cz: i32, chunk: &SavedChunk) -> Voxe
         let section = usize::try_from(y >> 4)
             .ok()
             .and_then(|s| sections.get(s).copied());
-        section.flatten().map_or(0, |blocks| {
-            blocks[Section::index(lx, (y & 15) as usize, lz)]
-        })
+        section
+            .flatten()
+            .map_or(0, |section| section.get(lx, (y & 15) as usize, lz).0)
     })
 }
 
@@ -362,7 +362,7 @@ impl SurfaceSource for WorldSurface {
 
 fn saved_surfaces(chunk: &SavedChunk) -> Box<[SavedColumn; 256]> {
     let tables = light_tables();
-    let mut sections: Vec<&(u8, Box<[u16; 4096]>)> = chunk.sections.iter().collect();
+    let mut sections: Vec<&(u8, Section)> = chunk.sections.iter().collect();
     sections.sort_unstable_by_key(|(y, _)| std::cmp::Reverse(*y));
     let mut out = Box::new(
         [SavedColumn {
@@ -375,9 +375,9 @@ fn saved_surfaces(chunk: &SavedChunk) -> Box<[SavedColumn; 256]> {
         for lx in 0..16 {
             let mut water = NO_TOP;
             let mut snow = false;
-            'column: for (section_y, blocks) in &sections {
+            'column: for (section_y, section) in &sections {
                 for ly in (0..16).rev() {
-                    let state = BlockState(blocks[Section::index(lx, ly, lz)]);
+                    let state = section.get(lx, ly, lz);
                     if state.is_air() {
                         continue;
                     }
@@ -504,20 +504,20 @@ mod tests {
     }
 
     fn edited_store() -> ChunkStore {
-        let mut blocks = Box::new([0u16; 4096]);
+        let mut section = Section::empty();
         for lz in 0..16 {
             for lx in 0..16 {
-                blocks[Section::index(lx, 3, lz)] = BlockState::new(1, 0).0;
-                blocks[Section::index(lx, 4, lz)] = BlockState::new(98, 0).0;
+                section.set(lx, 3, lz, BlockState::new(1, 0));
+                section.set(lx, 4, lz, BlockState::new(98, 0));
             }
         }
-        blocks[Section::index(9, 5, 9)] = BlockState::new(9, 0).0;
+        section.set(9, 5, 9, BlockState::new(9, 0));
         let mut store = ChunkStore::default();
         store.insert(
             2,
             -1,
             SavedChunk {
-                sections: vec![(0, blocks)],
+                sections: vec![(0, section)],
             },
         );
         store

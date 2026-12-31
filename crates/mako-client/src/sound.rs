@@ -74,6 +74,10 @@ impl Sounds {
         }
     }
 
+    pub fn end_engine(&mut self) {
+        self.audio = Audio::silent(self.audio.volumes().clone());
+    }
+
     pub fn volumes(&self) -> &Arc<Volumes> {
         self.audio.volumes()
     }
@@ -89,6 +93,10 @@ impl Sounds {
 
     pub fn set_music(&self, context: Option<MusicContext>) {
         self.audio.set_music(context);
+    }
+
+    pub fn forget(&self) {
+        self.audio.forget_sounds();
     }
 
     pub fn reset(&mut self) {

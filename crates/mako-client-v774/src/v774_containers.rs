@@ -1490,6 +1490,7 @@ pub struct ContainerScreen {
     /// How long the window has been open.
     open_for: Duration,
     show_progress: bool,
+    can_restock: bool,
     trade_icons: Vec<[SlotIcon; 3]>,
     /// The count the first payment costs after demand and special price, when it differs.
     trade_adjusted: Vec<Option<i32>>,
@@ -1627,6 +1628,7 @@ impl ContainerScreen {
             map_picture: false,
             open_for: Duration::ZERO,
             show_progress: false,
+            can_restock: false,
             trade_icons: Vec::new(),
             trade_adjusted: Vec::new(),
             scrolling: false,
@@ -1927,6 +1929,7 @@ impl ContainerScreen {
         self.villager_level = offers.villager_level;
         self.villager_xp = offers.villager_xp;
         self.show_progress = offers.show_progress;
+        self.can_restock = offers.can_restock;
     }
 
     pub fn set_recipes(&mut self, recipes: &DeclareRecipes) {
@@ -3500,6 +3503,99 @@ impl ContainerScreen {
         })
     }
 
+    pub fn shown_stack(&self, inventory: &InventoryState) -> Option<Slot> {
+        let (kind, frame) = self.frame()?;
+        let (left, top) = origin(&frame, self.size);
+        let local = (self.mouse.0 - left, self.mouse.1 - top);
+        let plain = |item_id: i32, count: i32, added: Vec<DataComponent>| Slot {
+            count,
+            item_id,
+            added,
+            removed: Vec::new(),
+        };
+        let stack = match kind {
+            MenuKind::Merchant => {
+                let index = self.trades.trade_at(local, inventory.trades.len())?;
+                let offer = inventory.trades.get(index)?;
+                let across = (local.0 - 5.0).floor();
+                if across < 20.0 {
+                    let cost = &offer.cost_a;
+                    let adjusted = self.trade_adjusted.get(index).copied().flatten();
+                    let count = adjusted.unwrap_or(cost.count);
+                    plain(cost.item_id, count, cost.components.clone())
+                } else if across > 30.0 && across < 50.0 {
+                    let cost = offer.cost_b.as_ref()?;
+                    plain(cost.item_id, cost.count, cost.components.clone())
+                } else if across > 65.0 {
+                    offer.result.clone()
+                } else {
+                    return None;
+                }
+            }
+            MenuKind::Stonecutter => {
+                let cell = (0..STONECUTTER_VISIBLE).find(|&index| {
+                    let (x, y) = stonecutter_cell(index);
+                    inside(local, x, y, 16.0, 18.0)
+                })?;
+                let recipe = self.stonecutter_row * STONECUTTER_COLUMNS + cell;
+                let &(item_id, count) = self.stonecutter_list.get(recipe)?;
+                plain(item_id, count, Vec::new())
+            }
+            _ => return None,
+        };
+        (!stack.is_empty()).then_some(stack)
+    }
+
+    pub fn hover_hint(
+        &self,
+        inventory: &InventoryState,
+        textures: &ContainerTextures,
+        language: &HashMap<String, String>,
+    ) -> Option<String> {
+        let (kind, frame) = self.frame()?;
+        let (left, top) = origin(&frame, self.size);
+        let local = (self.mouse.0 - left, self.mouse.1 - top);
+        match kind {
+            MenuKind::Merchant => {
+                let offer = inventory.trades.get(inventory.selected_trade?)?;
+                let sold_out = offer.out_of_stock || offer.uses >= offer.max_uses;
+                (sold_out && self.can_restock && inside(local, 185.0, 34.0, 24.0, 23.0)).then(
+                    || {
+                        translate(
+                            language,
+                            "merchant.deprecated",
+                            "Villagers restock up to two times per day.",
+                        )
+                    },
+                )
+            }
+            MenuKind::Beacon => {
+                let button = beacon_buttons().find(|button| {
+                    let (x, y) = button.pos();
+                    inside(local, x, y, 22.0, 22.0)
+                })?;
+                let effect = |index: usize| {
+                    let name = BEACON_EFFECTS[index];
+                    let key = format!("effect.{}", name.replace(':', "."));
+                    translate(language, &key, name.trim_start_matches("minecraft:"))
+                };
+                Some(match button {
+                    BeaconButton::Primary { effect: index, .. } => effect(index),
+                    BeaconButton::Regeneration => effect(REGENERATION),
+                    BeaconButton::Upgrade => {
+                        let primary = self.beacon_primary?;
+                        let index = (0..BEACON_EFFECTS.len())
+                            .find(|&e| self.effect_id(textures, e) == Some(primary))?;
+                        format!("{} II", effect(index))
+                    }
+                    BeaconButton::Confirm => translate(language, "gui.done", "Done"),
+                    BeaconButton::Cancel => translate(language, "gui.cancel", "Cancel"),
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub fn hovered(&self) -> Option<i16> {
         let (kind, frame) = self.frame()?;
         let (left, top) = origin(&frame, self.size);
@@ -4381,6 +4477,96 @@ mod tests {
             packets,
             vec![ContainerPacket::SelectTrade(SelectTrade { slot: 2 })]
         );
+    }
+
+    fn hover(screen: &mut ContainerScreen, kind: MenuKind, x: f32, y: f32) {
+        screen.size = SIZE;
+        screen.mouse = widget_point(kind, x, y);
+    }
+
+    #[test]
+    fn every_item_of_a_trade_row_can_be_hovered() {
+        let (mut screen, mut inventory) = opened(19);
+        let mut two = trade(5);
+        two.cost_b = Some(mako_protocol::v774::slot::clientbound::ItemCost {
+            item_id: 6,
+            count: 3,
+            components: Vec::new(),
+        });
+        two.result.added = vec![DataComponent::Unbreakable];
+        inventory.trades = vec![trade(4), two];
+        screen.trade_adjusted = vec![Some(1), None];
+        let mut at = |x: f32, y: f32| {
+            hover(&mut screen, MenuKind::Merchant, x, y);
+            screen
+                .shown_stack(&inventory)
+                .map(|stack| (stack.item_id, stack.count, stack.added))
+        };
+        assert_eq!(at(18.0, 27.0), Some((4, 1, Vec::new())));
+        assert_eq!(at(18.0, 47.0), Some((5, 2, Vec::new())));
+        assert_eq!(at(48.0, 27.0), None);
+        assert_eq!(at(48.0, 47.0), Some((6, 3, Vec::new())));
+        assert_eq!(
+            at(81.0, 47.0),
+            Some((9, 1, vec![DataComponent::Unbreakable]))
+        );
+        assert_eq!(at(68.0, 47.0), None);
+        assert_eq!(at(18.0, 67.0), None);
+    }
+
+    #[test]
+    fn the_sold_out_arrow_tells_about_restocking() {
+        let (mut screen, mut inventory) = opened(19);
+        let mut sold = trade(4);
+        sold.out_of_stock = true;
+        inventory.trades = vec![sold];
+        inventory.selected_trade = Some(0);
+        let language = HashMap::new();
+        let textures = ContainerTextures::empty();
+        hover(&mut screen, MenuKind::Merchant, 196.0, 44.0);
+        assert_eq!(screen.hover_hint(&inventory, &textures, &language), None);
+        screen.can_restock = true;
+        assert!(
+            screen
+                .hover_hint(&inventory, &textures, &language)
+                .is_some()
+        );
+        hover(&mut screen, MenuKind::Merchant, 175.0, 44.0);
+        assert_eq!(screen.hover_hint(&inventory, &textures, &language), None);
+    }
+
+    #[test]
+    fn a_stonecutter_recipe_can_be_hovered() {
+        let (mut screen, inventory) = opened(24);
+        screen.stonecutter_list = vec![(4, 1), (5, 2)];
+        let (x, y) = stonecutter_cell(1);
+        hover(&mut screen, MenuKind::Stonecutter, x + 8.0, y + 9.0);
+        let shown = screen.shown_stack(&inventory).expect("the second recipe");
+        assert_eq!((shown.item_id, shown.count), (5, 2));
+        let (x, y) = stonecutter_cell(2);
+        hover(&mut screen, MenuKind::Stonecutter, x + 8.0, y + 9.0);
+        assert_eq!(screen.shown_stack(&inventory), None);
+    }
+
+    #[test]
+    fn beacon_buttons_name_what_they_do() {
+        let (mut screen, inventory) = opened(9);
+        let textures = ContainerTextures::empty();
+        let language = HashMap::from([("effect.minecraft.speed".to_string(), "Speed".to_string())]);
+        let mut at = |button: BeaconButton| {
+            let (x, y) = button.pos();
+            hover(&mut screen, MenuKind::Beacon, x + 11.0, y + 11.0);
+            screen.hover_hint(&inventory, &textures, &language)
+        };
+        let speed = BeaconButton::Primary { tier: 0, effect: 0 };
+        assert_eq!(at(speed).as_deref(), Some("Speed"));
+        assert_eq!(
+            at(BeaconButton::Regeneration).as_deref(),
+            Some("regeneration")
+        );
+        assert_eq!(at(BeaconButton::Upgrade), None);
+        assert_eq!(at(BeaconButton::Confirm).as_deref(), Some("Done"));
+        assert_eq!(at(BeaconButton::Cancel).as_deref(), Some("Cancel"));
     }
 
     /// `1.21.11-menu-results/l3_loom_again`, ticks 114 and 115 (oracle run 52312944534): with a full

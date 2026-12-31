@@ -4678,7 +4678,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
                     menu.open_style_picker(index, "text_color", mods);
                 }
             }
-            Some("mods-profiles") => menu.show_profile_code_copied(mods),
+            Some("mods-profiles") => menu.show_profile_shared(mods),
             Some(later) if later.starts_with("mods-menu-icons-") => {
                 if let Some(page) = later.rsplit('-').next().and_then(|n| n.parse().ok()) {
                     menu.scroll_mods_page(page);

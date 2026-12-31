@@ -7,6 +7,69 @@ use crate::launcher_theme::{LauncherPalette, LauncherTheme};
 
 const MODS_DIR: &str = "mods";
 
+pub const BRAND_BLUE: u32 = 0x0a74d2;
+pub const BRAND_LIGHT_BLUE: u32 = 0x55a8ec;
+
+/// The blue parts of the logo and the second word of the lockup for an accent colour, kept light enough to
+/// show on a dark surface and dark enough to stay apart from the logo's light body.
+pub fn logo_colors(accent: u32) -> (u32, u32) {
+    let accent = accent & 0xff_ffff;
+    if accent == BRAND_BLUE {
+        return (BRAND_BLUE, BRAND_LIGHT_BLUE);
+    }
+    let shade = within(accent, 0.1, 0.45);
+    (shade, within(blend(shade, 0xffffff, 0.3), 0.25, 0.75))
+}
+
+fn blend(from: u32, to: u32, amount: f32) -> u32 {
+    [16, 8, 0].into_iter().fold(0, |out, shift| {
+        let a = ((from >> shift) & 0xff) as f32;
+        let b = ((to >> shift) & 0xff) as f32;
+        out | (((a + (b - a) * amount).round() as u32) << shift)
+    })
+}
+
+fn luminance(color: u32) -> f32 {
+    [(16, 0.2126), (8, 0.7152), (0, 0.0722)]
+        .into_iter()
+        .map(|(shift, weight)| {
+            let c = ((color >> shift) & 0xff) as f32 / 255.0;
+            weight
+                * if c <= 0.04045 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+        })
+        .sum()
+}
+
+fn within(color: u32, low: f32, high: f32) -> u32 {
+    let light = luminance(color);
+    let target = if light < low {
+        0xffffff
+    } else if light > high {
+        0
+    } else {
+        return color;
+    };
+    (1..20)
+        .map(|step| blend(color, target, step as f32 / 20.0))
+        .find(|mixed| (low..=high).contains(&luminance(*mixed)))
+        .unwrap_or(color)
+}
+
+impl ModConfig {
+    /// The accent the logo takes: the shown theme's, else a custom accent, else the menu preset's.
+    pub fn logo_accent(&self, theme_accent: Option<u32>) -> u32 {
+        let accent = self.accent & 0xff_ffff;
+        theme_accent
+            .or((accent != DEFAULT_ACCENT).then_some(accent))
+            .or_else(|| preset_palette(self.menu_theme).accent)
+            .unwrap_or(BRAND_BLUE)
+    }
+}
+
 /// What a `.makotheme` leaves in the game's settings: the menu preset and the accent colour. The launcher section
 /// of a theme is not stored there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +166,29 @@ mod tests {
         let sakura = &palettes[1].palette;
         assert_eq!(sakura.accent, Some(0xe0508a));
         assert!(sakura.bg.is_some() && sakura.surface.is_some() && sakura.text.is_some());
+    }
+
+    #[test]
+    fn the_logo_follows_the_theme_the_accent_and_the_preset() {
+        let plain = config(MenuTheme::Default, DEFAULT_ACCENT);
+        assert_eq!(plain.logo_accent(None), BRAND_BLUE);
+        assert_eq!(plain.logo_accent(Some(0x123456)), 0x123456);
+        let sakura = config(MenuTheme::Sakura, DEFAULT_ACCENT);
+        assert_eq!(sakura.logo_accent(None), 0xe0508a);
+        let custom = config(MenuTheme::Sakura, 0x445566);
+        assert_eq!(custom.logo_accent(None), 0x445566);
+        assert_eq!(custom.logo_accent(Some(0x123456)), 0x123456);
+    }
+
+    #[test]
+    fn logo_colors_stay_readable_on_any_accent() {
+        assert_eq!(logo_colors(BRAND_BLUE), (BRAND_BLUE, BRAND_LIGHT_BLUE));
+        assert_eq!(logo_colors(0xe0508a).0, 0xe0508a);
+        for accent in [0x000000, 0x101040, 0xffffff, 0xf2e6a0, 0xff0000, 0x0000ff] {
+            let (shade, word) = logo_colors(accent);
+            assert!((0.1..=0.45).contains(&luminance(shade)), "{accent:06x}");
+            assert!((0.25..=0.75).contains(&luminance(word)), "{accent:06x}");
+        }
     }
 
     #[test]

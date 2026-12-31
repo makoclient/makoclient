@@ -448,6 +448,12 @@ impl Player {
         }
     }
 
+    /// Nothing pushes a player on a ladder, unless it flies there (`on_ladder_beside_bee` and
+    /// `flying_on_ladder_beside_bee` in `1.21.11-push-teams`).
+    pub fn can_be_pushed(&self, world: &impl CollisionWorld) -> bool {
+        self.abilities.flying || !self.feet_climbable(world)
+    }
+
     /// What `pusher` adds to the velocity on x and z of the player in `bounds`.
     pub fn push_from(&self, bounds: &Aabb, pusher: &Pusher) -> Option<[f64; 2]> {
         if !bounds.intersects(&pusher.bounds) {
@@ -874,7 +880,9 @@ impl Player {
         self.slide_down_honey(&start_box, world);
         self.apply_bubble_columns(world, &start_box);
         let spin_hit = self.spin_attack_check(&start_box, spin_targets);
-        self.push_apart(pushers);
+        if self.can_be_pushed(world) {
+            self.push_apart(pushers);
+        }
         self.update_frozen(world, &start_box);
         self.stuck = self.grip_after(&start_box, world);
 

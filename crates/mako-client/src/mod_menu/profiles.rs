@@ -4,11 +4,9 @@ use mako_mods::ModConfig;
 use mako_render::{Ui, Weight, rgb};
 use winit::keyboard::KeyCode;
 
+use super::profile_popup::{Popup, Transport};
 use super::{DANGER, Hit, ModMenu, SEARCH_H, TEXT, fit, wrap};
-use crate::mod_profiles::{
-    DEFAULT_NAME, MAX_NAME_CHARS, ProfileError, ProfileStore, read_share_code, server_key,
-    share_code,
-};
+use crate::mod_profiles::{DEFAULT_NAME, MAX_NAME_CHARS, ProfileError, ProfileStore, server_key};
 use crate::mods::Mods;
 use crate::widgets::{Field, Rect};
 
@@ -32,8 +30,14 @@ pub(super) enum ProfileHit {
     Name,
     Save,
     Cancel,
+    Share,
+    EnterCode,
+    CopyDigits,
     CopyCode,
     PasteCode,
+    Fetch,
+    Apply,
+    Dismiss,
     Server,
 }
 
@@ -53,33 +57,36 @@ enum Edit {
 
 #[derive(Default)]
 pub(super) struct Profiles {
-    store: Option<ProfileStore>,
+    pub(super) store: Option<ProfileStore>,
     path: Option<PathBuf>,
     open: bool,
     edit: Option<(Edit, Field)>,
     confirm: Option<usize>,
+    pub(super) popup: Option<Popup>,
+    pub(super) send: Option<Transport>,
     error: Option<ProfileError>,
     /// A short result line under the buttons, red when it is a problem.
-    notice: Option<(String, bool)>,
-    request: Option<ClipboardRequest>,
+    pub(super) notice: Option<(String, bool)>,
+    pub(super) request: Option<ClipboardRequest>,
     /// The server the player is on, as a [`server_key`].
     server: Option<String>,
 }
 
 impl Profiles {
     pub(super) fn editing(&self) -> bool {
-        self.edit.is_some()
+        self.edit.is_some() || self.popup.is_some()
     }
 
     pub(super) fn reset(&mut self) {
         self.open = false;
         self.edit = None;
         self.confirm = None;
+        self.popup = None;
         self.error = None;
         self.notice = None;
     }
 
-    fn ensure(&mut self, mods: &Mods) {
+    pub(super) fn ensure(&mut self, mods: &Mods) {
         let path = mods.path().map(|p| p.with_extension("profiles.json"));
         if self.store.is_none() || self.path != path {
             self.store = Some(ProfileStore::load(path.as_deref(), &mods.config));
@@ -88,11 +95,9 @@ impl Profiles {
         }
     }
 
-    fn save(&self) {
-        if let Some(store) = &self.store
-            && let Err(error) = store.save(self.path.as_deref())
-        {
-            log::warn!("cannot save mod profiles: {error}");
+    pub(super) fn save(&self) {
+        if let Some(store) = &self.store {
+            store.save_later(self.path.as_deref());
         }
     }
 }
@@ -302,15 +307,15 @@ impl ModMenu {
             self.button(
                 ui,
                 Rect::new(left, y, half, BUTTON_H),
-                Hit::Profile(ProfileHit::CopyCode),
-                "Copy code",
+                Hit::Profile(ProfileHit::Share),
+                "Share",
                 false,
             );
             self.button(
                 ui,
                 Rect::new(left + half + 4.0, y, half, BUTTON_H),
-                Hit::Profile(ProfileHit::PasteCode),
-                "Paste code",
+                Hit::Profile(ProfileHit::EnterCode),
+                "Enter code",
                 false,
             );
             y += BUTTON_H;
@@ -393,25 +398,14 @@ impl ModMenu {
                 self.profiles.edit = None;
                 self.profiles.error = None;
             }
-            ProfileHit::CopyCode => {
-                self.profiles.error = None;
-                let name = self
-                    .profiles
-                    .store
-                    .as_ref()
-                    .map_or(DEFAULT_NAME, ProfileStore::active_name)
-                    .to_string();
-                self.profiles.request =
-                    Some(ClipboardRequest::Copy(share_code(&name, &mods.config)));
-                self.profiles.notice = Some((
-                    format!("Code for {name} copied. Others paste it here."),
-                    false,
-                ));
-            }
-            ProfileHit::PasteCode => {
-                self.profiles.error = None;
-                self.profiles.request = Some(ClipboardRequest::Paste);
-            }
+            ProfileHit::Share
+            | ProfileHit::EnterCode
+            | ProfileHit::CopyDigits
+            | ProfileHit::CopyCode
+            | ProfileHit::PasteCode
+            | ProfileHit::Fetch
+            | ProfileHit::Apply
+            | ProfileHit::Dismiss => self.popup_action(action, mods),
             ProfileHit::Server => {
                 self.profiles.error = None;
                 let (Some(key), Some(store)) =
@@ -431,12 +425,11 @@ impl ModMenu {
         }
     }
 
-    /// Opens the profile list on a server and copies a code, as the `mods-profiles` snapshot scene shows it.
-    pub fn show_profile_code_copied(&mut self, mods: &mut Mods) {
+    /// Opens the profile list on a server with a shared code, as the `mods-profiles` snapshot scene shows it.
+    pub fn show_profile_shared(&mut self, mods: &mut Mods) {
         self.profile_server_joined("mc.example.net", mods);
         self.profile_action(ProfileHit::Chip, mods);
-        self.profile_action(ProfileHit::CopyCode, mods);
-        self.profiles.request = None;
+        self.show_shared_popup("48213");
     }
 
     /// The player joined a server. Switches to the profile tied to it and returns its name, or `None` when nothing
@@ -478,32 +471,6 @@ impl ModMenu {
             .request
             .take()
             .or_else(|| self.theme_share.take_request())
-    }
-
-    /// Adds the profile in a pasted share code and switches to it.
-    pub fn paste_profile_code(&mut self, text: &str, mods: &mut Mods) {
-        self.profiles.ensure(mods);
-        let (name, config) = match read_share_code(text) {
-            Ok(shared) => shared,
-            Err(error) => {
-                self.profiles.notice = Some((error.to_string(), true));
-                return;
-            }
-        };
-        let result = self
-            .profiles
-            .store
-            .as_mut()
-            .map(|store| store.import(&name, config.clone(), &mods.config));
-        match result {
-            Some(Ok(name)) => {
-                self.profiles.save();
-                self.profiles.notice = Some((format!("Added {name}."), false));
-                self.apply_profile(config, mods);
-            }
-            Some(Err(error)) => self.profiles.error = Some(error),
-            None => {}
-        }
     }
 
     fn delete_profile(&mut self, mods: &mut Mods) {
@@ -556,7 +523,7 @@ impl ModMenu {
         }
     }
 
-    fn apply_profile(&mut self, config: ModConfig, mods: &mut Mods) {
+    pub(super) fn apply_profile(&mut self, config: ModConfig, mods: &mut Mods) {
         mods.config = config;
         mods.changed();
         self.reset_hud_history();
@@ -576,6 +543,10 @@ impl ModMenu {
         text: Option<&str>,
         mods: &mut Mods,
     ) -> bool {
+        if self.profiles.popup_open() {
+            self.popup_key(code, text, mods);
+            return true;
+        }
         if let Some((_, field)) = self.profiles.edit.as_mut() {
             match (code, text) {
                 (KeyCode::Backspace, _) => field.backspace(),
@@ -695,6 +666,7 @@ mod tests {
         menu.profile_action(ProfileHit::New, &mut mods);
         type_name(&mut menu, &mut mods, "Saved");
         let file = dir.path().join("mods").join("player.profiles.json");
+        mako_mods::settle(&file);
         assert!(file.exists());
         let mut later = ModMenu::new();
         let mut again = Mods::new(ModConfig::default(), Some(path));
@@ -718,45 +690,6 @@ mod tests {
         assert!(menu.profile_key(KeyCode::Escape, None, &mut mods));
         assert!(!menu.profiles.open);
         assert!(!menu.profile_key(KeyCode::Escape, None, &mut mods));
-    }
-
-    #[test]
-    fn copy_then_paste_adds_the_shared_profile() {
-        let mut menu = ModMenu::new();
-        let mut mods = Mods::paused();
-        mods.config.set_enabled(mako_mods::COMPASS, true);
-        menu.profile_action(ProfileHit::Chip, &mut mods);
-        menu.profile_action(ProfileHit::CopyCode, &mut mods);
-        let Some(ClipboardRequest::Copy(code)) = menu.take_clipboard_request() else {
-            panic!("no copy request");
-        };
-        menu.profile_action(ProfileHit::Pick(1), &mut mods);
-        assert!(!mods.config.enabled(mako_mods::COMPASS));
-        menu.profile_action(ProfileHit::Chip, &mut mods);
-        menu.profile_action(ProfileHit::PasteCode, &mut mods);
-        assert_eq!(menu.take_clipboard_request(), Some(ClipboardRequest::Paste));
-        menu.paste_profile_code(&code, &mut mods);
-        assert_eq!(names(&menu), vec!["Default", "Low-end", "Default 2"]);
-        assert!(mods.config.enabled(mako_mods::COMPASS));
-        assert_eq!(
-            menu.profiles.notice,
-            Some(("Added Default 2.".to_string(), false))
-        );
-    }
-
-    #[test]
-    fn pasting_something_else_says_so_and_changes_nothing() {
-        let mut menu = ModMenu::new();
-        let mut mods = Mods::paused();
-        menu.profile_action(ProfileHit::Chip, &mut mods);
-        menu.paste_profile_code("just some text", &mut mods);
-        assert_eq!(names(&menu), vec!["Default", "Low-end"]);
-        assert!(
-            menu.profiles
-                .notice
-                .as_ref()
-                .is_some_and(|(_, danger)| *danger)
-        );
     }
 
     /// The title screen and a 1.21.11 game share the two files, each with its own copy in memory.

@@ -1072,7 +1072,7 @@ mod tests {
     #[test]
     fn the_chunks_the_world_was_opened_with_are_given_out_once_and_without_later_edits() {
         let stored = |state| SavedChunk {
-            sections: vec![(4, Box::new([state; SECTION_VOLUME]))],
+            sections: vec![(4, Section::pack(&[BlockState(state); SECTION_VOLUME]))],
         };
         let mut saved = ChunkStore::default();
         saved.insert(9, 9, stored(16));

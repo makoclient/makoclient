@@ -1450,6 +1450,17 @@ impl EntitiesV774 {
         true
     }
 
+    pub(crate) fn free_sheets(&mut self) {
+        self.sheet = OnceLock::new();
+        self.bind_groups = OnceLock::new();
+        self.map_sheet = OnceLock::new();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds_sheets(&self) -> bool {
+        self.sheet.get().is_some() || self.map_sheet.get().is_some()
+    }
+
     pub(crate) fn sheet_view(&self) -> wgpu::TextureView {
         self.sheet().create_view(&Default::default())
     }

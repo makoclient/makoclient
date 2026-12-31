@@ -143,6 +143,20 @@ impl Section {
         }
     }
 
+    /// The same blocks without the light. The blocks are shared until one of the two changes them.
+    pub fn blocks_only(&self) -> Self {
+        Self {
+            states: self.states.clone(),
+            non_air: self.non_air,
+            block_light: LightData::Uniform(0),
+            sky_light: LightData::Uniform(0),
+        }
+    }
+
+    pub fn same_blocks(&self, other: &Self) -> bool {
+        self.non_air == other.non_air && self.states.same(&other.states)
+    }
+
     pub fn block_light(&self) -> &LightData {
         &self.block_light
     }

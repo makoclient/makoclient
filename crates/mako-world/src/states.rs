@@ -176,6 +176,19 @@ impl States {
         }
     }
 
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::One(a), Self::One(b)) => return a == b,
+            (Self::Few(a), Self::Few(b)) if Arc::ptr_eq(a, b) => return true,
+            (Self::Many(a), Self::Many(b)) if Arc::ptr_eq(a, b) => return true,
+            (Self::All(a), Self::All(b)) if Arc::ptr_eq(a, b) => return true,
+            _ => {}
+        }
+        (0..SECTION_VOLUME)
+            .step_by(SECTION_SIZE)
+            .all(|start| self.row(start) == other.row(start))
+    }
+
     pub(crate) fn may_contain(&self, mut wanted: impl FnMut(BlockState) -> bool) -> bool {
         let known: &[BlockState] = match self {
             Self::One(state) => std::slice::from_ref(state),

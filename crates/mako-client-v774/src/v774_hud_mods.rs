@@ -517,7 +517,11 @@ impl ModHud {
 
     /// Keeps what the menu's input handling needs from the frame being drawn.
     pub fn remember(&mut self, input: &ModInput<'_>) {
-        let server = input.server.map(str::to_string);
+        let mut server = self.seen.take().and_then(|(_, server)| server);
+        match input.server {
+            Some(name) => name.clone_into(server.get_or_insert_default()),
+            None => server = None,
+        }
         let kept = ModInput {
             server: None,
             action_bar: None,

@@ -1690,6 +1690,7 @@ impl GameOptions {
         let Some(path) = path else {
             return Self::default();
         };
+        mako_mods::settle(path);
         match std::fs::metadata(path) {
             Ok(meta) if meta.len() > MAX_FILE_BYTES => {
                 log::warn!("{} is too large; using default options", path.display());
@@ -1740,9 +1741,16 @@ impl GameOptions {
         }
         write_file(path, &self.to_text())
     }
+
+    pub fn save_later(&self, path: Option<&Path>) {
+        if let Some(path) = path {
+            mako_mods::save_behind(path, self.to_text().into_bytes());
+        }
+    }
 }
 
 fn write_file(path: &Path, text: &str) -> std::io::Result<()> {
+    mako_mods::settle(path);
     let temp = path.with_extension("txt.tmp");
     let mut file = std::fs::File::create(&temp)?;
     file.write_all(text.as_bytes())?;

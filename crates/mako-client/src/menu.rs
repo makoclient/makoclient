@@ -440,6 +440,7 @@ pub struct Menu {
     button_style: ButtonStyle,
     /// The launcher's theme, when it shows (`launcher_look.rs`), with the text colours worked out for one size.
     look: Option<Arc<crate::launcher_look::Shown>>,
+    logo_accent: u32,
     look_generation: u64,
     look_inks: Option<((f32, f32), u64, TitleInks)>,
     /// The game version servers are pinged for and joined with.
@@ -803,6 +804,7 @@ impl Menu {
             accounts_available: false,
             button_style: ButtonStyle::default(),
             look: None,
+            logo_accent: mako_mods::BRAND_BLUE,
             look_generation: 0,
             look_inks: None,
         }
@@ -993,6 +995,10 @@ impl Menu {
         } else {
             style
         };
+    }
+
+    pub fn set_logo_accent(&mut self, accent: u32) {
+        self.logo_accent = accent;
     }
 
     /// Shows the launcher's theme on the title screen (`None`: the game's own look). `generation` changes with
@@ -2515,7 +2521,8 @@ impl Menu {
         }
         let size = ui.size();
         let (w, h) = size;
-        let palette = Palette::new(accent);
+        let mut palette = Palette::new(accent);
+        palette.brand = crate::brand::Colors::themed(self.logo_accent);
         let title = self.page == Page::Title;
         if !title {
             self.versions_open = false;

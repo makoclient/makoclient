@@ -42,6 +42,7 @@ const HIZ_MAX_LEVELS: usize = 16;
 const SINGLE: usize = 2;
 const PROBE_EVERY: Duration = Duration::from_secs(1);
 const OCCLUDED_SHARE: u32 = 8;
+const MIN_OCCLUDED: u32 = 256;
 
 /// The level sizes of the depth pyramid. Level 0 has half the depth buffer's size and is only worked
 /// out on the way to level 1: hardly any section is so small on the screen that it would be tested
@@ -124,7 +125,8 @@ impl OcclusionGate {
 
     fn measured(&mut self, stats: CullStats, now: Instant) {
         let tested = stats.visible.saturating_add(stats.occluded);
-        if stats.occluded.saturating_mul(OCCLUDED_SHARE) <= tested {
+        if stats.occluded < MIN_OCCLUDED || stats.occluded.saturating_mul(OCCLUDED_SHARE) <= tested
+        {
             self.on = false;
             self.off_since = now;
         }
@@ -1221,8 +1223,16 @@ mod tests {
         assert!(gate.wanted(start));
         gate.measured(sample(600, 400), start);
         assert!(gate.wanted(start + Duration::from_millis(10)));
-        gate.measured(sample(70, 11), start);
+        gate.measured(sample(1700, MIN_OCCLUDED), start);
         assert!(gate.wanted(start + Duration::from_millis(20)));
+    }
+
+    #[test]
+    fn occlusion_turns_off_when_it_hides_few_sections_of_a_small_world() {
+        let start = Instant::now();
+        let mut gate = OcclusionGate::new(start);
+        gate.measured(sample(100, MIN_OCCLUDED - 1), start);
+        assert!(!gate.wanted(start));
     }
 
     #[test]
@@ -1236,7 +1246,7 @@ mod tests {
         empty.measured(sample(0, 0), start);
         assert!(!empty.wanted(start));
         let mut edge = OcclusionGate::new(start);
-        edge.measured(sample(70, 10), start);
+        edge.measured(sample(7 * MIN_OCCLUDED, MIN_OCCLUDED), start);
         assert!(!edge.wanted(start));
     }
 

@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufReader, Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::SystemTime;
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -18,8 +19,18 @@ const MAX_METADATA_BYTES: u64 = 256 * 1024;
 const MAX_ICON_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ICON_EDGE: u32 = 1024;
 const THUMBNAIL_EDGE: u32 = 32;
+const MAX_OPENED: usize = 64;
 const META: &str = "pack.mcmeta";
 const ICON: &str = "pack.png";
+
+struct Opened {
+    path: PathBuf,
+    size: u64,
+    modified: SystemTime,
+    pack: ResourcePack,
+}
+
+static OPENED: Mutex<Vec<Opened>> = Mutex::new(Vec::new());
 
 trait ArchiveReader: Read + Seek + Send {}
 impl<R: Read + Seek + Send> ArchiveReader for R {}
@@ -136,7 +147,7 @@ impl MinecraftDir {
             if !path.is_dir() && !is_zip(&path) {
                 continue;
             }
-            match ResourcePack::open(&path) {
+            match ResourcePack::open_local(&path) {
                 Ok(pack) => packs.push(pack),
                 Err(error) => log::warn!("cannot open resource pack {}: {error}", path.display()),
             }
@@ -191,6 +202,36 @@ impl ResourcePack {
                 "expected a ZIP archive or folder",
             ))
         }
+    }
+
+    /// [`Self::open`] for a pack of the player's folder: an unchanged archive is read once,
+    /// since menus ask for the same packs again and again.
+    pub fn open_local(path: &Path) -> Result<Self> {
+        let Some(metadata) = path.metadata().ok().filter(|_| is_zip(path)) else {
+            return Self::open(path);
+        };
+        let (size, modified) = (metadata.len(), metadata.modified()?);
+        let opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(known) = opened
+            .iter()
+            .find(|known| known.path == path && known.size == size && known.modified == modified)
+        {
+            return Ok(known.pack.clone());
+        }
+        drop(opened);
+        let pack = Self::open(path)?;
+        let mut opened = OPENED.lock().unwrap_or_else(PoisonError::into_inner);
+        opened.retain(|known| known.path != path && known.path.exists());
+        if opened.len() >= MAX_OPENED {
+            opened.remove(0);
+        }
+        opened.push(Opened {
+            path: path.to_path_buf(),
+            size,
+            modified,
+            pack: pack.clone(),
+        });
+        Ok(pack)
     }
 
     /// The size of the ZIP archive held in memory; 0 for a folder.
@@ -409,6 +450,8 @@ fn description(value: &Value) -> String {
 
 #[cfg(test)]
 mod path_tests {
+    use std::io::Write;
+
     use super::*;
 
     #[test]
@@ -451,6 +494,27 @@ mod path_tests {
             Some(((1, 0), (2, all)))
         );
         assert_eq!(formats(r#"{"description":"x"}"#), None);
+    }
+
+    #[test]
+    fn an_unchanged_archive_is_read_once() {
+        let zip = |description: &str| {
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file(META, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            let meta = format!(r#"{{"pack":{{"pack_format":1,"description":"{description}"}}}}"#);
+            zip.write_all(meta.as_bytes()).unwrap();
+            zip.finish().unwrap().into_inner()
+        };
+        let dir = crate::tests::TempDir::new();
+        let path = dir.0.join("pack.zip");
+        std::fs::write(&path, zip("first")).unwrap();
+        let first = ResourcePack::open_local(&path).unwrap();
+        let again = ResourcePack::open_local(&path).unwrap();
+        assert!(Arc::ptr_eq(&first.files, &again.files));
+        std::fs::write(&path, zip("second, longer")).unwrap();
+        let changed = ResourcePack::open_local(&path).unwrap();
+        assert_eq!(changed.description, "second, longer");
     }
 
     #[test]

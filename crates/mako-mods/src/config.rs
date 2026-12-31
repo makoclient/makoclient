@@ -442,6 +442,7 @@ pub(crate) fn number(entry: &Map<String, Value>, key: &str) -> Option<f32> {
 }
 
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    crate::settle(path);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -750,6 +751,7 @@ impl ModConfig {
     }
 
     pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        crate::settle(path);
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -767,6 +769,10 @@ impl ModConfig {
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         write_atomically(path, self.to_json().as_bytes())
+    }
+
+    pub fn save_later(&self, path: &Path) {
+        crate::save_behind(path, self.to_json().into_bytes());
     }
 
     pub fn enabled(&self, id: &str) -> bool {

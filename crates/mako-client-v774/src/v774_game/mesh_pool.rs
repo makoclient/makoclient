@@ -74,7 +74,7 @@ pub struct Scene<'a> {
 
 enum Job {
     Mesh(Box<MeshJob>),
-    /// A mesh that was uploaded or came too late: a large buffer to free.
+    /// A mesh that came too late: a large buffer to free.
     Free(Box<SectionMesh>),
 }
 
@@ -248,7 +248,7 @@ impl MeshPool {
         dirty: &mut DirtyQueue,
         scene: &Scene<'_>,
         budget: Budget,
-        apply: &mut dyn FnMut(SectionPos, &SectionMesh),
+        apply: &mut dyn FnMut(SectionPos, SectionMesh),
     ) {
         if !self.arrivals && dirty.is_empty() && self.is_idle() {
             return;
@@ -325,7 +325,7 @@ impl MeshPool {
         dirty: &mut DirtyQueue,
         budget: Budget,
         begun: Instant,
-        apply: &mut dyn FnMut(SectionPos, &SectionMesh),
+        apply: &mut dyn FnMut(SectionPos, SectionMesh),
     ) {
         let mut bytes = 0;
         while let Some(Outcome { pos, ticket, mesh }) = self.ready.pop_front() {
@@ -336,9 +336,10 @@ impl MeshPool {
                     dirty.insert(pos);
                 }
                 bytes += mesh.vertices.len() * size_of::<PackedVertex>();
-                apply(pos, &mesh);
+                apply(pos, mesh);
+            } else {
+                self.free(mesh);
             }
-            self.free(mesh);
             if bytes >= budget.bytes || begun.elapsed() >= budget.upload {
                 break;
             }
@@ -357,7 +358,7 @@ impl MeshPool {
         dirty: &mut DirtyQueue,
         scene: &Scene<'_>,
         budget: Duration,
-        apply: &mut dyn FnMut(SectionPos, &SectionMesh),
+        apply: &mut dyn FnMut(SectionPos, SectionMesh),
     ) {
         let begun = Instant::now();
         let cap = mesh_worker_count() * JOBS_PER_WORKER;
@@ -401,7 +402,7 @@ impl MeshPool {
         scene: &Scene<'_>,
         (x, z): (i32, i32),
         ys: Vec<i32>,
-        apply: &mut dyn FnMut(SectionPos, &SectionMesh),
+        apply: &mut dyn FnMut(SectionPos, SectionMesh),
     ) -> Vec<(i32, u64)> {
         let column = scene.world.column(x, z);
         let bottom = scene.world.dimension.min_section_y();
@@ -418,7 +419,7 @@ impl MeshPool {
             };
             if empty {
                 self.flights.remove(&pos);
-                apply(pos, &SectionMesh::default());
+                apply(pos, SectionMesh::default());
                 continue;
             }
             match self.flights.entry(pos) {
@@ -761,7 +762,7 @@ mod tests {
             let mut built = Vec::new();
             loop {
                 pool.pump(dirty, &self.scene(), Budget::LOADING, &mut |pos, mesh| {
-                    built.push((pos, mesh.clone()));
+                    built.push((pos, mesh));
                 });
                 if dirty.is_empty() && pool.is_idle() {
                     return built;

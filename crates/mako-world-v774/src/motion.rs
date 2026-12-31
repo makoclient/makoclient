@@ -1140,6 +1140,7 @@ const STILL_SWING_TYPES: &[&str] = &[
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Motion {
     uuid: u128,
+    arrival: u64,
     /// It takes no ticks, and is drawn at the end of its last one until the next.
     frozen: bool,
     settled: bool,
@@ -1247,6 +1248,7 @@ impl Motion {
             .map(|p| if p.abs() > CAPE_SNAP { 0.0 } else { p });
         Self {
             uuid: entity.uuid,
+            arrival: 0,
             frozen: false,
             settled: false,
             seen: (entity.position, entity.yaw, entity.pitch),
@@ -2018,10 +2020,11 @@ impl Motions {
         self.flights.retain(|id, _| entities.get(*id).is_some());
         self.moods.retain(|id, _| entities.get(*id).is_some());
         for entity in entities.iter() {
+            let arrival = entities.arrival(entity.id);
             if self
                 .motions
                 .get(&entity.id)
-                .is_some_and(|motion| motion.uuid == entity.uuid)
+                .is_some_and(|motion| motion.uuid == entity.uuid && motion.arrival == arrival)
             {
                 continue;
             }
@@ -2031,7 +2034,8 @@ impl Motions {
                 motion.start_at(place);
             }
             motion.apply_rules(rules);
-            motion.entered = (self.ticks, entities.arrival(entity.id));
+            motion.arrival = arrival;
+            motion.entered = (self.ticks, arrival);
             self.motions.insert(entity.id, motion);
             if rules.flight {
                 self.flights.insert(entity.id, Flight::default());
@@ -2507,6 +2511,29 @@ mod tests {
         motions.track(&store);
         advance_ticks(&mut motions, &store, 1);
         assert_eq!(motions.dying(2), None);
+    }
+
+    #[test]
+    fn a_player_added_again_after_its_death_stands_up() {
+        let mut store = EntityStore::new();
+        store.spawn(&spawn(1, 1, 0.0, 64.0, 0.0, 0));
+        let mut motions = Motions::default();
+        motions.track(&store);
+        store
+            .get_mut(1)
+            .unwrap()
+            .metadata
+            .insert(HEALTH_INDEX, EntityDataValue::Float(0.0));
+        advance_ticks(&mut motions, &store, 3);
+        assert_eq!(motions.dying(1), Some(3.0));
+        store.remove(&RemoveEntities {
+            entity_ids: vec![1],
+        });
+        store.spawn(&spawn(1, 1, 8.0, 64.0, 0.0, 0));
+        motions.track(&store);
+        let pose = motions.sample(1).unwrap();
+        assert_eq!((pose.dying, pose.hurt), (None, false));
+        assert_eq!(pose.position, [8.0, 64.0, 0.0]);
     }
 
     #[test]

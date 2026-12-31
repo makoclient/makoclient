@@ -562,6 +562,20 @@ impl TileRenderer {
         true
     }
 
+    pub(crate) fn free(&mut self) {
+        self.sheet = OnceLock::new();
+        self.indices = Indices::default();
+        self.statics = Statics::default();
+        self.dynamics = Stream::default();
+        self.beams = Stream::default();
+        self.clear_normals();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds_sheet(&self) -> bool {
+        self.sheet.get().is_some()
+    }
+
     pub fn set_region(&self, queue: &GatedQueue, rect: SheetRect, image: &Image) -> bool {
         if image.width != rect.width
             || image.height != rect.height

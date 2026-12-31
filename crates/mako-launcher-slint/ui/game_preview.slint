@@ -1,3 +1,4 @@
+import { MakoMark } from "mark.slint";
 import { Theme, ThemeArt, ThemeParticles, ParticleShape, Drift, UiSound } from "theme.slint";
 import { PlayState } from "pages/play.slint";
 import { SettingsState } from "pages/settings.slint";
@@ -237,19 +238,19 @@ component BrandLockup inherits Rectangle {
     in property <length> u;
     in property <float> size;
     in property <color> body: #eef4fa;
-    in property <color> word: #5aa2ff;
+    in property <color> word: Theme.mark-word;
     in property <bool> shadow;
     property <length> mark-h: root.size * 1.45 * root.u;
     property <length> line: root.size * 1.5 * root.u;
     out property <length> natural-width: root.mark-h * 1.5298 + 0.5 * root.size * root.u + mako.preferred-width + client.preferred-width;
     out property <length> natural-height: max(root.mark-h, root.line);
 
-    if !root.shadow: Image {
+    if !root.shadow: MakoMark {
         x: 0;
         y: (root.natural-height - root.mark-h) / 2;
         width: root.mark-h * 1.5298;
         height: root.mark-h;
-        source: @image-url("../../../launcher/assets/mark.svg");
+        body: root.body;
     }
     if root.shadow: Image {
         x: 0;
