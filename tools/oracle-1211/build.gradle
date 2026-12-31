@@ -26,6 +26,7 @@ loom {
 		client {
 			vmArg "-Dmako.oracle.scenarios=${project.findProperty('oracleScenarios') ?: file('../../crates/mako-difftest/scenarios/1.21.11').absolutePath}"
 			vmArg "-Dmako.oracle.out=${project.findProperty('oracleOut') ?: file('../../crates/mako-difftest/traces/1.21.11').absolutePath}"
+			programArgs "--username", "MakoOracle"
 			if (project.hasProperty("oraclePackServer")) {
 				// Resource pack mode: connect to tools/pack-fixture-server.py once per scenario in the file.
 				vmArg "-Dmako.oracle.packserver=${project.oraclePackServer}"
@@ -41,9 +42,6 @@ loom {
 				if (!project.hasProperty("oracleNoAccount")) {
 					programArgs "--uuid", "0f1c5e0a4b7d4c0e8a3a5d2f6b9e1c37", "--accessToken", "fixture-token"
 				}
-				if (!project.hasProperty("oracleShots")) {
-					programArgs "--username", "MakoOracle"
-				}
 			}
 			if (project.hasProperty("oracleHardcore")) {
 				// A hardcore world (hard difficulty), for the hardcore heart sprites.
@@ -52,7 +50,7 @@ loom {
 			if (project.hasProperty("oracleShots")) {
 				// Screenshot runs use a fixed window size so frames match the Mako side pixel for pixel.
 				vmArg "-Dmako.oracle.shots=${project.oracleShots}"
-				programArgs "--width", "854", "--height", "480", "--username", "MakoOracle"
+				programArgs "--width", "854", "--height", "480"
 			}
 		}
 	}

@@ -30,7 +30,7 @@ use mako_protocol::v774::entities::clientbound::{
 };
 use mako_protocol::v774::hud::clientbound::{
     Animate, BlockEvent, InitializeBorder, PlayerRotation, SetBorderCenter, SetBorderLerpSize,
-    SetBorderSize, TickingState,
+    SetBorderSize, SetPlayerTeam, TickingState,
 };
 use mako_protocol::v774::metadata::clientbound::SetEntityData;
 use mako_protocol::v774::play::clientbound::{
@@ -65,6 +65,7 @@ const SETS: &[&str] = &[
     "1.21.11-pvp-more",
     "1.21.11-pvp-moving",
     "1.21.11-pvp-pushers",
+    "1.21.11-push-teams",
     "1.21.11-push-out",
     "1.21.11-push-out-scale",
     "1.21.11-double-tap",
@@ -923,6 +924,9 @@ impl Game {
             ("recv_set_player_inventory", _) => {
                 PlayEvent::SetPlayerInventory(Box::new(body::<SetPlayerInventory>(packet)?))
             }
+            ("recv_set_player_team", _) => {
+                PlayEvent::Team(Box::new(body::<SetPlayerTeam>(packet)?))
+            }
             ("recv_respawn", _) => PlayEvent::Respawn(Box::new(body::<Respawn>(packet)?)),
             _ => return Ok(None),
         };
@@ -1003,6 +1007,7 @@ impl Game {
                 self.world.players.apply_remove(&p);
             }
             PlayEvent::OpenScreen(p) => self.world.inventory.open_screen(&p),
+            PlayEvent::Team(p) => self.world.ui.scoreboard.apply_team(&p),
             PlayEvent::Respawn(p) => {
                 self.world.inventory.new_player();
                 let id = self.local.entity_id();
@@ -1028,7 +1033,7 @@ impl Game {
     }
 
     fn tick(&mut self, input: Input) {
-        self.local.gather_pushers(&self.world, "oracle");
+        self.local.gather_pushers(&self.world, "MakoOracle");
         let collider = WorldCollider::new(&self.world, &self.blocks).with_table(&self.table);
         self.local.advance(TICK, input, &collider, &mut self.out);
         self.local.commit_predicted_placements(&mut self.world);

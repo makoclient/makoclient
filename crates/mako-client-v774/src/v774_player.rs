@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use crate::v774_motion_sounds::{self, Motion, MotionKind, MotionSound, StepTracker};
+use crate::v774_server_hud::uuid_string;
 use crate::v774_sight::SightState;
 use crate::v774_spectator_view::Watched;
 use glam::DVec3;
@@ -1318,14 +1319,14 @@ const COLLISION_NEVER: i32 = 1;
 const PUSH_OTHER_TEAMS: i32 = 2;
 const PUSH_OWN_TEAM: i32 = 3;
 
-/// Whether two players on `mine` and `theirs` push each other: either team's
-/// rule can forbid it.
+/// Whether whoever is on `theirs` pushes the player on `mine`: either team's rule can forbid it,
+/// for players, mobs and boats alike (`1.21.11-push-teams`).
 pub fn teams_collide(mine: Option<&Team>, theirs: Option<&Team>) -> bool {
     let same = matches!((mine, theirs), (Some(a), Some(b)) if a.name == b.name);
     [mine, theirs].into_iter().flatten().all(|team| {
         !matches!(
             (team.collision_rule, same),
-            (COLLISION_NEVER, _) | (PUSH_OTHER_TEAMS, true) | (PUSH_OWN_TEAM, false)
+            (COLLISION_NEVER, _) | (PUSH_OTHER_TEAMS, false) | (PUSH_OWN_TEAM, true)
         )
     })
 }
@@ -1517,16 +1518,19 @@ impl LocalPlayer {
             {
                 continue;
             }
-            if name == "minecraft:player"
-                && let Some(info) = world.players.get(entity.uuid)
-            {
-                if is_spectating(world, entity) {
-                    continue;
-                }
-                let mine = *mine.get_or_insert_with(|| board.team_of(local_name));
-                if !teams_collide(mine, board.team_of(&info.name)) {
-                    continue;
-                }
+            let player = (name == "minecraft:player")
+                .then(|| world.players.get(entity.uuid))
+                .flatten();
+            if player.is_some() && is_spectating(world, entity) {
+                continue;
+            }
+            let mine = *mine.get_or_insert_with(|| board.team_of(local_name));
+            let theirs = match player {
+                Some(info) => board.team_of(&info.name),
+                None => board.team_of(&uuid_string(entity.uuid)),
+            };
+            if !teams_collide(mine, theirs) {
+                continue;
             }
             // Whoever has no ticks pushes nobody (`push_walk_frozen` and `push_stand_frozen` in
             // `1.21.11-tick`, oracle run 52309040229).
@@ -4185,7 +4189,9 @@ impl LocalPlayer {
     fn push_apart(&mut self, world: &impl CollisionWorld) {
         let mut pushers = std::mem::take(&mut self.pushers);
         pushers.clear();
-        if let Some(view) = world.dig_world() {
+        if let Some(view) = world.dig_world()
+            && self.player.can_be_pushed(world)
+        {
             pushers.extend(self.pushing.iter().filter_map(|id| {
                 let entity = view.world.entities.get(*id)?;
                 let name = view.world.registries.entity_type_name(entity.kind)?;
@@ -4216,7 +4222,10 @@ impl LocalPlayer {
                 boat.push_boat([-x, -z]);
             }
         }
-        self.player.push_apart(&pushers);
+        // Whoever carries a rider stays put, what it walks into does not (`carrying_a_rider`).
+        if self.riders.is_empty() {
+            self.player.push_apart(&pushers);
+        }
         self.pushers = pushers;
     }
 
@@ -6397,11 +6406,12 @@ mod tests {
         assert!(teams_collide(Some(&always), None));
         assert!(!teams_collide(Some(&never), None));
         assert!(!teams_collide(None, Some(&never)));
-        assert!(!teams_collide(Some(&others), Some(&others)));
-        assert!(teams_collide(Some(&others), Some(&always)));
-        assert!(teams_collide(Some(&own), Some(&own)));
-        assert!(!teams_collide(Some(&own), None));
-        assert!(!teams_collide(Some(&always), Some(&own)));
+        assert!(teams_collide(Some(&others), Some(&others)));
+        assert!(!teams_collide(Some(&others), Some(&always)));
+        assert!(!teams_collide(Some(&others), None));
+        assert!(!teams_collide(Some(&own), Some(&own)));
+        assert!(teams_collide(Some(&own), None));
+        assert!(teams_collide(Some(&always), Some(&own)));
     }
 
     use super::*;

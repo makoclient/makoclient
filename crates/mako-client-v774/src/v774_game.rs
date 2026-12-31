@@ -9103,6 +9103,25 @@ impl Game {
                     .filter(|slot| {
                         !slot.is_empty() && (carried.is_empty() || bundle_view.is_some())
                     });
+                let beside = if container {
+                    self.containers.shown_stack(&self.world.inventory)
+                } else {
+                    None
+                };
+                let stack = stack.or(beside.as_ref());
+                let hint = if container {
+                    self.containers.hover_hint(
+                        &self.world.inventory,
+                        &self.assets.containers,
+                        self.chat.lang(),
+                    )
+                } else {
+                    None
+                };
+                if let Some(hint) = hint {
+                    let line = crate::v774_tooltip::line(hint, 0xffffff);
+                    crate::v774_chat::draw_tooltip(ui, &[line], logical);
+                }
                 let offer = if container && stack.is_none() {
                     self.containers.enchant_offer(&self.world.inventory)
                 } else {

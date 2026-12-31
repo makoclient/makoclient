@@ -1,0 +1,73 @@
+{
+ "name": "flying_beside_bee",
+ "combat": true,
+ "wire": true,
+ "all_packets": true,
+ "play_packets": true,
+ "remote_motion": true,
+ "fall": true,
+ "start": {
+  "x": 0.4,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 20,
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    40
+   ],
+   "state": "minecraft:stone"
+  }
+ ],
+ "events": [
+  {
+   "tick": 0,
+   "commands": [
+    "gamemode creative @p"
+   ]
+  },
+  {
+   "tick": 16,
+   "commands": [
+    "execute at @p run summon minecraft:bee ~0.35 ~0.2 ~0.1 {NoAI:1b,Silent:1b,Invulnerable:1b,NoGravity:1b,PersistenceRequired:1b,Tags:[\"m\"]}"
+   ]
+  }
+ ],
+ "cleanup": [
+  "gamemode survival @p",
+  "kill @e[type=!minecraft:player]",
+  "fill -8 4 -8 8 12 40 minecraft:air"
+ ],
+ "steps": [
+  {
+   "ticks": 4,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "J"
+  },
+  {
+   "ticks": 2,
+   "keys": ""
+  },
+  {
+   "ticks": 1,
+   "keys": "J"
+  },
+  {
+   "ticks": 36,
+   "keys": ""
+  }
+ ]
+}

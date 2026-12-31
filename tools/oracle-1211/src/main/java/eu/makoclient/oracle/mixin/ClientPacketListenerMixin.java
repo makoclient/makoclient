@@ -36,6 +36,7 @@ import net.minecraft.network.protocol.game.ClientboundRecipeBookAddPacket;
 import net.minecraft.network.protocol.game.ClientboundRecipeBookRemovePacket;
 import net.minecraft.network.protocol.game.ClientboundRecipeBookSettingsPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateRecipesPacket;
+import net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -226,5 +227,10 @@ public abstract class ClientPacketListenerMixin {
 	@Inject(method = "handleBossUpdate", at = @At("HEAD"), require = 0)
 	private void makoOracleBossUpdate(ClientboundBossEventPacket packet, CallbackInfo ci) {
 		Oracle.get().receivedEntity("boss_event", packet);
+	}
+
+	@Inject(method = "handleSetPlayerTeamPacket", at = @At("HEAD"))
+	private void makoOracleSetPlayerTeam(ClientboundSetPlayerTeamPacket packet, CallbackInfo ci) {
+		Oracle.get().receivedPlay("set_player_team", packet);
 	}
 }
