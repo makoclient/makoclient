@@ -1,0 +1,13 @@
+{
+  "id": "offline-accounts",
+  "name": "Offline Accounts",
+  "version": "1.0.0",
+  "content_type": "mako_mod",
+  "mako_api": 1,
+  "game_versions": ["1.8.9", "1.21.11"],
+  "entry": "mod.wasm",
+  "permissions": [],
+  "author": "Mako",
+  "license": "GPL-3.0-only",
+  "homepage": "https://makoclient.com"
+}
