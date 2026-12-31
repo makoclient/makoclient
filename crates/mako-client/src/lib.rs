@@ -68,6 +68,7 @@ mod mod_preview;
 mod mod_profiles;
 mod modrinth;
 mod net;
+mod offline_names;
 mod options;
 mod options_menu;
 mod os_info;

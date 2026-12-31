@@ -111,6 +111,7 @@ use crate::mod_menu::{Handled, Held, ModMenu, Viewport};
 use crate::mods::{Mods, Potions, mods_path};
 use crate::needles::{NeedleView, Needles};
 use crate::net::{EntityEvent, NetSession, PlayerUpdate, Target, drop_packets, parse_uuid};
+use crate::offline_names::{self, OfflineNames};
 use crate::options_menu::OptionsMenu;
 use crate::pack_browser::{BrowserAction, PackBrowser};
 use crate::pack_change::{PackChange, PackChanges, ServerPack};
@@ -1965,6 +1966,13 @@ impl App {
                 if !options.checker && options.benchmark.is_none() {
                     menu.set_versions(crate::version_chip::choices(&options.closed_versions));
                 }
+                if !options.smoke && options.benchmark.is_none() {
+                    menu.offline = OfflineNames::load(
+                        config_dir().map(|dir| dir.join(offline_names::FILE_NAME)),
+                    );
+                    menu.offline_enabled =
+                        config_dir().is_some_and(|dir| offline_names::mod_installed(&dir));
+                }
                 menu
             },
             modern: options.modern.then(crate::v774_shell::Shell::default),
@@ -2399,7 +2407,7 @@ impl App {
             self.start_connect(target);
             return;
         }
-        let target = self.connect_target(target);
+        let target = self.join_target(target);
         self.menu.page = Page::Connecting {
             target: format!("{}:{}", target.host, target.port),
         };
@@ -2505,6 +2513,7 @@ impl App {
                 self.sounds.set_music(None);
                 self.music_context = None;
                 self.last_frame = Instant::now();
+                game.set_account_button(self.menu.offline_enabled);
                 self.hosted = Some(game);
             }
             Err(failed) => {
@@ -2627,6 +2636,7 @@ impl App {
         let now = Instant::now();
         self.last_frame = now;
         self.last_logic = now;
+        self.refresh_offline_mod();
         match exit {
             crate::v774_game::Exit::Quit => event_loop.exit(),
             crate::v774_game::Exit::Menu(None) => self.menu.page = Page::Title,
@@ -2644,6 +2654,10 @@ impl App {
                 let plain = chat::plain(&chat::parse(&reason, &self.lang));
                 log::info!("disconnected: {plain}");
                 self.menu.page = Page::Disconnected { kind, reason };
+            }
+            crate::v774_game::Exit::Accounts => {
+                self.menu.page = Page::Title;
+                self.open_switcher();
             }
         }
     }
@@ -2866,8 +2880,21 @@ impl App {
         target.with_session(self.options.session.clone())
     }
 
+    fn join_target(&self, target: Target) -> Target {
+        let mut target = self.connect_target(target);
+        if let Some(name) = self.menu.offline_name()
+            && offline_names::may_use(self.options.session.is_some())
+        {
+            let uuid = self.options.session.as_ref().map(|s| s.uuid.clone());
+            target.settings_owner = Some((uuid, self.options.name.clone()));
+            target.session = None;
+            target.name = name.to_string();
+        }
+        target
+    }
+
     fn start_connect(&mut self, target: Target) {
-        let target = self.connect_target(target);
+        let target = self.join_target(target);
         let (sender, receiver) = channel();
         self.server = Some(format!("{}:{}", target.host, target.port));
         self.player_name = target.name.clone();
@@ -3049,6 +3076,7 @@ impl App {
     }
 
     fn enter_world(&mut self, folder: &str) {
+        self.player_name = self.options.name.clone();
         self.enter_world_in(&Saves::new(singleplayer_dir()), folder);
     }
 
@@ -3442,12 +3470,14 @@ impl App {
         self.mod_menu.finish_edit(&self.mods);
         self.reset_world();
         self.in_game = false;
+        self.player_name = self.options.name.clone();
         self.peakstone.world_left();
         self.peakstone.save();
         self.mod_menu.close();
         self.hud.screen = Screen::Playing;
         self.set_grab(false);
         self.menu.close_worlds();
+        self.refresh_offline_mod();
         match page {
             Page::Servers { .. } if was_local => self.menu.page = Page::Title,
             Page::Servers { .. } if was_online => self.menu.open_servers(&self.lang),
@@ -3501,7 +3531,10 @@ impl App {
                     self.mod_menu.open_import();
                 }
             }
-            MenuEvent::Accounts => self.request_accounts(),
+            MenuEvent::Accounts => {
+                self.refresh_offline_mod();
+                self.request_accounts();
+            }
             MenuEvent::SwitchVersion(version) => self.switch_version(version),
             MenuEvent::SwitchAccount(account) => {
                 let sent = match &mut self.launcher {
@@ -6519,9 +6552,30 @@ impl App {
             MenuAction::ConfirmAccountSwitch => self.open_screen(Screen::ConfirmAccountSwitch),
             MenuAction::SwitchAccount => {
                 self.leave_game(Page::Title);
-                self.menu.open_accounts();
-                self.request_accounts();
+                self.open_switcher();
             }
+        }
+    }
+
+    fn launcher_open(&self) -> bool {
+        self.launcher
+            .as_ref()
+            .is_some_and(crate::launcher_link::LauncherLink::is_open)
+    }
+
+    fn open_switcher(&mut self) {
+        if !self.launcher_open() && self.menu.offline_enabled {
+            self.menu.open_offline_names();
+        } else {
+            self.menu.open_accounts();
+            self.request_accounts();
+        }
+    }
+
+    fn refresh_offline_mod(&mut self) {
+        if !self.options.smoke && self.options.benchmark.is_none() {
+            self.menu.offline_enabled =
+                config_dir().is_some_and(|dir| offline_names::mod_installed(&dir));
         }
     }
 
@@ -6536,11 +6590,8 @@ impl App {
     }
 
     fn poll_launcher(&mut self) {
-        let open = self
-            .launcher
-            .as_ref()
-            .is_some_and(crate::launcher_link::LauncherLink::is_open);
-        self.hud.account_switch = open;
+        let open = self.launcher_open();
+        self.hud.account_switch = open || self.menu.offline_enabled;
         self.menu.set_accounts_available(open);
         let Some(link) = &mut self.launcher else {
             return;
@@ -6576,7 +6627,7 @@ impl App {
             }
             LinkEvent::Failed(message) => self.menu.account_failed(message),
             LinkEvent::Closed => {
-                self.hud.account_switch = false;
+                self.hud.account_switch = self.menu.offline_enabled;
                 self.menu.set_accounts_available(false);
             }
         }
@@ -13192,6 +13243,40 @@ mod tests {
                 && session.access_token.expose() == "OTHER-SECRET",
             "the join does not use the account picked in game"
         );
+    }
+
+    #[test]
+    fn a_join_under_an_offline_name_has_no_session() {
+        let mut app = zoom_app();
+        app.in_game = false;
+        let session = mako_auth::GameSession {
+            uuid: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(),
+            name: app.options.name.clone(),
+            access_token: mako_auth::Secret::new("test-session".into()),
+        };
+        app.options.session = Some(session.clone());
+        app.menu.offline_enabled = true;
+        assert!(app.menu.offline.add("Alex"));
+
+        let target = app.join_target(Target::parse("example.org", "ZoomTest").unwrap());
+        assert_eq!(target.name, "Alex");
+        assert!(target.session.is_none());
+        assert_eq!(
+            target.settings_owner,
+            Some((Some(session.uuid.clone()), "ZoomTest".to_string()))
+        );
+        assert_eq!(app.options.name, "ZoomTest");
+        assert_eq!(app.options.session, Some(session));
+    }
+
+    #[test]
+    fn an_offline_name_does_nothing_without_the_mod() {
+        let mut app = zoom_app();
+        app.in_game = false;
+        assert!(app.menu.offline.add("Alex"));
+
+        let target = Target::parse("example.org", "ZoomTest").unwrap();
+        assert_eq!(app.join_target(target.clone()), app.connect_target(target));
     }
 
     #[test]

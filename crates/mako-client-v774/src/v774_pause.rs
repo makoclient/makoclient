@@ -63,6 +63,7 @@ enum Widget {
     /// The server's own dialog, or the list of them.
     Addition,
     PlayerReporting,
+    Accounts,
     Quit,
 }
 
@@ -77,6 +78,7 @@ pub enum PauseAction {
     None,
     Resume,
     Quit,
+    Accounts,
     /// The Advancements button.
     Advancements,
     /// The Statistics button: send the request for the numbers.
@@ -119,6 +121,7 @@ impl From<Outcome> for PauseAction {
 pub struct Pause {
     page: Page,
     singleplayer: bool,
+    account_button: bool,
     /// The LAN World screen while it is open.
     lan: Option<LanScreen>,
     /// The world is open to the network already.
@@ -345,6 +348,10 @@ impl Pause {
     pub fn set_singleplayer(&mut self, singleplayer: bool) {
         self.singleplayer = singleplayer;
         self.options.set_singleplayer(singleplayer);
+    }
+
+    pub fn set_account_button(&mut self, shown: bool) {
+        self.account_button = shown;
     }
 
     /// The own world the player is in now, which is not open to others yet.
@@ -728,7 +735,12 @@ impl Pause {
         } else {
             out.push((Widget::PlayerReporting, half(3.0, 1.0)));
         }
-        out.push((Widget::Quit, full(4.0)));
+        if self.account_button && !self.singleplayer {
+            out.push((Widget::Accounts, full(4.0)));
+            out.push((Widget::Quit, full(5.0)));
+        } else {
+            out.push((Widget::Quit, full(4.0)));
+        }
         out
     }
 
@@ -821,6 +833,7 @@ impl Pause {
                 PauseAction::ServerLinks
             }
             Widget::Quit => PauseAction::Quit,
+            Widget::Accounts => PauseAction::Accounts,
             Widget::Statistics => {
                 self.page = Page::Statistics;
                 self.stats = None;
@@ -963,6 +976,7 @@ impl Pause {
                 Widget::PlayerReporting => {
                     self.options.tr("menu.playerReporting", "Player Reporting")
                 }
+                Widget::Accounts => "Switch Account",
                 Widget::Quit if self.singleplayer => self
                     .options
                     .tr("menu.returnToMenu", "Save and Quit to Title"),
@@ -1477,6 +1491,36 @@ mod tests {
             PauseAction::Resume
         );
         assert!(!pause.is_open());
+    }
+
+    #[test]
+    fn the_account_button_sits_above_disconnect_on_a_server() {
+        let mut options = GameOptions::default();
+        let mut pause = Pause::new(false);
+        let plain = pause.widgets(SIZE);
+        pause.set_account_button(true);
+        let shown = pause.widgets(SIZE);
+        assert_eq!(shown.len(), plain.len() + 1);
+        assert_eq!(shown[..7], plain[..7]);
+        assert_eq!(shown[7], (Widget::Accounts, plain[7].1));
+        assert_eq!(shown[8].0, Widget::Quit);
+        assert_eq!(shown[8].1.y, plain[7].1.y + ROW_STEP);
+        pause.open();
+        let at = centre(&pause, Widget::Accounts);
+        assert_eq!(
+            pause.press(MouseButton::Left, at, SIZE, &mut options),
+            PauseAction::Accounts
+        );
+        pause.set_account_button(false);
+        assert_eq!(pause.widgets(SIZE), plain);
+    }
+
+    #[test]
+    fn singleplayer_never_shows_the_account_button() {
+        let mut pause = Pause::new(true);
+        let plain = pause.widgets(SIZE);
+        pause.set_account_button(true);
+        assert_eq!(pause.widgets(SIZE), plain);
     }
 
     #[test]
