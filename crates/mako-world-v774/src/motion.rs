@@ -1935,7 +1935,7 @@ fn section_number(position: [f64; 3]) -> i64 {
     (x & 0x3F_FFFF) << 42 | (z & 0x3F_FFFF) << 20 | y & 0xF_FFFF
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Motions {
     accumulator: f64,
     shown_at: Option<f32>,

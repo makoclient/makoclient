@@ -2177,6 +2177,10 @@ impl Renderer {
             && self.ui_renderer.set_icon(&self.queue, slot, &image.rgba)
     }
 
+    pub fn entity_meshes_mut(&mut self) -> (&mut EntityMesh, &mut crate::v774::EntityMeshV774) {
+        (&mut self.entities, &mut self.entities_v774)
+    }
+
     pub fn entities_mut(&mut self) -> &mut EntityMesh {
         &mut self.entities
     }

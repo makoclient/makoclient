@@ -2,6 +2,7 @@
 //! for the shared entity pass, with vanilla-style motion smoothing, texture
 //! cell management and skin loading the way the 1.8.9 path loads skins.
 
+pub(super) mod alongside;
 pub(super) mod armour;
 mod cages;
 pub mod cosmetics;
@@ -1762,7 +1763,7 @@ pub struct EntitiesV774Client {
     fine: fine_cells::FineCells,
     pub villager_hats: villager_hats::VillagerHats,
     passive: passive::Passive,
-    pub motions: Motions,
+    pub motions: Arc<Motions>,
     /// The entity the camera sits in, which is not drawn.
     pub watched: Option<i32>,
     textures: EntityTextures,
@@ -2254,7 +2255,7 @@ impl EntitiesV774Client {
     }
 
     pub fn clear(&mut self) {
-        self.motions.clear();
+        Arc::make_mut(&mut self.motions).clear();
         self.projectiles.clear();
         self.shot_objects.clear();
         self.bobbers.clear();
@@ -2346,7 +2347,7 @@ impl EntitiesV774Client {
     pub fn status(&mut self, world: &World, id: i32, status: i8) {
         self.falling.event(world, id, status);
         self.shot_objects.event(world, id, status);
-        self.motions.status(id, status);
+        Arc::make_mut(&mut self.motions).status(id, status);
     }
 
     /// The places loyalty tridents started back since the last call, to play
@@ -2366,7 +2367,7 @@ impl EntitiesV774Client {
     }
 
     pub fn event(&mut self, id: i32, event: MotionEvent) {
-        self.motions.event(id, event);
+        Arc::make_mut(&mut self.motions).event(id, event);
     }
 
     /// A swing or a hit of the local player, for its model in third person.
@@ -2523,9 +2524,9 @@ impl EntitiesV774Client {
     ) {
         let shield = world.registries.id("minecraft:item", "minecraft:shield");
         let shield = shield.map(|id| id as i32);
-        self.motions.set_shield(shield);
+        Arc::make_mut(&mut self.motions).set_shield(shield);
         self.own.motions.set_shield(shield);
-        for motions in [&mut self.motions, &mut self.own.motions] {
+        for motions in [Arc::make_mut(&mut self.motions), &mut self.own.motions] {
             motions.set_stabs(STABS.iter().filter_map(|&(name, ticks)| {
                 Some((world.registries.id("minecraft:item", name)? as i32, ticks))
             }));
@@ -2714,7 +2715,7 @@ impl EntitiesV774Client {
 
     /// Who used an item since the last call ([`Motions::drain_used`]).
     pub fn drain_used(&mut self) -> std::vec::Drain<'_, (i32, u32)> {
-        self.motions.drain_used()
+        Arc::make_mut(&mut self.motions).drain_used()
     }
 
     pub fn drain_trim_uploads(&mut self) -> std::vec::Drain<'_, (u16, Image)> {
@@ -3228,17 +3229,13 @@ impl EntitiesV774Client {
     /// Names the network id of the `minecraft:scale` attribute (see `LocalPlayer::scale_attribute_id`).
     pub fn set_scale_attribute(&mut self, id: Option<i32>) {
         self.scale_attribute = id;
-        self.motions.set_scale_attribute(id);
+        Arc::make_mut(&mut self.motions).set_scale_attribute(id);
     }
 
     /// The value of the entity's `minecraft:scale` attribute, 1 when it has none; kept inside
     /// the attribute's range of 0.0625 to 16.
     pub fn attribute_scale(&self, entity: &mako_world_v774::Entity) -> f32 {
-        self.scale_attribute
-            .and_then(|id| entity.attributes.get(&id))
-            .map_or(1.0, |scale| {
-                mako_physics_v774::attribute_value("scale", scale) as f32
-            })
+        scale_of(self.scale_attribute, entity)
     }
 
     /// The Entity Shadows option and what the Entity Distance option gives.
@@ -3337,23 +3334,7 @@ impl EntitiesV774Client {
 
     /// How far away the real client still draws this entity.
     pub fn draw_reach(&self, world: &World, entity: &mako_world_v774::Entity, name: &str) -> f64 {
-        let scale = f64::from(self.attribute_scale(entity));
-        let mean = if mako_physics_v774::pose::is_posed_player(name) {
-            let size = mako_physics_v774::pose::remote_dimensions(entity, 1.0);
-            f64::from(size.width * 2.0 + size.height) / 3.0
-        } else if name == "minecraft:painting" {
-            let ((width, height), _) = painting(&world.registries, entity);
-            (f64::from(width + height) + 1.0 / 16.0) / 3.0
-        } else {
-            let size = entity_size(name).map_or(0.0, |s| s.width * 2.0 + s.height);
-            let grown = if baby_metadata(name, entity) {
-                mako_world_v774::sizes::baby_hitbox_scale(name)
-            } else {
-                grown_factor(name, entity)
-            };
-            f64::from(size * grown) / 3.0
-        };
-        self.draw_range.of(name, mean * scale)
+        reach_of(self.draw_range, self.scale_attribute, world, entity, name)
     }
 
     /// The levels of light the sky has lost to the night and the weather.
@@ -3425,10 +3406,10 @@ impl EntitiesV774Client {
     fn advance_motions(&mut self, dt: f32, scene: &EntityScene<'_>) {
         let entities = &scene.world.entities;
         let Some(blocks) = scene.water.as_ref() else {
-            return self.motions.advance(dt, entities);
+            return Arc::make_mut(&mut self.motions).advance(dt, entities);
         };
         let loose = &mut self.loose;
-        self.motions.advance_with(dt, entities, |entity| {
+        Arc::make_mut(&mut self.motions).advance_with(dt, entities, |entity| {
             let name = scene.world.entity_kind_name(entity.kind);
             Some(loose.place(entity, name, blocks))
         });
@@ -3588,20 +3569,23 @@ impl EntitiesV774Client {
         true
     }
 
+    #[cfg(test)]
     pub fn fill(&mut self, scene: &EntityScene<'_>, mesh: &mut EntityMeshV774) {
+        self.advance(scene);
+        self.draw(scene, mesh);
+    }
+
+    /// The half of [`Self::fill`] that moves everything on. [`Self::draw`] leaves the motions alone.
+    pub fn advance(&mut self, scene: &EntityScene<'_>) {
         let world = scene.world;
         let camera = scene.camera;
-        mesh.clear();
         self.pictures = self.pictures.wrapping_add(1);
-        mesh.hide_shadows(self.shadows_off);
         self.frame_maps.clear();
-        // Positions below are relative to the render origin (f64 maths).
-        mesh.set_origin(camera.render_origin());
         let eye = camera.eye_offset();
         let view = wide_view(camera, scene.aspect);
         self.dropped
             .look_from(view.map(|view| Onlooker { eye, view }));
-        self.motions.track_rules(&world.entities, |entity| {
+        Arc::make_mut(&mut self.motions).track_rules(&world.entities, |entity| {
             mako_world_v774::motion_rules_for(
                 world.registries.entity_type_name(entity.kind).unwrap_or(""),
                 entity,
@@ -3612,16 +3596,16 @@ impl EntitiesV774Client {
         } else {
             scene.dt
         };
-        self.motions.show_at(shown_partial());
+        Arc::make_mut(&mut self.motions).show_at(shown_partial());
         self.display_motion
             .advance(if self.frozen { 0.0 } else { dt }, &world.entities);
         self.frame_dt = dt;
-        self.motions.freeze(self.frozen, &world.entities, |entity| {
+        Arc::make_mut(&mut self.motions).freeze(self.frozen, &world.entities, |entity| {
             world.runs_frozen(entity, scene.local_id)
         });
         // At most eight ticks at a time: the motions drop what is beyond ten.
         if let Some(blocks) = scene.water.as_ref() {
-            self.motions.set_dry(&world.entities, |entity| {
+            Arc::make_mut(&mut self.motions).set_dry(&world.entities, |entity| {
                 !entity_in_water(blocks, entity.position)
             });
         }
@@ -3633,7 +3617,7 @@ impl EntitiesV774Client {
         self.advance_motions(left, scene);
         if let Some(own) = self.own.store.get(self.own.id) {
             let height = f64::from(self.own.height);
-            self.motions.seat_on_own(
+            Arc::make_mut(&mut self.motions).seat_on_own(
                 &self.own.riders,
                 own.position,
                 height,
@@ -3644,6 +3628,16 @@ impl EntitiesV774Client {
         self.pickups.advance(world, &self.motions, self.own_place);
         self.passive
             .collect_riders(world, self.own.id, &self.own.riders);
+    }
+
+    pub fn draw(&mut self, scene: &EntityScene<'_>, mesh: &mut EntityMeshV774) {
+        let world = scene.world;
+        let camera = scene.camera;
+        let eye = camera.eye_offset();
+        mesh.clear();
+        mesh.hide_shadows(self.shadows_off);
+        // Positions below are relative to the render origin (f64 maths).
+        mesh.set_origin(camera.render_origin());
         if self.own.active {
             self.draw_own(scene, mesh);
         }
@@ -5300,6 +5294,40 @@ impl EntitiesV774Client {
         }
         mesh.toggle_worn();
     }
+}
+
+fn scale_of(attribute: Option<i32>, entity: &mako_world_v774::Entity) -> f32 {
+    attribute
+        .and_then(|id| entity.attributes.get(&id))
+        .map_or(1.0, |scale| {
+            mako_physics_v774::attribute_value("scale", scale) as f32
+        })
+}
+
+fn reach_of(
+    range: DrawRange,
+    attribute: Option<i32>,
+    world: &World,
+    entity: &mako_world_v774::Entity,
+    name: &str,
+) -> f64 {
+    let scale = f64::from(scale_of(attribute, entity));
+    let mean = if mako_physics_v774::pose::is_posed_player(name) {
+        let size = mako_physics_v774::pose::remote_dimensions(entity, 1.0);
+        f64::from(size.width * 2.0 + size.height) / 3.0
+    } else if name == "minecraft:painting" {
+        let ((width, height), _) = painting(&world.registries, entity);
+        (f64::from(width + height) + 1.0 / 16.0) / 3.0
+    } else {
+        let size = entity_size(name).map_or(0.0, |s| s.width * 2.0 + s.height);
+        let grown = if baby_metadata(name, entity) {
+            mako_world_v774::sizes::baby_hitbox_scale(name)
+        } else {
+            grown_factor(name, entity)
+        };
+        f64::from(size * grown) / 3.0
+    };
+    range.of(name, mean * scale)
 }
 
 fn draws_nothing(
@@ -7181,12 +7209,12 @@ mod tests {
         let mut client = EntitiesV774Client::default();
         for tick in 1..=6 {
             store.place(1, [0.2 * f64::from(tick), 0.0, 0.0], 0.0);
-            client.motions.track_rules(&store, |_| {
+            Arc::make_mut(&mut client.motions).track_rules(&store, |_| {
                 mako_world_v774::motion_rules("minecraft:player")
             });
-            client.motions.advance(0.05, &store);
+            Arc::make_mut(&mut client.motions).advance(0.05, &store);
         }
-        client.motions.advance(0.0125, &store);
+        Arc::make_mut(&mut client.motions).advance(0.0125, &store);
         let entity = store.get(1).unwrap();
         let (server, shown) = (
             entity.position[0],
@@ -7194,7 +7222,7 @@ mod tests {
         );
         assert_eq!(shown, client.motions.sample(1).unwrap().position[0]);
         assert!(server - shown > 0.2, "{server} {shown}");
-        client.motions.advance(0.0125, &store);
+        Arc::make_mut(&mut client.motions).advance(0.0125, &store);
         assert!(client.stance("minecraft:player", entity).feet[0] > shown);
         assert_eq!(
             client.stance("minecraft:interaction", entity).feet[0],
@@ -7204,7 +7232,7 @@ mod tests {
         // A boat has no head: its arrow goes with its own yaw (`vehicles`, `others`).
         for _ in 0..8 {
             store.place(1, [1.2, 0.0, 0.0], 90.0);
-            client.motions.advance(0.05, &store);
+            Arc::make_mut(&mut client.motions).advance(0.05, &store);
         }
         let entity = store.get(1).unwrap();
         for kind in ["minecraft:oak_boat", "minecraft:interaction"] {

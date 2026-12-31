@@ -29,6 +29,7 @@ mako-render.workspace = true
 mako-sysmem.workspace = true
 mako-world.workspace = true
 mako-world-v774.workspace = true
+rayon.workspace = true
 pollster.workspace = true
 rustc-hash.workspace = true
 serde_json.workspace = true

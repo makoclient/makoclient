@@ -465,7 +465,7 @@ mod tests {
             entity.metadata.insert(9, EntityDataValue::Float(0.0));
             // One call plays ten ticks at most, and the fall takes thirteen.
             for _ in 0..2 {
-                client.motions.advance(0.5, &world.entities);
+                std::sync::Arc::make_mut(&mut client.motions).advance(0.5, &world.entities);
             }
             let mut lying = drawn_by(&mut client, &world, false);
             standing.toggle_worn();

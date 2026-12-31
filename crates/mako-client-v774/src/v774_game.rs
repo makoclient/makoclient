@@ -1289,6 +1289,7 @@ pub struct Game {
     sign_text: SignTexts,
     displays: Displays,
     world_letters: WorldLetters,
+    label_frame: entities::alongside::LabelFrame,
     text_objects: TextObjects,
     banners: banners::Banners,
     head_icons: entities::head_icons::HeadIcons,
@@ -1738,6 +1739,7 @@ impl Game {
             sign_text: SignTexts::default(),
             displays: Displays::default(),
             world_letters: WorldLetters::default(),
+            label_frame: Default::default(),
             text_objects: TextObjects::default(),
             banners: banners::Banners::default(),
             head_icons: Default::default(),
@@ -7679,7 +7681,126 @@ impl Game {
                 left,
                 swing: self.hand.swing_progress(left != left_handed),
             });
-            self.entities.fill(&scene, gfx.renderer.entities_v774_mut());
+            self.entities.advance(&scene);
+            self.near.find(
+                &self.world,
+                &self.assets.block_kinds,
+                eye.to_array(),
+                self.view_cam.eye().to_array(),
+            );
+            self.text_objects.update(
+                &self.assets.fonts.1,
+                &self.assets.files,
+                &mut self.head_icons,
+                &self.world.players,
+            );
+            self.world_letters.begin_frame();
+            let hat_rise = self
+                .net
+                .as_ref()
+                .filter(|_| !self.hud_hidden && self.worlds.is_none())
+                .map_or(0.0, |net| self.entities.own_hat_rise(&self.world, net.uuid));
+            let view = self.entities.label_view(
+                &self.world,
+                &mut self.label_frame,
+                self.mod_hud.mods.active(mako_mods::TNT_COUNTDOWN),
+            );
+            let lighting = gfx.renderer.world().lighting();
+            let (label_mesh, model_mesh) = gfx.renderer.entity_meshes_mut();
+            let split = self.worlds.is_none()
+                && entities::alongside::worth_splitting(self.world.entities.len());
+            let models = &mut self.entities;
+            let labelling = entities::alongside::run(
+                split,
+                || models.draw(&scene, model_mesh),
+                || {
+                    let started = Instant::now();
+                    if self.hud_hidden || self.worlds.is_some() {
+                        label_mesh.clear();
+                    } else {
+                        let tags = TagScene {
+                            world: &self.world,
+                            motions: &view.motions,
+                            camera: &self.view_cam,
+                            fov_y: self.view_cam.fov_y.max(
+                                self.mod_hud
+                                    .mods
+                                    .visual
+                                    .custom_fov
+                                    .unwrap_or(self.options.fov)
+                                    .to_radians(),
+                            ),
+                            aspect: view_width as f32 / (view_height.max(1) as f32),
+                            local_id: self.local.entity_id(),
+                            local_name: &self.player.name,
+                            lang: self.chat.lang(),
+                            style: self.tag_style,
+                            scale_attribute: self.local.scale_attribute_id(),
+                            reach: &|entity, name| view.draw_reach(&self.world, entity, name),
+                            lighting,
+                            badge: &|uuid| {
+                                let own = self.net.as_ref().is_some_and(|net| net.uuid == uuid);
+                                view.badge(uuid, own)
+                            },
+                            own: self
+                                .net
+                                .as_ref()
+                                .filter(|_| {
+                                    own_tag
+                                        && self.options.own_name_tag
+                                        && self.mod_hud.mods.cosmetics_allowed()
+                                })
+                                .map(|net| OwnTag {
+                                    uuid: net.uuid,
+                                    feet: self.local.feet(),
+                                    height: self.local.height(),
+                                    sneaking: self.local.crouching(),
+                                    hat_rise,
+                                }),
+                            player_health: mob_or_player_health(&self.mod_hud.mods, "players"),
+                            mob_health: mob_or_player_health(&self.mod_hud.mods, "mobs"),
+                        };
+                        self.server_hud
+                            .tags
+                            .fill(&tags, &mut self.world_letters, label_mesh);
+                        self.server_hud.tags.label_fuses(
+                            label_mesh,
+                            &self.view_cam,
+                            view.fuses.iter().copied(),
+                        );
+                    }
+                    if self.worlds.is_none() {
+                        let signs = SignScene {
+                            world: &self.world,
+                            registry: &self.assets.registry,
+                            near: &self.near,
+                            camera: &self.view_cam,
+                            lang: self.chat.lang(),
+                        };
+                        self.sign_text
+                            .fill(&signs, &mut self.world_letters, label_mesh);
+                        let displays = DisplayScene {
+                            world: &self.world,
+                            motions: &view.motions,
+                            camera: &self.view_cam,
+                            aspect: view_width as f32 / (view_height.max(1) as f32),
+                            lang: self.chat.lang(),
+                            dt: world_dt,
+                            draw_range,
+                            light: &|sky, block| lighting.light(sky, block),
+                        };
+                        self.displays
+                            .fill(&displays, &mut self.world_letters, label_mesh);
+                    }
+                    started.elapsed()
+                },
+            );
+            drop(view);
+            if self.worlds.is_none() {
+                for (cell, picture) in self.world_letters.take_fresh() {
+                    gfx.renderer.set_letter(cell, &picture);
+                }
+            }
             if let Some((view, sample)) = doll {
                 let look = mako_render::player_model::InventoryLook::new(view.look.0, view.look.1);
                 if sample {
@@ -7824,12 +7945,6 @@ impl Game {
                     &mut |path| files.packed(|jar| jar.read(path).ok()),
                 );
             }
-            self.near.find(
-                &self.world,
-                &self.assets.block_kinds,
-                eye.to_array(),
-                self.view_cam.eye().to_array(),
-            );
             let lighting = gfx.renderer.world().lighting();
             gfx.renderer.entities_v774_mut().set_lighting(lighting);
             self.entities.draw_laid(
@@ -7934,110 +8049,9 @@ impl Game {
                 }
             }
             let drawing = lap.lap();
-            self.record.add(ENTITIES, drawing);
-            built += drawing;
-            self.text_objects.update(
-                &self.assets.fonts.1,
-                &self.assets.files,
-                &mut self.head_icons,
-                &self.world.players,
-            );
-            self.world_letters.begin_frame();
-            if self.hud_hidden || self.worlds.is_some() {
-                gfx.renderer.entities_mut().clear();
-            } else {
-                let hat_rise = self
-                    .net
-                    .as_ref()
-                    .map_or(0.0, |net| self.entities.own_hat_rise(&self.world, net.uuid));
-                let tags = TagScene {
-                    world: &self.world,
-                    motions: &self.entities.motions,
-                    camera: &self.view_cam,
-                    fov_y: self.view_cam.fov_y.max(
-                        self.mod_hud
-                            .mods
-                            .visual
-                            .custom_fov
-                            .unwrap_or(self.options.fov)
-                            .to_radians(),
-                    ),
-                    aspect: view_width as f32 / (view_height.max(1) as f32),
-                    local_id: self.local.entity_id(),
-                    local_name: &self.player.name,
-                    lang: self.chat.lang(),
-                    style: self.tag_style,
-                    scale_attribute: self.local.scale_attribute_id(),
-                    reach: &|entity, name| self.entities.draw_reach(&self.world, entity, name),
-                    lighting: gfx.renderer.world().lighting(),
-                    badge: &|uuid| {
-                        let own = self.net.as_ref().is_some_and(|net| net.uuid == uuid);
-                        self.entities.cosmetics.badge(uuid, own)
-                    },
-                    own: self
-                        .net
-                        .as_ref()
-                        .filter(|_| {
-                            own_tag
-                                && self.options.own_name_tag
-                                && self.mod_hud.mods.cosmetics_allowed()
-                        })
-                        .map(|net| OwnTag {
-                            uuid: net.uuid,
-                            feet: self.local.feet(),
-                            height: self.local.height(),
-                            sneaking: self.local.crouching(),
-                            hat_rise,
-                        }),
-                    player_health: mob_or_player_health(&self.mod_hud.mods, "players"),
-                    mob_health: mob_or_player_health(&self.mod_hud.mods, "mobs"),
-                };
-                self.server_hud.tags.fill(
-                    &tags,
-                    &mut self.world_letters,
-                    gfx.renderer.entities_mut(),
-                );
-                if self.mod_hud.mods.active(mako_mods::TNT_COUNTDOWN) {
-                    self.server_hud.tags.label_fuses(
-                        gfx.renderer.entities_mut(),
-                        &self.view_cam,
-                        self.entities.fuses(&self.world),
-                    );
-                }
-            }
-            if self.worlds.is_none() {
-                let signs = SignScene {
-                    world: &self.world,
-                    registry: &self.assets.registry,
-                    near: &self.near,
-                    camera: &self.view_cam,
-                    lang: self.chat.lang(),
-                };
-                self.sign_text
-                    .fill(&signs, &mut self.world_letters, gfx.renderer.entities_mut());
-                let lighting = gfx.renderer.world().lighting();
-                let displays = DisplayScene {
-                    world: &self.world,
-                    motions: &self.entities.motions,
-                    camera: &self.view_cam,
-                    aspect: view_width as f32 / (view_height.max(1) as f32),
-                    lang: self.chat.lang(),
-                    dt: world_dt,
-                    draw_range,
-                    light: &|sky, block| lighting.light(sky, block),
-                };
-                self.displays.fill(
-                    &displays,
-                    &mut self.world_letters,
-                    gfx.renderer.entities_mut(),
-                );
-                for (cell, picture) in self.world_letters.take_fresh() {
-                    gfx.renderer.set_letter(cell, &picture);
-                }
-            }
-            let labelling = lap.lap();
+            self.record.add(ENTITIES, drawing.saturating_sub(labelling));
             self.record.add(LABELS, labelling);
-            built += labelling;
+            built += drawing;
             let mut input = HudInput::from_player(&self.local, self.grabbed, self.freecam);
             input.attack_indicator =
                 AttackIndicator::from_option(self.options.modern.int(Setting::AttackIndicator));
