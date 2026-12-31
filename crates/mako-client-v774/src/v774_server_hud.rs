@@ -1805,8 +1805,8 @@ impl NameTags {
             };
             let key = TagKey::Player {
                 uuid: entity.uuid,
-                board: board.generation(),
-                players: world.players.generation(),
+                board: board.tag_generation(),
+                players: world.players.name_generation(),
             };
             let fresh = self.tags.get(&entity.id).is_some_and(|t| t.key == key);
             if !fresh {
@@ -1826,7 +1826,7 @@ impl NameTags {
             let Some(custom) = visible_custom_name(entity) else {
                 return false;
             };
-            let board_generation = board.generation();
+            let board_generation = board.tag_generation();
             let described = Description::of(kind, entity);
             let fresh = self.tags.get(&entity.id).is_some_and(|t| {
                 matches!(&t.key, TagKey::Named { board: b, name, below }
@@ -2115,8 +2115,8 @@ impl NameTags {
         let world = scene.world;
         let key = TagKey::Player {
             uuid: own.uuid,
-            board: world.ui.scoreboard.generation(),
-            players: world.players.generation(),
+            board: world.ui.scoreboard.tag_generation(),
+            players: world.players.name_generation(),
         };
         if self.own.as_ref().is_none_or(|(cached, ..)| *cached != key) {
             let name = team_name(&world.ui.scoreboard, scene.local_name, scene.lang);

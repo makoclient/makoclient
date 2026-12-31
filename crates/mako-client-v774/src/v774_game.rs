@@ -7724,19 +7724,22 @@ impl Game {
                 let scale = self.local.scale_attribute_id();
                 let own_id = self.local.entity_id();
                 let others = self.world.entities.iter().filter_map(|entity| {
-                    let kind = self.world.entity_name(entity.id)?;
-                    let drawn = entity.id != own_id && self.entities.watched != Some(entity.id);
+                    if entity.id == own_id || self.entities.watched == Some(entity.id) {
+                        return None;
+                    }
+                    let kind = self.world.entity_kind_name(entity.kind)?;
                     let hanging = Hanging::of(kind, &self.world.registries, entity);
                     let mut pose = self.entities.stance(kind, entity);
                     if let Some(hanging) = hanging {
                         pose.feet = hanging.place;
                     }
-                    let near = self.entities.in_reach(&scene, entity, kind, pose.feet);
+                    if !self.entities.in_reach(&scene, entity, kind, pose.feet) {
+                        return None;
+                    }
                     let info = self.world.players.get(entity.uuid);
                     let spectator = info.is_some_and(|info| info.game_mode == 3);
                     let watcher = self.local.game_mode() == 3;
-                    let seen = near && (!spectator || watcher);
-                    (drawn && seen).then_some(v774_debug_world::Boxed {
+                    (!spectator || watcher).then_some(v774_debug_world::Boxed {
                         kind,
                         entity,
                         pose,
