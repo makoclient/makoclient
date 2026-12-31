@@ -42,7 +42,8 @@ const STAT_VISIBLE: u32 = 0u;
 const STAT_OCCLUDED: u32 = 1u;
 const STAT_DRAWS: u32 = 2u;
 const STAT_QUADS: u32 = 3u;
-const FIRST_COUNT: u32 = 4u;
+const STAT_HIDDEN_QUADS: u32 = 4u;
+const FIRST_COUNT: u32 = 5u;
 const MARGIN: f32 = 1e-3;
 const GROUP: u32 = 256u;
 const NO_PAGE: u32 = 0xFFFFFFFFu;
@@ -165,6 +166,16 @@ fn quads_of(slot: u32, kind: u32, face: u32) -> u32 {
     return (records[slot].faces[face] >> (16u * kind)) & 0xFFFFu;
 }
 
+fn shown_quads(slot: u32, kind: u32, mask: u32) -> u32 {
+    var quads = 0u;
+    for (var face = 0u; face < 7u; face++) {
+        if shown_at(kind, mask, face) {
+            quads += quads_of(slot, kind, face);
+        }
+    }
+    return quads;
+}
+
 fn runs(slot: u32, kind: u32, mask: u32) -> u32 {
     var count = 0u;
     var open = false;
@@ -250,6 +261,9 @@ fn test(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index
                     seen = false;
                     if (params.hiz.w & 2u) != 0u {
                         atomicAdd(&counts[STAT_OCCLUDED], 1u);
+                        let mask = masks(slot);
+                        let hidden = shown_quads(slot, 0u, mask.x) + shown_quads(slot, 1u, mask.y);
+                        atomicAdd(&counts[STAT_HIDDEN_QUADS], hidden);
                     }
                 }
                 draw = seen && visible[slot] == 0u;

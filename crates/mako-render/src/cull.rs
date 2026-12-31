@@ -18,7 +18,7 @@ const ENTRY_BYTES: u64 = 16;
 const ORDER_BYTES: u64 = 4;
 /// Fewer listed sections than this are sorted without waking other threads.
 const SORT_TOGETHER: usize = 1 << 12;
-const STAT_WORDS: u64 = 4;
+const STAT_WORDS: u64 = 5;
 const GROUP: u32 = 256;
 const PAGE_GROUP: u32 = 64;
 const RUN: u32 = 32;
@@ -41,8 +41,7 @@ const HIZ_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
 const HIZ_MAX_LEVELS: usize = 16;
 const SINGLE: usize = 2;
 const PROBE_EVERY: Duration = Duration::from_secs(1);
-const OCCLUDED_SHARE: u32 = 8;
-const MIN_OCCLUDED: u32 = 256;
+const MIN_HIDDEN_QUADS: u32 = 750_000;
 
 /// The level sizes of the depth pyramid. Level 0 has half the depth buffer's size and is only worked
 /// out on the way to level 1: hardly any section is so small on the screen that it would be tested
@@ -100,36 +99,39 @@ pub struct CullStats {
     pub occluded: u32,
     pub draws: u32,
     pub quads: u32,
+    pub hidden_quads: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OcclusionGate {
     on: bool,
-    off_since: Instant,
+    probe_at: Instant,
 }
 
 impl OcclusionGate {
     fn new(now: Instant) -> Self {
         Self {
             on: true,
-            off_since: now,
+            probe_at: now,
         }
     }
 
+    /// Whether this frame tests for occlusion. While that does not pay off, one frame at a time
+    /// still does, to measure whether it would now.
     fn wanted(&mut self, now: Instant) -> bool {
-        if !self.on && now.duration_since(self.off_since) >= PROBE_EVERY {
-            self.on = true;
+        if self.on {
+            return true;
         }
-        self.on
+        let probe = now >= self.probe_at;
+        if probe {
+            self.probe_at = now + PROBE_EVERY;
+        }
+        probe
     }
 
     fn measured(&mut self, stats: CullStats, now: Instant) {
-        let tested = stats.visible.saturating_add(stats.occluded);
-        if stats.occluded < MIN_OCCLUDED || stats.occluded.saturating_mul(OCCLUDED_SHARE) <= tested
-        {
-            self.on = false;
-            self.off_since = now;
-        }
+        self.on = stats.hidden_quads >= MIN_HIDDEN_QUADS;
+        self.probe_at = now + PROBE_EVERY;
     }
 }
 
@@ -221,6 +223,7 @@ pub struct GpuCull {
     occlusion: bool,
     gate: OcclusionGate,
     frame: u64,
+    want_stats: bool,
     stat_slots: Vec<StatSlot>,
     stats: CullStats,
     changes: AtomicU64,
@@ -479,6 +482,7 @@ impl GpuCull {
             occlusion: true,
             gate: OcclusionGate::new(Instant::now()),
             frame: 0,
+            want_stats: false,
             stat_slots,
             stats: CullStats::default(),
             changes: AtomicU64::new(0),
@@ -1009,7 +1013,8 @@ impl GpuCull {
             }));
         }
         let chunk = |v: f32| (v / 16.0).floor() as i32;
-        let want_stats = (self.frame + 1).is_multiple_of(STATS_EVERY);
+        let probe = self.occlusion && !self.gate.on;
+        self.want_stats = probe || (self.frame + 1).is_multiple_of(STATS_EVERY);
         let base_flags = u32::from(self.occlusion);
         let mut params = Params {
             view_proj: view_proj.to_cols_array_2d(),
@@ -1026,7 +1031,7 @@ impl GpuCull {
                 hiz.size.0,
                 hiz.size.1,
                 hiz.levels,
-                base_flags | (u32::from(want_stats) << 1),
+                base_flags | (u32::from(self.want_stats) << 1),
             ],
             pages: [
                 pages,
@@ -1133,7 +1138,7 @@ impl GpuCull {
     fn finish(&mut self, encoder: &mut wgpu::CommandEncoder) -> Option<Readback> {
         self.culled = self.pending.take();
         self.frame += 1;
-        if !self.frame.is_multiple_of(STATS_EVERY) {
+        if !self.want_stats {
             return None;
         }
         let occlusion = self.occlusion;
@@ -1164,6 +1169,7 @@ impl GpuCull {
                     occluded: words[1],
                     draws: words[2],
                     quads: words[3],
+                    hidden_quads: words[4],
                 };
                 if slot.occlusion {
                     self.gate.measured(self.stats, Instant::now());
@@ -1208,61 +1214,52 @@ impl GpuCull {
 mod tests {
     use super::*;
 
-    fn sample(visible: u32, occluded: u32) -> CullStats {
+    fn hides(occluded: u32, hidden_quads: u32) -> CullStats {
         CullStats {
-            visible,
             occluded,
+            hidden_quads,
             ..Default::default()
         }
     }
 
     #[test]
-    fn occlusion_stays_on_while_it_hides_enough() {
+    fn occlusion_stays_on_while_it_saves_enough_drawing() {
         let start = Instant::now();
         let mut gate = OcclusionGate::new(start);
         assert!(gate.wanted(start));
-        gate.measured(sample(600, 400), start);
-        assert!(gate.wanted(start + Duration::from_millis(10)));
-        gate.measured(sample(1700, MIN_OCCLUDED), start);
-        assert!(gate.wanted(start + Duration::from_millis(20)));
+        gate.measured(hides(900, MIN_HIDDEN_QUADS), start);
+        assert!(gate.wanted(start));
+        assert!(gate.wanted(start + Duration::from_millis(1)));
     }
 
     #[test]
-    fn occlusion_turns_off_when_it_hides_few_sections_of_a_small_world() {
+    fn occlusion_turns_off_when_the_hidden_sections_hold_little_drawing() {
         let start = Instant::now();
         let mut gate = OcclusionGate::new(start);
-        gate.measured(sample(100, MIN_OCCLUDED - 1), start);
-        assert!(!gate.wanted(start));
-    }
-
-    #[test]
-    fn occlusion_turns_off_when_it_hides_almost_nothing() {
-        let start = Instant::now();
-        let mut gate = OcclusionGate::new(start);
-        gate.measured(sample(280, 3), start);
+        gate.measured(hides(5000, MIN_HIDDEN_QUADS - 1), start);
         assert!(!gate.wanted(start));
         assert!(!gate.wanted(start + PROBE_EVERY / 2));
-        let mut empty = OcclusionGate::new(start);
-        empty.measured(sample(0, 0), start);
-        assert!(!empty.wanted(start));
-        let mut edge = OcclusionGate::new(start);
-        edge.measured(sample(7 * MIN_OCCLUDED, MIN_OCCLUDED), start);
-        assert!(!edge.wanted(start));
     }
 
     #[test]
-    fn occlusion_is_probed_again_after_a_while() {
+    fn occlusion_that_does_not_pay_off_is_probed_one_frame_at_a_time() {
         let start = Instant::now();
         let mut gate = OcclusionGate::new(start);
-        gate.measured(sample(280, 3), start);
+        gate.measured(hides(3, 100), start);
         let probe = start + PROBE_EVERY;
         assert!(gate.wanted(probe));
-        assert!(gate.wanted(probe));
-        gate.measured(sample(300, 500), probe);
-        assert!(gate.wanted(probe + PROBE_EVERY * 5));
-        gate.measured(sample(300, 2), probe + PROBE_EVERY * 5);
-        assert!(!gate.wanted(probe + PROBE_EVERY * 5));
-        assert!(gate.wanted(probe + PROBE_EVERY * 6));
+        assert!(!gate.wanted(probe));
+        assert!(!gate.wanted(probe + PROBE_EVERY / 2));
+        assert!(gate.wanted(probe + PROBE_EVERY));
+        gate.measured(hides(3000, 2 * MIN_HIDDEN_QUADS), probe + PROBE_EVERY);
+        assert!(gate.wanted(probe + PROBE_EVERY));
+        assert!(gate.wanted(probe + PROBE_EVERY));
+    }
+
+    #[test]
+    fn the_cull_shader_keeps_the_draw_counts_after_the_stat_words() {
+        let shader = include_str!("cull.wgsl");
+        assert!(shader.contains(&format!("const FIRST_COUNT: u32 = {STAT_WORDS}u;")));
     }
 
     #[test]
