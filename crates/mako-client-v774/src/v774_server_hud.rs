@@ -2722,7 +2722,7 @@ mod tests {
                 &TagScene {
                     world,
                     motions: &Motions::default(),
-                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), 0.0, 0.0),
+                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), std::f32::consts::PI, 0.0),
                     local_id: -1,
                     local_name: "Me",
                     lang: &lang(),
