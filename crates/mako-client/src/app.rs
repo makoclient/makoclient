@@ -3087,7 +3087,9 @@ impl App {
 
     fn enter_world(&mut self, folder: &str) {
         #[cfg(feature = "dev")]
-        self.player_name = self.options.name.clone();
+        {
+            self.player_name = self.options.name.clone();
+        }
         self.enter_world_in(&Saves::new(singleplayer_dir()), folder);
     }
 
@@ -3482,7 +3484,9 @@ impl App {
         self.reset_world();
         self.in_game = false;
         #[cfg(feature = "dev")]
-        self.player_name = self.options.name.clone();
+        {
+            self.player_name = self.options.name.clone();
+        }
         self.peakstone.world_left();
         self.peakstone.save();
         self.mod_menu.close();
