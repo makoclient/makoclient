@@ -16,6 +16,7 @@ pub struct Target {
     pub view_distance: Option<u8>,
     pub client_settings: Option<ClientSettingsConfig>,
     pub record_packets: bool,
+    pub settings_owner: Option<(Option<String>, String)>,
 }
 
 impl Target {
@@ -31,6 +32,7 @@ impl Target {
             view_distance: None,
             client_settings: None,
             record_packets: false,
+            settings_owner: None,
         })
     }
 

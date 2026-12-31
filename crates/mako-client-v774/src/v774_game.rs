@@ -509,6 +509,7 @@ pub const TRANSFER_FAILED: &str = "transfer failed: ";
 pub enum Exit {
     /// Back to the title screen, with the disconnect reason to show.
     Menu(Option<String>),
+    Accounts,
     Quit,
 }
 
@@ -1536,11 +1537,15 @@ impl Game {
         });
         // The Tab List, Scoreboard, Boss Bar and Nametag mods restyle the server
         // HUD only when the player turned them on; the defaults are vanilla.
+        let (owner_uuid, owner_name) = match &player.settings_owner {
+            Some((uuid, name)) => (uuid.as_deref(), name.as_str()),
+            None => (
+                player.session.as_ref().map(|session| session.uuid.as_str()),
+                player.name.as_str(),
+            ),
+        };
         #[cfg_attr(not(feature = "dev"), allow(unused_mut))]
-        let mut mods = safe_mode::mods(crate::mods::mods_path(
-            player.session.as_ref().map(|session| session.uuid.as_str()),
-            &player.name,
-        ));
+        let mut mods = safe_mode::mods(crate::mods::mods_path(owner_uuid, owner_name));
         // The screenshot harness turns mods on by id, and moves them with `id:x:y`
         // (`MAKO_SHOT_MODS=armor_status,boss_bar:0:0.5`).
         #[cfg(feature = "dev")]
@@ -11742,6 +11747,10 @@ impl Game {
         self.record.set_on(on);
     }
 
+    pub fn set_account_button(&mut self, shown: bool) {
+        self.pause.set_account_button(shown);
+    }
+
     pub fn take_stages(&mut self) -> Option<[Duration; RECORD_STAGES]> {
         self.record.take()
     }
@@ -12653,6 +12662,7 @@ impl Game {
             }
             PauseAction::Quit if self.singleplayer && !self.shell => self.leave_world(),
             PauseAction::Quit => self.finish(event_loop, Exit::Menu(None)),
+            PauseAction::Accounts => self.finish(event_loop, Exit::Accounts),
             PauseAction::Options { save } => self.apply_options(save),
             PauseAction::Difficulty(level) => {
                 self.outgoing.push(Outgoing::Difficulty(
