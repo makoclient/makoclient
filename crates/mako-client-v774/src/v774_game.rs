@@ -7954,6 +7954,15 @@ impl Game {
                     world: &self.world,
                     motions: &self.entities.motions,
                     camera: &self.view_cam,
+                    fov_y: self.view_cam.fov_y.max(
+                        self.mod_hud
+                            .mods
+                            .visual
+                            .custom_fov
+                            .unwrap_or(self.options.fov)
+                            .to_radians(),
+                    ),
+                    aspect: view_width as f32 / (view_height.max(1) as f32),
                     local_id: self.local.entity_id(),
                     local_name: &self.player.name,
                     lang: self.chat.lang(),

@@ -2200,6 +2200,21 @@ impl EntityMesh {
         );
     }
 
+    /// Whether this mesh keeps its labels as records, which a [`LabelStamp`] needs.
+    pub fn takes_stamps(&self) -> bool {
+        self.labels.records()
+    }
+
+    /// Adds a recorded label around `anchor`, facing along `axes`. `false` if it has to be drawn
+    /// again instead.
+    pub fn stamp_label(&mut self, stamp: &LabelStamp, anchor: Vec3, axes: (Vec3, Vec3)) -> bool {
+        if !self.takes_stamps() || !anchor.is_finite() {
+            return false;
+        }
+        self.labels.place(&stamp.quads, anchor, axes);
+        true
+    }
+
     pub fn label_styled(
         &mut self,
         anchor: Vec3,
@@ -2691,6 +2706,27 @@ const WORLD_OUTLINE: [(f32, f32); 8] = [
     (0.0, 1.0),
     (1.0, 1.0),
 ];
+
+/// A label laid out once, to be placed in later frames without laying it out again.
+#[derive(Debug, Default)]
+pub struct LabelStamp {
+    quads: LabelQuads,
+}
+
+impl LabelStamp {
+    /// Keeps what `draw` puts on `scratch`, a mesh that takes stamps, for a label at the anchor and
+    /// along the axes it is given. `false` if some of it cannot be kept.
+    pub fn record(
+        &mut self,
+        scratch: &mut EntityMesh,
+        draw: impl FnOnce(&mut EntityMesh, Vec3, (Vec3, Vec3)),
+    ) -> bool {
+        scratch.clear();
+        draw(scratch, Vec3::ZERO, (Vec3::X, Vec3::Y));
+        self.quads.copy_from(&scratch.labels);
+        scratch.takes_stamps() && scratch.batches.iter().all(Batch::is_empty)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LabelStyle {
@@ -6760,5 +6796,44 @@ mod tests {
             0
         );
         assert!(geometry.is_empty());
+    }
+
+    #[test]
+    fn a_stamped_label_has_the_vertices_of_a_drawn_one() {
+        let axes = (Vec3::new(0.6, 0.0, -0.8), Vec3::new(0.0, 1.0, 0.0));
+        let anchor = Vec3::new(12.5, -3.25, 40.0);
+        let style = LabelStyle {
+            shadow: true,
+            scale: 2.0,
+            ..LabelStyle::default()
+        };
+        for sneaking in [false, true] {
+            let draw = |mesh: &mut EntityMesh, anchor, axes| {
+                let glyphs = [(b'a', 0.0, [1.0; 4], false), (b'b', 6.0, [0.5; 4], true)];
+                mesh.label_styled(
+                    anchor,
+                    axes,
+                    12.0,
+                    (glyphs.into_iter(), std::iter::empty()),
+                    (sneaking, false),
+                    style,
+                );
+            };
+            let mut drawn = EntityMesh::with_box_instances();
+            draw(&mut drawn, anchor, axes);
+            let mut stamp = LabelStamp::default();
+            assert!(stamp.record(&mut EntityMesh::with_box_instances(), draw));
+            let mut stamped = EntityMesh::with_box_instances();
+            assert!(stamped.stamp_label(&stamp, anchor, axes));
+            for layer in LABEL_LAYERS {
+                let [a, b] = [&drawn, &stamped].map(|mesh| mesh.flattened(layer as usize));
+                assert_eq!(a.len(), b.len());
+                for (a, b) in a.iter().zip(&b) {
+                    assert!(Vec3::from(a.pos).abs_diff_eq(Vec3::from(b.pos), 1e-4));
+                    assert_eq!((a.uv, a.color, a.extra), (b.uv, b.color, b.extra));
+                }
+            }
+        }
+        assert!(!EntityMesh::default().stamp_label(&LabelStamp::default(), anchor, axes));
     }
 }

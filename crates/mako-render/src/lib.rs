@@ -88,9 +88,9 @@ pub use daylight::{DayClock, Dimension, Lamp, Lighting, SkyState, TorchFlicker, 
 pub use entities::{
     Armour, COSMETIC_TEXTURE_SIZE, COSMETIC_TEXTURES, Cape, EntityMesh, FrameContent,
     HD_CAPE_FRONT, HD_CAPE_HEIGHT, HD_CAPE_SCALE, HD_CAPE_WIDTH, HD_CAPES, HandArm, HeadItem,
-    HealthLabel, HeldItem, LEATHER_DEFAULT, LabelInk, LabelLine, LabelPiece, LabelStyle,
-    MAP_PIXELS, MAP_SLOTS, MapCard, MapCardIcon, PlayerInstance, SKIN_SLOTS, WorldTextPlane,
-    WornModel, hd_cape_slot, skull_gui_uv_shift,
+    HealthLabel, HeldItem, LEATHER_DEFAULT, LabelInk, LabelLine, LabelPiece, LabelStamp,
+    LabelStyle, MAP_PIXELS, MAP_SLOTS, MapCard, MapCardIcon, PlayerInstance, SKIN_SLOTS,
+    WorldTextPlane, WornModel, hd_cape_slot, skull_gui_uv_shift,
 };
 pub use frustum::{Frustum, OriginFrustum};
 pub use glsl::ShaderPlayer;

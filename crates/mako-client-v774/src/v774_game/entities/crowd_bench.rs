@@ -137,7 +137,7 @@ fn measure(label: &str, crowd: Crowd) {
     let mut displays = Displays::default();
     displays.set_font(&sheet);
     let mut letters = WorldLetters::default();
-    let mut labels = EntityMesh::default();
+    let mut labels = EntityMesh::with_box_instances();
     let lang = Default::default();
     let draw_range = DrawRange::new(12, 1.0);
     entities.set_view_options(true, draw_range);
@@ -170,6 +170,8 @@ fn measure(label: &str, crowd: Crowd) {
                 world: &world,
                 motions: &entities.motions,
                 camera: &camera,
+                fov_y: camera.fov_y,
+                aspect: 16.0 / 9.0,
                 local_id: -1,
                 local_name: "viewer",
                 lang: &lang,

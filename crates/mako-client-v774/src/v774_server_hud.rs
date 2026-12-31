@@ -24,7 +24,7 @@ use mako_render::entities::{NAME_TAG_SCALE, label_lift};
 use mako_render::hearts::HeartColor;
 use mako_render::v774::letters::WorldLetter;
 use mako_render::{
-    Camera, Color, EntityMesh, LabelLine, LabelStyle, TextStyle, Ui, Weight, rgb, rgba,
+    Camera, Color, EntityMesh, LabelLine, LabelStamp, LabelStyle, TextStyle, Ui, Weight, rgb, rgba,
 };
 use mako_world::SkinModel;
 use mako_world_v774::sizes::{baby_hitbox_scale, baby_metadata_index, entity_size, is_living};
@@ -1550,9 +1550,54 @@ impl<'a> Description<&'a Nbt> {
 #[derive(Debug)]
 struct Tag {
     key: TagKey,
-    name: Row,
-    below: Option<Row>,
+    name: Placed,
+    below: Option<Placed>,
     seen: u64,
+}
+
+/// A row and, once it has been drawn, its quads with the looks they were made for.
+#[derive(Debug)]
+struct Placed {
+    row: Row,
+    looks: Option<(bool, Badge, LabelStyle)>,
+    stamp: LabelStamp,
+}
+
+impl From<Row> for Placed {
+    fn from(row: Row) -> Self {
+        Self {
+            row,
+            looks: None,
+            stamp: LabelStamp::default(),
+        }
+    }
+}
+
+impl Placed {
+    /// Draws the row, laying its quads out only when it looks different from the last time.
+    fn draw(
+        &mut self,
+        (mesh, scratch): (&mut EntityMesh, &mut EntityMesh),
+        anchor: Vec3,
+        axes: (Vec3, Vec3),
+        marks: (bool, Badge),
+        style: LabelStyle,
+    ) {
+        if mesh.takes_stamps() {
+            let looks = (marks.0, marks.1, style);
+            if self.looks != Some(looks) {
+                let row = &self.row;
+                let kept = self.stamp.record(scratch, |scratch, anchor, axes| {
+                    draw_row(scratch, anchor, axes, row, marks, style);
+                });
+                self.looks = kept.then_some(looks);
+            }
+            if self.looks.is_some() && mesh.stamp_label(&self.stamp, anchor, axes) {
+                return;
+            }
+        }
+        draw_row(mesh, anchor, axes, &self.row, marks, style);
+    }
 }
 
 fn visible_custom_name(entity: &Entity) -> Option<&Nbt> {
@@ -1564,13 +1609,6 @@ fn visible_custom_name(entity: &Entity) -> Option<&Nbt> {
         Some(EntityDataValue::OptionalComponent(Some(name))) if visible => Some(name),
         _ => None,
     }
-}
-
-/// Whether a label at `from_eye` is surely off screen. A label faces the camera, so all of it is as
-/// deep as its anchor; the margins leave room for a view that bobbing or damage tilts.
-fn behind_camera(from_eye: Vec3, forward: Vec3) -> bool {
-    let depth = from_eye.dot(forward);
-    depth < -1.0 && depth * depth > 0.25 * from_eye.length_squared()
 }
 
 fn meta_byte(entity: &Entity, index: u8) -> i8 {
@@ -1645,6 +1683,9 @@ pub struct TagScene<'a> {
     pub world: &'a World,
     pub motions: &'a Motions,
     pub camera: &'a Camera,
+    /// The widest vertical field of view the frame may be drawn with, in radians.
+    pub fov_y: f32,
+    pub aspect: f32,
     pub local_id: i32,
     pub local_name: &'a str,
     pub lang: &'a Lang,
@@ -1727,6 +1768,33 @@ fn name_glow(block: u8, sneaking: bool) -> u8 {
     if sneaking { block } else { block.max(2) }
 }
 
+/// How far outside the corners of the screen a label is still built, in radians: for a view that
+/// damage or nausea moves, and a field of view that changes after the tags are made.
+const VIEW_SLACK: f32 = 0.25;
+
+/// A cone around everything the camera can see.
+#[derive(Debug, Clone, Copy)]
+struct ViewCone {
+    forward: Vec3,
+    sin: f32,
+    cos: f32,
+}
+
+impl ViewCone {
+    fn new(forward: Vec3, fov_y: f32, aspect: f32) -> Self {
+        let corner = ((fov_y * 0.5).tan() * aspect.hypot(1.0)).atan();
+        let (sin, cos) = (corner + VIEW_SLACK).min(1.55).sin_cos();
+        Self { forward, sin, cos }
+    }
+
+    /// Whether a ball of `radius` at `from_eye` is wholly outside.
+    fn misses(self, from_eye: Vec3, radius: f32) -> bool {
+        let depth = from_eye.dot(self.forward);
+        let aside = (from_eye.length_squared() - depth * depth).max(0.0).sqrt();
+        aside * self.cos - depth * self.sin > radius
+    }
+}
+
 /// Name tags above players and named mobs, drawn with the jar's
 /// `font/ascii.png` and [`WorldLetters`] through the shared label pass:
 /// see-through when the entity stands, faint and hidden behind blocks when
@@ -1737,7 +1805,9 @@ pub struct NameTags {
     /// The round of the letters the tags belong to, and whether they have shadows.
     laid_out: (u64, bool),
     tags: FxHashMap<i32, Tag>,
-    own: Option<(TagKey, Row)>,
+    own: Option<(TagKey, Placed)>,
+    /// Where rows are laid out before their quads are kept.
+    scratch: EntityMesh,
     frame: u64,
     /// How many entities that are no players had their team looked up.
     #[cfg(test)]
@@ -1751,6 +1821,7 @@ impl Default for NameTags {
             laid_out: (0, false),
             tags: FxHashMap::default(),
             own: None,
+            scratch: EntityMesh::with_box_instances(),
             frame: 0,
             #[cfg(test)]
             teams_asked: 0,
@@ -1816,8 +1887,8 @@ impl NameTags {
                     entity.id,
                     Tag {
                         key,
-                        name,
-                        below,
+                        name: name.into(),
+                        below: below.map(Placed::from),
                         seen: frame,
                     },
                 );
@@ -1850,8 +1921,8 @@ impl NameTags {
                                 Description::Text(text) => Description::Text(text.clone()),
                             },
                         },
-                        name,
-                        below,
+                        name: name.into(),
+                        below: below.map(Placed::from),
                         seen: frame,
                     },
                 );
@@ -1892,6 +1963,7 @@ impl NameTags {
         let forward = camera.forward();
         let right = forward.cross(Vec3::Y).normalize_or_zero();
         let up = right.cross(forward).normalize_or_zero();
+        let view = ViewCone::new(forward, scene.fov_y, scene.aspect);
         let board = &world.ui.scoreboard;
         let style = LabelStyle {
             scale: scene.style.scale * TAG_SCALE,
@@ -2006,7 +2078,16 @@ impl NameTags {
                     continue;
                 }
             }
-            if health.is_none() && behind_camera((anchor - (eye - origin)).as_vec3(), forward) {
+            // A row is in the camera's plane, half of it to either side of the anchor. Hearts can
+            // stack far above it.
+            let off_screen = health.is_none()
+                && self.tags.get(&entity.id).is_some_and(|tag| {
+                    let below = tag.below.as_ref().map_or(0.0, |below| below.row.width);
+                    let half = tag.name.row.width.max(below) * 0.5 + BADGE_ADVANCE + 6.0;
+                    let radius = half * NAME_TAG_SCALE * style.scale + 1.0;
+                    view.misses((anchor - (eye - origin)).as_vec3(), radius)
+                });
+            if off_screen {
                 shown += 1;
                 continue;
             }
@@ -2030,7 +2111,7 @@ impl NameTags {
             if !named {
                 continue;
             }
-            let Some(tag) = self.tags.get(&entity.id) else {
+            let Some(tag) = self.tags.get_mut(&entity.id) else {
                 continue;
             };
             shown += 1;
@@ -2039,20 +2120,25 @@ impl NameTags {
             } else {
                 Badge::None
             };
-            if let Some(below) = &tag.below
+            if let Some(below) = &mut tag.below
                 && distance < BELOW_NAME_RANGE * BELOW_NAME_RANGE
             {
-                draw_row(
-                    mesh,
+                below.draw(
+                    (mesh, &mut self.scratch),
                     line,
                     (right, up),
-                    below,
                     (sneaking, Badge::None),
                     style,
                 );
                 line += Vec3::Y * BELOW_NAME_STEP * scene.style.scale;
             }
-            draw_row(mesh, line, (right, up), &tag.name, (sneaking, badge), style);
+            tag.name.draw(
+                (mesh, &mut self.scratch),
+                line,
+                (right, up),
+                (sneaking, badge),
+                style,
+            );
         }
         if let Some(own) = scene.own {
             self.fill_own(scene, own, (letters, mesh), (right, up), style);
@@ -2120,9 +2206,9 @@ impl NameTags {
         };
         if self.own.as_ref().is_none_or(|(cached, ..)| *cached != key) {
             let name = team_name(&world.ui.scoreboard, scene.local_name, scene.lang);
-            self.own = Some((key, self.row(letters, &name)));
+            self.own = Some((key, self.row(letters, &name).into()));
         }
-        let Some((_, name)) = &self.own else {
+        let Some((_, name)) = &mut self.own else {
             return;
         };
         let feet = DVec3::from_array(own.feet);
@@ -2139,7 +2225,7 @@ impl NameTags {
         let style = LabelStyle { light, ..style };
         let anchor = anchor.as_vec3() - up * label_lift(own.sneaking, style);
         let marks = (own.sneaking, (scene.badge)(own.uuid));
-        draw_row(mesh, anchor, (right, up), name, marks, style);
+        name.draw((mesh, &mut self.scratch), anchor, (right, up), marks, style);
     }
 }
 
@@ -2624,6 +2710,8 @@ mod tests {
                     world,
                     motions: &Motions::default(),
                     camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), yaw, 0.0),
+                    fov_y: 70f32.to_radians(),
+                    aspect: 16.0 / 9.0,
                     local_id: -1,
                     local_name: "Me",
                     lang: &lang(),
@@ -2666,13 +2754,58 @@ mod tests {
     }
 
     #[test]
-    fn only_labels_surely_off_screen_count_as_behind() {
-        let forward = Vec3::Z;
-        assert!(behind_camera(Vec3::new(0.0, 0.0, -5.0), forward));
-        assert!(behind_camera(Vec3::new(4.0, 1.0, -5.0), forward));
-        assert!(!behind_camera(Vec3::new(0.0, 0.0, 5.0), forward));
-        assert!(!behind_camera(Vec3::new(20.0, 0.0, -2.0), forward));
-        assert!(!behind_camera(Vec3::new(0.0, 0.0, -0.5), forward));
+    fn only_labels_surely_off_screen_miss_the_view() {
+        let view = ViewCone::new(Vec3::Z, 70f32.to_radians(), 16.0 / 9.0);
+        assert!(view.misses(Vec3::new(0.0, 0.0, -5.0), 1.0));
+        assert!(view.misses(Vec3::new(30.0, 0.0, 5.0), 1.0));
+        assert!(!view.misses(Vec3::new(30.0, 0.0, 5.0), 40.0));
+        assert!(!view.misses(Vec3::new(0.0, 0.0, 5.0), 1.0));
+        assert!(!view.misses(Vec3::new(0.0, 0.0, -0.5), 1.0));
+        // The corner of the screen.
+        let top = 35f32.to_radians().tan();
+        assert!(!view.misses(Vec3::new(top * 16.0 / 9.0, top, 1.0) * 40.0, 0.0));
+    }
+
+    #[test]
+    fn a_kept_row_is_placed_like_a_fresh_one() {
+        let sheet = BitmapFont::from_atlas(&[]);
+        let mut letters = WorldLetters::default();
+        let row = Fonts {
+            sheet: &sheet,
+            letters: &mut letters,
+        }
+        .row(&[plain("Shop".to_string(), WHITE)], true);
+        let mut placed = Placed::from(row);
+        let mut scratch = EntityMesh::with_box_instances();
+        let style = LabelStyle {
+            scale: 1.5,
+            ..LabelStyle::default()
+        };
+        let axes = (Vec3::new(0.6, 0.0, 0.8), Vec3::Y);
+        for (anchor, sneaking) in [(Vec3::new(1.0, 2.0, 3.0), false), (Vec3::NEG_ONE, true)] {
+            let mut fresh = EntityMesh::with_box_instances();
+            draw_row(
+                &mut fresh,
+                anchor,
+                axes,
+                &placed.row,
+                (sneaking, Badge::Mako),
+                style,
+            );
+            for _ in 0..2 {
+                let mut kept = EntityMesh::with_box_instances();
+                placed.draw(
+                    (&mut kept, &mut scratch),
+                    anchor,
+                    axes,
+                    (sneaking, Badge::Mako),
+                    style,
+                );
+                assert!(placed.looks.is_some());
+                assert!(fresh.quad_count() > 0);
+                assert_eq!(kept.quad_count(), fresh.quad_count());
+            }
+        }
     }
 
     #[test]
