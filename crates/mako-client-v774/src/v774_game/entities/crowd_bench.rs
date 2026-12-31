@@ -298,7 +298,6 @@ impl Rig {
             render_distance: 12,
             water: Some(collider),
         };
-        let started = Instant::now();
         self.entities
             .prepare_items(&self.world, center, 208.0, &mut |name| {
                 Bake::done(name.starts_with("state:").then(cube))

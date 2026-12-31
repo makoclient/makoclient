@@ -2856,6 +2856,8 @@ mod tests {
                     world,
                     motions: &Motions::default(),
                     camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), std::f32::consts::PI, 0.0),
+                    fov_y: 70f32.to_radians(),
+                    aspect: 16.0 / 9.0,
                     local_id: -1,
                     local_name: "Me",
                     lang: &lang(),

@@ -7170,8 +7170,7 @@ mod tests {
             let mut angles = Vec::new();
             for tick in 0..40 {
                 if tick == 3 {
-                    clients[1]
-                        .motions
+                    Arc::make_mut(&mut clients[1].motions)
                         .event(1, MotionEvent::from_animation(0).unwrap());
                 }
                 let [still, struck] = clients.each_mut().map(|client| {
