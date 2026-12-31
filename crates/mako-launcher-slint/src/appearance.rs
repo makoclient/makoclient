@@ -89,17 +89,17 @@ impl Default for Look {
             text: 0xeef4fa,
             soft: 0xb8c4d6,
             muted: 0x7b889c,
-            accent: 0x0772fe,
-            accent_hover: 0x1f84ff,
-            accent_bright: 0x5aa2ff,
-            accent_deep: 0x0663de,
-            accent_muted: 0x173c69,
-            accent_low: 0x0b4796,
-            accent_shade: 0x011e54,
+            accent: mako_mods::BRAND_BLUE,
+            accent_hover: 0x2382d7,
+            accent_bright: mako_mods::BRAND_LIGHT_BLUE,
+            accent_deep: 0x0965b7,
+            accent_muted: 0x173e64,
+            accent_low: 0x0b4a86,
+            accent_shade: 0x022349,
             run_top: 0x17406b,
             run_bottom: 0x11314f,
-            start_top: 0x1478e0,
-            start_bottom: 0x0f5fbd,
+            start_top: 0x1477c6,
+            start_bottom: 0x0f5fa6,
             banner_top: 0x0a2c5a,
             banner_mid: 0x0b1d3a,
             bad: 0xff6b78,
@@ -246,6 +246,9 @@ impl Look {
         theme.set_accent_muted(solid(self.accent_muted));
         theme.set_accent_low(solid(self.accent_low));
         theme.set_accent_shade(solid(self.accent_shade));
+        let (mark_shade, mark_word) = mako_mods::logo_colors(self.accent);
+        theme.set_mark_shade(solid(mark_shade));
+        theme.set_mark_word(solid(mark_word));
         theme.set_run_top(solid(self.run_top));
         theme.set_run_bottom(solid(self.run_bottom));
         theme.set_start_top(solid(self.start_top));
@@ -945,6 +948,13 @@ mod tests {
         assert_eq!((look.radius, look.radius_lg), (10.0, 14.0));
         assert_eq!(look.panel_alpha, 255);
         assert_eq!(look.gradient, None);
+    }
+
+    #[test]
+    fn the_default_logo_colours_are_the_ones_in_theme_slint() {
+        let (shade, word) = mako_mods::logo_colors(Look::default().accent);
+        assert_eq!(shade, slint_default("mark-shade"));
+        assert_eq!(word, slint_default("mark-word"));
     }
 
     #[test]

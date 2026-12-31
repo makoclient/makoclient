@@ -11,7 +11,9 @@ use mako_protocol::client::ServerEvent;
 use mako_render::{GpuFrame, PASSES, SECTIONS, TimingMode};
 use rustc_hash::FxHashMap;
 
-use crate::framestats::{EVENTS, LOOP_GAP, NETWORK, PHASES, RECORD_PHASES, RECORD_STAGES};
+use crate::framestats::{
+    EVENTS, LOOP_GAP, NETWORK, PHASES, RECORD_PHASES, RECORD_STAGES, SlowInput,
+};
 
 pub const STAGES: usize = RECORD_STAGES;
 const UNMEASURED: usize = STAGES;
@@ -456,6 +458,7 @@ struct Spike {
     median: f32,
     cause: usize,
     stages: [f32; STAGES],
+    input: Option<SlowInput>,
     context: Context,
     second: Second,
     gpu_frame: u64,
@@ -524,6 +527,13 @@ impl Spike {
         }
         out.push_str("],\"stages\":");
         write_stages(out, &self.stages);
+        if let Some(input) = &self.input {
+            let _ = write!(
+                out,
+                ",\"input\":{{\"event\":\"{}\",\"screen\":\"{}\",\"ms\":{:.2}}}",
+                input.event, input.screen, input.ms,
+            );
+        }
         out.push_str(",\"ctx\":");
         self.context.write_json(out);
         let _ = write!(
@@ -682,6 +692,7 @@ pub struct Recorder {
     begun: Option<Instant>,
     last_end: Option<Instant>,
     stages: [f32; STAGES],
+    input: Option<SlowInput>,
     ring: Vec<f32>,
     scratch: Vec<f32>,
     head: usize,
@@ -735,6 +746,7 @@ impl Recorder {
             begun: None,
             last_end: None,
             stages: [0.0; STAGES],
+            input: None,
             ring: vec![0.0; RING],
             scratch: vec![0.0; RING],
             head: 0,
@@ -816,7 +828,12 @@ impl Recorder {
             self.finish_frame(now, total);
         }
         self.stages = [0.0; STAGES];
+        self.input = None;
         self.gap_spent = 0.0;
+    }
+
+    pub fn input(&mut self, input: SlowInput) {
+        self.input = SlowInput::slower(self.input, input);
     }
 
     pub fn events(&mut self, spent: Duration) {
@@ -967,6 +984,7 @@ impl Recorder {
                     median: self.median,
                     cause,
                     stages,
+                    input: self.input,
                     context,
                     second: self.second,
                     gpu_frame: self.gpu_frame,
@@ -1128,6 +1146,44 @@ mod tests {
     }
 
     #[test]
+    fn a_spike_names_the_slowest_input_of_its_frame() {
+        let slow = |event, ms| SlowInput {
+            event,
+            screen: "mod menu",
+            ms,
+        };
+        let dir = tempfile::tempdir().expect("temp dir");
+        let t0 = Instant::now();
+        let mut recorder =
+            Recorder::start(dir.path().to_path_buf(), t0, GpuInfo::default()).expect("recorder");
+        recorder.input(slow("cursor", 0.5));
+        assert_eq!(recorder.input, None);
+        recorder.input(slow("button", 200.0));
+        recorder.input(slow("key", 3.0));
+        assert_eq!(recorder.input, Some(slow("button", 200.0)));
+        let mut out = String::new();
+        Spike {
+            at: 1.0,
+            total: 201.0,
+            median: 1.0,
+            cause: EVENTS,
+            stages: [0.0; STAGES],
+            input: recorder.input,
+            context: Context::default(),
+            second: Second::default(),
+            gpu_frame: 0,
+            gpu: None,
+            waited: 0,
+        }
+        .write_json(&mut out);
+        let line: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(line["input"]["event"], "button");
+        assert_eq!(line["input"]["screen"], "mod menu");
+        recorder.begin(t0);
+        assert_eq!(recorder.input, None);
+    }
+
+    #[test]
     fn a_shown_path_does_not_name_the_user() {
         let home = PathBuf::from("home").join("somebody");
         let file = home.join("perf").join("a.jsonl");
@@ -1208,6 +1264,7 @@ mod tests {
             median: 8.0,
             cause: cause(40.0, &stages),
             stages,
+            input: None,
             context: Context {
                 in_game: true,
                 entities: 120,
@@ -1376,6 +1433,7 @@ mod tests {
             median: 2.0,
             cause: UNMEASURED,
             stages: [0.0; STAGES],
+            input: None,
             context: Context::default(),
             second: Second::default(),
             gpu_frame: 7,

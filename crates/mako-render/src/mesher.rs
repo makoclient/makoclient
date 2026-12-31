@@ -395,11 +395,7 @@ impl Mesher {
 
     fn finish(&mut self, connectivity: Connectivity, bounds: Bounds) -> SectionMesh {
         let packed = pack_lists(&self.lists);
-        for list in self.lists.iter_mut().flatten() {
-            if list.capacity() > KEPT_VERTICES {
-                *list = Vec::new();
-            }
-        }
+        release_long_lists(&mut self.lists);
         let Some((vertices, counts, face_counts)) = packed else {
             return SectionMesh {
                 connectivity,
@@ -706,6 +702,14 @@ fn pack_blocks(blocks: &[[Vec<u16>; FACE_SLOTS]; 3]) -> Vec<u16> {
         }
     }
     packed
+}
+
+pub(crate) fn release_long_lists(lists: &mut Lists) {
+    for list in lists.iter_mut().flatten() {
+        if list.capacity() > KEPT_VERTICES {
+            *list = Vec::new();
+        }
+    }
 }
 
 pub(crate) type PackedLists = (Vec<PackedVertex>, [u32; 3], [[u32; FACE_SLOTS]; 3]);
@@ -1216,6 +1220,16 @@ mod tests {
     const WATER: BlockState = BlockState::new(9, 0);
     const GRASS: BlockState = BlockState::new(2, 0);
     const POPPY: BlockState = BlockState::new(38, 0);
+
+    #[test]
+    fn a_long_vertex_list_is_given_back_and_a_short_one_kept() {
+        let mut lists = Lists::default();
+        lists[PASS_OPAQUE][0] = Vec::with_capacity(KEPT_VERTICES + 1);
+        lists[PASS_CUTOUT][1] = Vec::with_capacity(KEPT_VERTICES);
+        release_long_lists(&mut lists);
+        assert_eq!(lists[PASS_OPAQUE][0].capacity(), 0);
+        assert!(lists[PASS_CUTOUT][1].capacity() >= KEPT_VERTICES);
+    }
 
     fn world() -> World {
         let mut w = World::new();

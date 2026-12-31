@@ -1,3 +1,4 @@
+import { MakoMark } from "mark.slint";
 import { Theme, ThemeParts, ThemeArt, UiSound, Tip } from "theme.slint";
 import { PartsSection, HudSection } from "studio_parts.slint";
 import { VariantSection } from "studio_variants.slint";
@@ -863,10 +864,9 @@ export component ThemeStudio inherits Rectangle {
 
                     VerticalLayout {
                         alignment: center;
-                        Image {
+                        MakoMark {
                             width: 1.75 * Theme.rem;
                             height: self.width * 302 / 462;
-                            source: @image-url("../../../launcher/assets/mark.svg");
                         }
                     }
                     Text {
@@ -1172,7 +1172,7 @@ export component ThemeStudio inherits Rectangle {
                                 PathField {
                                     width: 6.5 * Theme.rem;
                                     text <=> SettingsState.editor-hex;
-                                    hint: "#0772fe";
+                                    hint: "#0a74d2";
                                     label: "Accent colour";
                                     submitted(text) => { SettingsState.editor-hex-submitted(text); }
                                 }

@@ -84,6 +84,7 @@ mod peakstone_world;
 mod perfrec;
 mod pickup;
 mod plugin_channels;
+mod profile_share;
 mod projectiles;
 mod sandbox;
 mod saves;

@@ -19,6 +19,7 @@ pub fn take_over(
         renderer.leave_game();
     } else {
         renderer.drop_far_palette();
+        renderer.free_classic_tiles();
     }
     taken
 }

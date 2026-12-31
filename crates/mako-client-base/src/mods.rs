@@ -266,11 +266,8 @@ impl Mods {
     }
 
     pub fn save(&self) {
-        let Some(path) = &self.path else {
-            return;
-        };
-        if let Err(error) = self.config.save(path) {
-            log::warn!("cannot save mod settings to {}: {error}", path.display());
+        if let Some(path) = &self.path {
+            self.config.save_later(path);
         }
     }
 

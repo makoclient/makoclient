@@ -4,6 +4,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use mako_world::{BlockState, Section};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -519,10 +520,23 @@ pub(crate) fn clean_name(name: &str) -> Result<String, SaveError> {
     Ok(name.to_string())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SavedChunk {
-    pub sections: Vec<(u8, Box<[u16; SECTION_BLOCKS]>)>,
+    pub sections: Vec<(u8, Section)>,
 }
+
+impl PartialEq for SavedChunk {
+    fn eq(&self, other: &Self) -> bool {
+        self.sections.len() == other.sections.len()
+            && self
+                .sections
+                .iter()
+                .zip(&other.sections)
+                .all(|((y, a), (other_y, b))| y == other_y && a.same_blocks(b))
+    }
+}
+
+impl Eq for SavedChunk {}
 
 /// Copies of a store share the chunks that neither of them changed.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -567,17 +581,19 @@ impl ChunkStore {
             .sum();
         let mut raw = Vec::with_capacity(4 + size);
         raw.extend_from_slice(&(self.chunks.len() as u32).to_le_bytes());
+        let mut states = [BlockState::AIR; SECTION_BLOCKS];
         for ((cx, cz), chunk) in &self.chunks {
             raw.extend_from_slice(&cx.to_le_bytes());
             raw.extend_from_slice(&cz.to_le_bytes());
             raw.push(chunk.sections.len() as u8);
-            for (y, blocks) in &chunk.sections {
+            for (y, section) in &chunk.sections {
                 raw.push(*y);
+                section.copy_states(&mut states);
                 let at = raw.len();
                 raw.resize(at + 2 * SECTION_BLOCKS, 0);
                 let pairs = raw[at..].as_chunks_mut::<2>().0;
-                for (pair, state) in pairs.iter_mut().zip(blocks.iter()) {
-                    *pair = state.to_le_bytes();
+                for (pair, state) in pairs.iter_mut().zip(&states) {
+                    *pair = state.0.to_le_bytes();
                 }
             }
         }
@@ -643,12 +659,11 @@ impl ChunkStore {
                     return Err(SaveError::damaged(WHAT, "the sections are out of order"));
                 }
                 previous = Some(y);
-                let data = cursor.take(SECTION_BLOCKS * 2)?;
-                let mut blocks = Box::new([0u16; SECTION_BLOCKS]);
-                for (slot, pair) in blocks.iter_mut().zip(data.as_chunks::<2>().0) {
-                    *slot = u16::from_le_bytes(*pair);
-                }
-                sections.push((y, blocks));
+                let data = cursor
+                    .take(SECTION_BLOCKS * 2)?
+                    .try_into()
+                    .map_err(|_| SaveError::damaged(WHAT, "it is cut short"))?;
+                sections.push((y, Section::from_wire(data)));
             }
             if store
                 .chunks
@@ -1106,11 +1121,12 @@ mod tests {
     use super::*;
 
     fn chunk(fill: u16) -> SavedChunk {
-        let mut blocks = Box::new([0u16; SECTION_BLOCKS]);
-        blocks[7] = fill;
-        blocks[4095] = fill + 1;
+        let mut blocks = [BlockState::AIR; SECTION_BLOCKS];
+        blocks[7] = BlockState(fill);
+        blocks[4095] = BlockState(fill + 1);
+        let section = Section::pack(&blocks);
         SavedChunk {
-            sections: vec![(0, blocks.clone()), (5, blocks)],
+            sections: vec![(0, section.clone()), (5, section)],
         }
     }
 
@@ -1133,6 +1149,34 @@ mod tests {
         let bytes = store.encode();
         assert_eq!(ChunkStore::decode(&bytes).expect("decode"), store);
         assert_eq!(store.encode(), bytes);
+    }
+
+    #[test]
+    fn sections_of_any_variety_keep_their_blocks_through_the_file() {
+        for kinds in [1, 2, 16, 17, 256, 257, 4096] {
+            let blocks: [BlockState; SECTION_BLOCKS] =
+                std::array::from_fn(|i| BlockState((i % kinds) as u16 + 16));
+            let mut store = ChunkStore::default();
+            let sections = vec![(2, Section::pack(&blocks))];
+            store.insert(1, -1, SavedChunk { sections });
+            let loaded = ChunkStore::decode(&store.encode()).expect("decode");
+            assert_eq!(loaded, store, "{kinds}");
+            let mut read = [BlockState::AIR; SECTION_BLOCKS];
+            loaded.get(1, -1).expect("the chunk").sections[0]
+                .1
+                .copy_states(&mut read);
+            assert_eq!(read, blocks, "{kinds}");
+        }
+    }
+
+    #[test]
+    fn chunks_are_equal_by_their_blocks_however_they_are_packed() {
+        let mut edited = chunk(16);
+        let section = &mut edited.sections[0].1;
+        section.set(1, 2, 3, BlockState(99));
+        assert_ne!(edited, chunk(16));
+        edited.sections[0].1.set(1, 2, 3, BlockState::AIR);
+        assert_eq!(edited, chunk(16));
     }
 
     #[test]

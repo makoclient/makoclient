@@ -36,6 +36,7 @@ enum Request {
     },
     StopRecord([i32; 3]),
     StopAllRecords,
+    ForgetSounds,
     StopSound {
         category: Option<Category>,
         name: Option<String>,
@@ -161,6 +162,11 @@ impl Audio {
     /// which is also used while the named one is not there.
     pub fn set_device(&self, name: Option<&str>) {
         self.send(Request::Device(name.map(str::to_string)));
+    }
+
+    /// Frees the decoded sounds, for when another [`Audio`] takes over for a while.
+    pub fn forget_sounds(&self) {
+        self.send(Request::ForgetSounds);
     }
 
     pub fn set_listener(&self, listener: Listener) {
@@ -625,6 +631,7 @@ fn worker<F: SoundFiles>(
             Ok(Request::Record { event, at }) => core.play_record(&event, at),
             Ok(Request::StopRecord(at)) => core.stop_record(at),
             Ok(Request::StopAllRecords) => core.stop_all_records(),
+            Ok(Request::ForgetSounds) => core.forget_sounds(),
             Ok(Request::StopSound { category, name }) => {
                 core.stop_sound(category, name.as_deref());
             }

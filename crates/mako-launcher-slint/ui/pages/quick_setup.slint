@@ -1,3 +1,4 @@
+import { MakoMark } from "../mark.slint";
 import { Theme } from "../theme.slint";
 import { DialogButton } from "import.slint";
 import { Pressable, FocusTrap } from "../pressable.slint";
@@ -165,10 +166,8 @@ export component QuickSetupDialog inherits Rectangle {
                 spacing: 1.25 * Theme.rem;
 
                 // Left out in a short window, so the dialog fits under the title bar without scrolling.
-                if root.height >= 900px: Image {
+                if root.height >= 900px: MakoMark {
                     height: 4.5 * Theme.rem;
-                    source: @image-url("../../../../launcher/assets/mark.svg");
-                    image-fit: contain;
                 }
 
                 Text {

@@ -4,7 +4,7 @@ use std::path::Path;
 
 use mako_mods::{
     BUILTIN, CHUNK_BORDERS, CPS, CUSTOM_SKY, ENVIRONMENT, FPS, HEALTH_INDICATOR, MENU_BLUR,
-    MOTION_BLUR, ModConfig, PARTICLE_CHANGER, SHADERS,
+    MOTION_BLUR, ModConfig, PARTICLE_CHANGER, SHADERS, SettingKind,
 };
 use serde_json::{Map, Value};
 
@@ -159,6 +159,7 @@ impl ProfileStore {
     }
 
     fn read(path: &Path) -> Result<Option<Self>, String> {
+        mako_mods::settle(path);
         let file = match std::fs::File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -259,19 +260,10 @@ impl ProfileStore {
         serde_json::to_string_pretty(&Value::Object(root)).unwrap_or_default()
     }
 
-    pub fn save(&self, path: Option<&Path>) -> std::io::Result<()> {
-        let Some(path) = path else {
-            return Ok(());
-        };
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
+    pub fn save_later(&self, path: Option<&Path>) {
+        if let Some(path) = path {
+            mako_mods::save_behind(path, self.to_json().into_bytes());
         }
-        let temp = path.with_extension("json.tmp");
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(self.to_json().as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(temp, path)
     }
 
     #[cfg(test)]
@@ -454,7 +446,7 @@ impl fmt::Display for CodeError {
 pub fn share_code(name: &str, config: &ModConfig) -> String {
     use base64::Engine as _;
     let mut shared = config.clone();
-    shared.set_nick_text("");
+    strip_local(&mut shared);
     let config: Value = serde_json::from_str(&shared.to_json()).unwrap_or(Value::Null);
     let mut root = Map::new();
     root.insert("name".into(), Value::from(name));
@@ -495,12 +487,91 @@ pub fn read_share_code(text: &str) -> Result<(String, ModConfig), CodeError> {
         .and_then(Value::as_str)
         .and_then(|name| clean_name(name).ok())
         .unwrap_or_else(|| "Shared".to_string());
-    let config = root
+    let mut config = root
         .get("config")
         .filter(|c| c.is_object())
         .and_then(|c| ModConfig::from_json(&c.to_string()).ok())
         .ok_or(CodeError::Broken)?;
+    strip_local(&mut config);
     Ok((name, config))
+}
+
+fn strip_local(config: &mut ModConfig) {
+    config.set_nick_text("");
+    config.set_theme_file(None);
+    config.set_shader_pack(None);
+    config.set_kill_sound_file(None);
+}
+
+pub fn keep_local(shared: &mut ModConfig, own: &ModConfig) {
+    shared.set_nick_text(own.nick_text());
+    shared.set_shader_pack(own.shader_pack());
+    shared.set_kill_sound_file(own.kill_sound_file());
+    shared.set_theme_file(own.theme_file());
+    if shared.theme_file().is_some() {
+        shared.launcher_theme = false;
+    }
+}
+
+pub fn changes(own: &ModConfig, shared: &ModConfig) -> Vec<String> {
+    let mut on = Vec::new();
+    let mut off = Vec::new();
+    let mut settings = Vec::new();
+    let mut keys = Vec::new();
+    let mut moved = Vec::new();
+    for info in BUILTIN {
+        match (own.enabled(info.id), shared.enabled(info.id)) {
+            (false, true) => on.push(info.name),
+            (true, false) => off.push(info.name),
+            _ => {}
+        }
+        let differs = |key_bind: bool| {
+            info.settings.iter().any(|def| {
+                matches!(def.kind, SettingKind::Key { .. }) == key_bind
+                    && own.value(info.id, def.key) != shared.value(info.id, def.key)
+            })
+        };
+        if differs(false) {
+            settings.push(info.name);
+        }
+        if differs(true) {
+            keys.push(info.name);
+        }
+        if info.movable_hud() && own.placement(info.id) != shared.placement(info.id) {
+            moved.push(info.name);
+        }
+    }
+    let mut lines: Vec<String> = [
+        ("Turns on", on),
+        ("Turns off", off),
+        ("New settings for", settings),
+        ("New key binds for", keys),
+        ("Moves on the HUD", moved),
+    ]
+    .into_iter()
+    .filter(|(_, names)| !names.is_empty())
+    .map(|(what, names)| format!("{what}: {}", names.join(", ")))
+    .collect();
+    if own.crosshair_pixels() != shared.crosshair_pixels() {
+        lines.push("Changes your drawn crosshair".to_string());
+    }
+    if own.menu_theme != shared.menu_theme
+        || own.button_style != shared.button_style
+        || own.wallpaper != shared.wallpaper
+        || own.accent != shared.accent
+        || own.panel_opacity != shared.panel_opacity
+        || own.launcher_theme != shared.launcher_theme
+    {
+        lines.push("Changes how the menus look".to_string());
+    }
+    if lines.is_empty() {
+        lines.push(if own == shared {
+            "Same as your current settings".to_string()
+        } else {
+            "Only small changes".to_string()
+        });
+    }
+    lines
 }
 
 #[cfg(test)]
@@ -566,11 +637,11 @@ mod tests {
         let path = dir.path().join("mods").join("player.profiles.json");
         let mut store = ProfileStore::starting(&live());
         store.create("Practice 2", &live()).unwrap();
-        store.save(Some(&path)).unwrap();
+        store.save_later(Some(&path));
         let loaded = ProfileStore::load(Some(&path), &ModConfig::default());
         assert_eq!(loaded, store);
         assert_eq!(loaded.active_name(), "Practice 2");
-        assert!(!path.with_extension("json.tmp").exists());
+        assert!(!path.with_extension("json.saving").exists());
     }
 
     #[test]
@@ -744,6 +815,39 @@ mod tests {
     }
 
     #[test]
+    fn a_share_code_holds_no_file_names() {
+        let mut config = live();
+        config.set_theme_file(Some("secret name.makotheme"));
+        config.set_shader_pack(Some("my pack.zip"));
+        let (_, read) = read_share_code(&share_code("PvP", &config)).unwrap();
+        assert_eq!(read.theme_file(), None);
+        assert_eq!(read.shader_pack(), None);
+        assert_eq!(read.kill_sound_file(), None);
+    }
+
+    #[test]
+    fn a_shared_profile_keeps_the_players_own_files_and_nick() {
+        let mut own = live();
+        own.set_nick_text("Me");
+        own.set_shader_pack(Some("my pack.zip"));
+        let mut shared = ModConfig::default();
+        keep_local(&mut shared, &own);
+        assert_eq!(shared.nick_text(), own.nick_text());
+        assert_eq!(shared.shader_pack(), Some("my pack.zip"));
+    }
+
+    #[test]
+    fn the_changes_name_what_is_different() {
+        let own = ModConfig::default();
+        assert_eq!(changes(&own, &own), ["Same as your current settings"]);
+        let lines = changes(&own, &live()).join("\n");
+        for part in ["Turns on: ", "New settings for: ", "Moves on the HUD: "] {
+            assert!(lines.contains(part), "{lines}");
+        }
+        assert!(changes(&live(), &own).join("\n").contains("Turns off: "));
+    }
+
+    #[test]
     fn broken_or_foreign_codes_are_refused() {
         assert_eq!(read_share_code("hello").unwrap_err(), CodeError::NotACode);
         assert_eq!(
@@ -810,7 +914,7 @@ mod tests {
         assert_eq!(store.for_server("mc.hypixel.net"), Some(1));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("p.json");
-        store.save(Some(&path)).unwrap();
+        store.save_later(Some(&path));
         let loaded = ProfileStore::load(Some(&path), &current);
         assert_eq!(loaded.for_server("mc.hypixel.net"), Some(1));
         assert!(!store.toggle_server("mc.hypixel.net"));

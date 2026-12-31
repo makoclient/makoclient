@@ -11,18 +11,21 @@ export global Theme {
     in-out property <color> muted: #7b889c;
     /// A theme with a light background: its text is dark.
     out property <bool> dark-text: self.text.to-hsv().value < 0.5;
-    in-out property <color> accent: #0772fe;
-    in-out property <color> accent-hover: #1f84ff;
-    in-out property <color> accent-bright: #5aa2ff;
+    in-out property <color> accent: #0a74d2;
+    in-out property <color> accent-hover: #2382d7;
+    in-out property <color> accent-bright: #55a8ec;
+    /// The logo's blue parts and the second word of the game's lockup (`mako_mods::logo_colors`).
+    in-out property <color> mark-shade: #0a74d2;
+    in-out property <color> mark-word: #55a8ec;
     /// The Play button and its states: a deeper accent, its disabled, pressed and starting tones.
-    in-out property <color> accent-deep: #0663de;
-    in-out property <color> accent-muted: #173c69;
-    in-out property <color> accent-low: #0b4796;
-    in-out property <color> accent-shade: #011e54;
+    in-out property <color> accent-deep: #0965b7;
+    in-out property <color> accent-muted: #173e64;
+    in-out property <color> accent-low: #0b4a86;
+    in-out property <color> accent-shade: #022349;
     in-out property <color> run-top: #17406b;
     in-out property <color> run-bottom: #11314f;
-    in-out property <color> start-top: #1478e0;
-    in-out property <color> start-bottom: #0f5fbd;
+    in-out property <color> start-top: #1477c6;
+    in-out property <color> start-bottom: #0f5fa6;
     /// The deep blue banner of the Servers page.
     in-out property <color> banner-top: #0a2c5a;
     in-out property <color> banner-mid: #0b1d3a;

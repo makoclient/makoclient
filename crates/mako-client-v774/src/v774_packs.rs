@@ -68,7 +68,7 @@ pub fn local_stack(dir: &MinecraftDir, options: &GameOptions) -> Vec<ResourcePac
                 });
                 return store.as_ref().and_then(|store| builtin_pack(store, name));
             }
-            match ResourcePack::open(&folder.join(name)) {
+            match ResourcePack::open_local(&folder.join(name)) {
                 Ok(pack) => Some(pack),
                 Err(error) => {
                     log::warn!("resource pack {name} is not used: {error}");
