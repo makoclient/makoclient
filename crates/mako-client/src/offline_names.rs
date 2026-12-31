@@ -1,3 +1,6 @@
+#[cfg(not(feature = "dev"))]
+compile_error!("offline names are only for the Dev build");
+
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -14,10 +17,6 @@ const MIN_NAME_CHARS: usize = 3;
 pub fn is_valid(name: &str) -> bool {
     (MIN_NAME_CHARS..=MAX_NAME_CHARS).contains(&name.len())
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-}
-
-pub fn may_use(signed_in: bool) -> bool {
-    signed_in || cfg!(any(debug_assertions, feature = "dev"))
 }
 
 pub fn mod_installed(config_dir: &Path) -> bool {
@@ -185,12 +184,6 @@ mod tests {
         for bad in ["", "ab", "abcdefghijklmnopq", "Al ex", "Steve!", "Stév"] {
             assert!(!is_valid(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn a_signed_in_player_may_always_use_a_name() {
-        assert!(may_use(true));
-        assert_eq!(may_use(false), cfg!(any(debug_assertions, feature = "dev")));
     }
 
     #[test]

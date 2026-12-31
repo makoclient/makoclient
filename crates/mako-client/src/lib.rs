@@ -68,6 +68,7 @@ mod mod_preview;
 mod mod_profiles;
 mod modrinth;
 mod net;
+#[cfg(feature = "dev")]
 mod offline_names;
 mod options;
 mod options_menu;
