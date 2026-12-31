@@ -191,7 +191,7 @@ macro_rules! return_page {
             "svg{width:min(260px,70vw);height:auto}",
             "h1{margin:8px 0 0;font-size:26px;font-weight:600}",
             "p{margin:0;color:#9fb7d6}",
-            "a{color:#5aa2ff}",
+            "a{color:#55a8ec}",
             "</style></head><body><main>",
             include_str!("../../../web/assets/mako-logo-on-dark.svg"),
             "<h1>", $title, "</h1>",

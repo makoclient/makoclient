@@ -8,7 +8,7 @@ use mako_world::blocks::render_tables;
 
 use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
-use crate::entities::{ENTITY_ICONS_TOP, GUI_TOP, SHEET_HEIGHT, SHEET_WIDTH};
+use crate::entities::{ENTITY_ICONS_TOP, GUI_TOP, SHEET_HEIGHT, SHEET_WIDTH, SIDE_LEFT};
 use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot, slot_binding};
 use crate::queue_gate::GatedQueue;
@@ -47,13 +47,16 @@ pub(crate) struct PackParticles<'a> {
 
 pub fn item_icon_uv(icon: [f32; 3]) -> [f32; 4] {
     let (w, h) = (SHEET_WIDTH as f32, SHEET_HEIGHT as f32);
-    let y = if icon[1] >= GUI_ICONS_EXTRA_TOP as f32 {
-        ENTITY_ICONS_TOP as f32 + (icon[1] - GUI_ICONS_EXTRA_TOP as f32)
+    let (x, y) = if icon[1] >= GUI_ICONS_EXTRA_TOP as f32 {
+        (
+            SIDE_LEFT as f32 + icon[0],
+            ENTITY_ICONS_TOP as f32 + (icon[1] - GUI_ICONS_EXTRA_TOP as f32),
+        )
     } else {
-        GUI_TOP as f32 + icon[1]
+        (icon[0], GUI_TOP as f32 + icon[1])
     };
     let span = icon[2];
-    [icon[0] / w, y / h, (icon[0] + span) / w, (y + span) / h]
+    [x / w, y / h, (x + span) / w, (y + span) / h]
 }
 
 #[repr(C)]
@@ -619,5 +622,8 @@ mod tests {
         assert_eq!(uv[0] * SHEET_WIDTH as f32, 17.0);
         assert_eq!(uv[1] * SHEET_HEIGHT as f32, (GUI_TOP + 769) as f32);
         assert_eq!((uv[2] - uv[0]) * SHEET_WIDTH as f32, 16.0);
+        let uv = item_icon_uv([17.0, GUI_ICONS_EXTRA_TOP as f32 + 32.0, 16.0]);
+        assert_eq!(uv[0] * SHEET_WIDTH as f32, (SIDE_LEFT + 17) as f32);
+        assert_eq!(uv[1] * SHEET_HEIGHT as f32, (ENTITY_ICONS_TOP + 32) as f32);
     }
 }

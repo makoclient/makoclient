@@ -4,7 +4,7 @@ use mako_world_v774::{BlockRegistry, BlockState, Section, World};
 
 use crate::mesher::{
     FACE_SLOTS, PASS_OPAQUE, PASS_TRANSLUCENT, SectionMesh, TerrainSettings, pack_lists,
-    vertex_bounds,
+    release_long_lists, vertex_bounds,
 };
 use crate::occlusion::Connectivity;
 use crate::vertex::{
@@ -581,7 +581,9 @@ impl MesherV774 {
                 last.append(list);
             }
         }
-        let Some((vertices, counts, face_counts)) = pack_lists(&self.lists) else {
+        let packed = pack_lists(&self.lists);
+        release_long_lists(&mut self.lists);
+        let Some((vertices, counts, face_counts)) = packed else {
             return SectionMesh {
                 connectivity,
                 ..SectionMesh::default()

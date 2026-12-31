@@ -96,8 +96,8 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(mix(shaded, fog.color_end.rgb, f), alpha);
 }
 
-const SHEET_SIZE: vec2<f32> = vec2<f32>(2048.0, 8064.0);
-const GLINT_ORIGIN: vec2<f32> = vec2<f32>(0.0, 3904.0);
+const SHEET_SIZE: vec2<f32> = vec2<f32>(2048.0, 5952.0);
+const GLINT_ORIGIN: vec2<f32> = vec2<f32>(1024.0, 2880.0);
 
 fn glint_texel(at: vec2<f32>) -> vec3<f32> {
     let pixel = GLINT_ORIGIN + (at - floor(at / 64.0) * 64.0) + 0.5;
@@ -166,7 +166,7 @@ fn fs_emissive(v: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(texel.rgb * v.color.rgb * (1.0 - f), 1.0);
 }
 
-const BORDER_ORIGIN: vec2<f32> = vec2<f32>(0.0, 5760.0);
+const BORDER_ORIGIN: vec2<f32> = vec2<f32>(0.0, 5696.0);
 
 @fragment
 fn fs_border(v: VertexOut) -> @location(0) vec4<f32> {

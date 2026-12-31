@@ -72,12 +72,13 @@ use winit::event::{
 };
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::environment;
 use crate::framestats::{
     ENTITIES, EVENTS, Entry, FrameStats, LABELS, Lap, MOUSE_COUNTS_PER_EVENT, NETWORK,
-    RECORD_STAGES, StageRecord,
+    RECORD_STAGES, SlowInput, StageRecord,
 };
 use crate::game_options::{Clouds, GameOptions, SmoothLighting};
 use crate::health_tag;
@@ -1390,6 +1391,8 @@ pub struct Game {
     /// True once the measured world has loaded and the clock was restarted.
     stats_live: bool,
     record: StageRecord,
+    slow_input: Option<SlowInput>,
+    listed_modes: Option<MonitorHandle>,
     first_start: Option<FirstStart>,
     quality: QualityControl,
 }
@@ -1802,6 +1805,8 @@ impl Game {
             shot_strafe: [false; 3],
             stats_live: false,
             record: StageRecord::default(),
+            slow_input: None,
+            listed_modes: None,
             first_start,
             quality: QualityControl::new(measured),
             shell: false,
@@ -6175,7 +6180,7 @@ impl Game {
             signs: &self.signs,
         };
         pool.pump(&mut self.dirty, &scene, budget, &mut |pos, mesh| {
-            renderer.upload_section(pos, mesh);
+            renderer.update_section(pos, mesh);
         });
     }
 
@@ -11741,6 +11746,10 @@ impl Game {
         self.record.take()
     }
 
+    pub fn take_slow_input(&mut self) -> Option<SlowInput> {
+        self.slow_input.take()
+    }
+
     pub fn recording_to(&mut self, path: &str) {
         let line = format!("Recording performance to {path}");
         self.chat.local_message(&line, Instant::now());
@@ -11767,6 +11776,7 @@ impl Game {
              }| {
                 renderer.set_v774(false);
                 renderer.leave_game();
+                renderer.free_modern_sheets();
                 (window, renderer)
             },
         );
@@ -12497,9 +12507,7 @@ impl Game {
 
     fn save_options(&self) {
         let path = safe_mode::options_save_path(crate::wheel::options_path());
-        if let Err(error) = self.options.save(path.as_deref()) {
-            log::warn!("cannot save options: {error}");
-        }
+        self.options.save_later(path.as_deref());
     }
 
     /// Re-meshes every loaded section when Smooth Lighting, Mipmap Levels or
@@ -12596,12 +12604,16 @@ impl Game {
     }
 
     /// Wayland ignores exclusive modes, so none are offered there. Nor are they on macOS.
-    fn list_video_modes(&self) {
+    fn list_video_modes(&mut self) {
         let wayland = cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some();
         let monitor = self
             .gfx
             .as_ref()
             .and_then(|gfx| gfx.window.current_monitor());
+        if monitor.is_some() && monitor == self.listed_modes {
+            return;
+        }
+        self.listed_modes.clone_from(&monitor);
         let offered = !wayland && mako_client_base::platform_input::EXCLUSIVE_FULLSCREEN;
         let modes = monitor.filter(|_| offered).map(|monitor| {
             crate::v774_options::video_mode_names(monitor.video_modes().map(|m| mode_key(&m)))
@@ -13190,7 +13202,61 @@ impl mouse_look::Frame for Game {
 }
 
 impl Game {
+    fn input_screen(&self) -> &'static str {
+        if self.mod_menu_open() {
+            "mod menu"
+        } else if self.pack_screen.is_some() {
+            "resource packs"
+        } else if self.consent.is_some() {
+            "pack question"
+        } else if self.debug_options.is_some() {
+            "debug options"
+        } else if self.server_screens.is_open() {
+            "server screen"
+        } else if self.advancements.is_open() {
+            "advancements"
+        } else if self.pause.is_open() {
+            "pause menu"
+        } else if self.worlds.is_some() {
+            "worlds"
+        } else if self.chat.is_open() {
+            "chat"
+        } else if self.inventory_open {
+            "inventory"
+        } else {
+            "world"
+        }
+    }
+
     fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        let kind = match &event {
+            _ if !self.record.on() => None,
+            WindowEvent::RedrawRequested => None,
+            WindowEvent::MouseInput { .. } => Some("button"),
+            WindowEvent::KeyboardInput { .. } => Some("key"),
+            WindowEvent::MouseWheel { .. } => Some("wheel"),
+            WindowEvent::CursorMoved { .. } => Some("cursor"),
+            WindowEvent::DroppedFile(_) => Some("drop"),
+            WindowEvent::Resized(_) => Some("resize"),
+            WindowEvent::Focused(_) => Some("focus"),
+            _ => Some("window"),
+        };
+        let Some(kind) = kind else {
+            self.apply_event(event_loop, event);
+            return;
+        };
+        let screen = self.input_screen();
+        let started = Instant::now();
+        self.apply_event(event_loop, event);
+        let input = SlowInput {
+            event: kind,
+            screen,
+            ms: started.elapsed().as_secs_f32() * 1000.0,
+        };
+        self.slow_input = SlowInput::slower(self.slow_input, input);
+    }
+
+    fn apply_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         self.window_activity.event(&event);
         if matches!(
             event,
@@ -13875,6 +13941,7 @@ impl Game {
 
 impl ApplicationHandler for Game {
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        mako_mods::settle_all();
         self.take_cosmetics().finish();
     }
 

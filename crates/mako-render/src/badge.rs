@@ -5,7 +5,7 @@ pub const BADGE_ADVANCE: f32 = 12.0;
 
 const CELL: f32 = 0.125;
 pub const BADGE_LIGHT: Color = [238.0 / 255.0, 244.0 / 255.0, 250.0 / 255.0, 1.0];
-const BLUE: Color = [7.0 / 255.0, 114.0 / 255.0, 254.0 / 255.0, 1.0];
+const BLUE: Color = [10.0 / 255.0, 116.0 / 255.0, 210.0 / 255.0, 1.0];
 
 /// The owner's badge: the blue of the logo turns gold. No other player has it.
 pub const OWNER_GOLD: Color = [1.0, 184.0 / 255.0, 28.0 / 255.0, 1.0];

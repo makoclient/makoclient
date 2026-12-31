@@ -1,8 +1,6 @@
 use mako_render::{Color, Ui, Weight, rgb};
 
 const WHITE: u32 = 0xeef4fa;
-const BLUE: u32 = 0x0772fe;
-const LIGHT_BLUE: u32 = 0x5aa2ff;
 pub const MARK_ASPECT: f32 = 1.5298;
 const MARK_HEIGHT: f32 = 1.45;
 const GAP: f32 = 0.5;
@@ -16,6 +14,15 @@ pub struct Colors {
 }
 
 impl Colors {
+    pub fn themed(accent: u32) -> Self {
+        let (shade, word) = mako_mods::logo_colors(accent);
+        Self {
+            body: rgb(WHITE),
+            shade: rgb(shade),
+            word: rgb(word),
+        }
+    }
+
     pub fn flat(color: Color) -> Self {
         Self {
             body: color,
@@ -27,11 +34,7 @@ impl Colors {
 
 impl Default for Colors {
     fn default() -> Self {
-        Self {
-            body: rgb(WHITE),
-            shade: rgb(BLUE),
-            word: rgb(LIGHT_BLUE),
-        }
+        Self::themed(mako_mods::BRAND_BLUE)
     }
 }
 
@@ -389,6 +392,16 @@ mod tests {
         assert!(height >= 7.0 * MARK_HEIGHT);
         let (mark_only, _) = lockup_size(&mut ui, 7.0, false);
         assert!(mark_only < width);
+    }
+
+    #[test]
+    fn themed_colors_change_the_blue_parts_only() {
+        let plain = Colors::default();
+        assert_eq!(plain.shade, rgb(mako_mods::BRAND_BLUE));
+        let pink = Colors::themed(0xe0508a);
+        assert_eq!(pink.body, plain.body);
+        assert_eq!(pink.shade, rgb(0xe0508a));
+        assert_ne!(pink.word, plain.word);
     }
 
     #[test]

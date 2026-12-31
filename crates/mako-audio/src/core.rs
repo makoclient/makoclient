@@ -361,6 +361,15 @@ impl<F: SoundFiles> Core<F> {
         }
     }
 
+    /// Frees the decoded sounds; the next play of one decodes its file again.
+    pub(crate) fn forget_sounds(&mut self) {
+        let playing = self.cache.drain().map(|(_, cached)| cached.sample);
+        self.retired_samples
+            .extend(playing.filter(|sample| Arc::strong_count(sample) > 1));
+        self.cache.shrink_to_fit();
+        self.cached_values = 0;
+    }
+
     /// One copy of each event name, so that a voice never frees its own.
     fn name(&mut self, event: &str) -> Arc<str> {
         if let Some(name) = self.names.get(event) {
@@ -933,6 +942,26 @@ mod tests {
             core.cached_values,
             core.cache["test/mono"].sample.data.len()
         );
+    }
+
+    #[test]
+    fn forgotten_sounds_play_on_and_are_decoded_again() {
+        let (mut core, volumes, queue) = core();
+        core.play(&request("t.mono", None, 1.0, 1.0));
+        core.forget_sounds();
+        assert!(core.cache.is_empty());
+        assert_eq!(core.cached_values, 0);
+        assert_eq!(core.retired_samples.len(), 1);
+        let mut mixer = Mixer::new(48_000, volumes);
+        drain(&queue, &mut mixer);
+        assert!(loudest(&mut mixer, 2_000) > 0.1);
+        core.play(&request("t.mono", None, 1.0, 1.0));
+        assert!(core.cached_values > 0);
+        core.forget_sounds();
+        drop(mixer);
+        while queue.pop().is_some() {}
+        core.tick(0.0);
+        assert!(core.retired_samples.is_empty());
     }
 
     #[test]

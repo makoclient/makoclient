@@ -1902,16 +1902,6 @@ impl WorldRenderer {
             .write_buffer_shared(&place.buffer, place.offset, vertices);
     }
 
-    pub fn upload_section(&mut self, pos: SectionPos, mesh: &SectionMesh) {
-        if mesh.sorted {
-            self.update_section(pos, mesh.clone());
-        } else if let Some(place) = self.place_section(pos, mesh) {
-            let vertices = bytemuck::cast_slice(&mesh.vertices);
-            self.queue
-                .write_buffer(&place.buffer, place.offset, vertices);
-        }
-    }
-
     /// Puts the see-through faces in order for the camera and keeps them, to follow it.
     fn sort_see_through(&mut self, slot: u32, pos: SectionPos, mesh: &mut SectionMesh) {
         let solid = (mesh.counts[0] + mesh.counts[CUTOUT]) as usize;
@@ -3553,12 +3543,12 @@ mod tests {
         let mut r = renderer();
         let far = SectionPos { x: 9, y: 4, z: 9 };
         r.advance_fades(0.75, Vec3::ZERO, 0.05);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert_eq!(r.fading.len(), 1);
         r.clear();
         r.reset_fades();
         assert_eq!(r.fading.len(), 0);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert_eq!(r.fading.len(), 0);
     }
 
@@ -3567,10 +3557,10 @@ mod tests {
         let mut r = renderer();
         let far = SectionPos { x: 9, y: 4, z: 9 };
         r.advance_fades(0.75, Vec3::ZERO, 0.05);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         r.advance_fades(0.75, Vec3::ZERO, 0.5);
         r.remove_section(far);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert_eq!(r.fading.len(), 1);
         r.advance_fades(0.75, Vec3::ZERO, 0.5);
         assert_eq!(r.fading.len(), 1);
@@ -3588,14 +3578,14 @@ mod tests {
         // It came while the loading screen was open, before the first frame of the world.
         r.update_section(far, empty(Connectivity::OPEN));
         r.advance_fades(0.75, Vec3::ZERO, 0.05);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert!(r.fading.is_empty());
         r.update_section(far, empty(Connectivity::OPEN));
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert!(r.fading.is_empty());
         r.update_section(far, empty(Connectivity::OPEN));
         r.remove_section(far);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert_eq!(r.fading.len(), 1, "it was unloaded in between");
     }
 
@@ -3606,7 +3596,7 @@ mod tests {
         let far = SectionPos { x: 9, y: 4, z: 9 };
         let stamp = |r: &WorldRenderer| r.slots[r.lookup[&far] as usize].unwrap().stamp;
         r.advance_fades(0.75, Vec3::ZERO, 0.05);
-        r.upload_section(far, &quad());
+        r.update_section(far, quad());
         assert_eq!(stamp(&r), fade_stamp(0.05));
         r.prepare(&mut uniforms, &Mat4::IDENTITY, eye(0));
         r.advance_fades(0.75, Vec3::ZERO, 0.5);
@@ -3615,7 +3605,7 @@ mod tests {
         r.advance_fades(0.75, Vec3::ZERO, 0.5);
         assert_eq!(stamp(&r), 0);
         assert!(!r.dirty_slots.is_empty(), "the new origin is written");
-        r.upload_section(SectionPos { x: 0, y: 0, z: 0 }, &quad());
+        r.update_section(SectionPos { x: 0, y: 0, z: 0 }, quad());
         assert!(r.fading.is_empty(), "near sections show at once");
     }
 
@@ -4124,7 +4114,7 @@ mod tests {
         let mut r = renderer();
         // Three layers of 1.8.9 hoppers with 42 faces each.
         r.update_section(pos(0), big(3 * 256 * 42));
-        r.upload_section(pos(1), &big(MAX_QUADS_PER_SECTION as usize));
+        r.update_section(pos(1), big(MAX_QUADS_PER_SECTION as usize));
         assert!(r.contains_section(pos(0)) && r.contains_section(pos(1)));
         // The smallest page takes the biggest section.
         const { assert!(MAX_QUADS_PER_SECTION * 4 <= PAGE_VERTICES_INTEGRATED) };

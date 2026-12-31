@@ -1,3 +1,4 @@
+import { MakoMark } from "mark.slint";
 import { Theme, ThemeParts, ThemeArt, Tip, Shade, UiSound } from "theme.slint";
 import { BackgroundPicture } from "background.slint";
 import { AccountState, AccountChip } from "accounts.slint";
@@ -26,11 +27,11 @@ component Brand inherits Rectangle {
     accessible-label: "Mako Launcher home";
     accessible-action-default => { root.clicked(); }
 
-    if !ThemeArt.has-logo: Image {
+    if !ThemeArt.has-logo: MakoMark {
         x: -1px;
         width: root.mark-width;
         height: root.mark-width * 302 / 462;
-        source: @image-url("../../../launcher/assets/mark.svg");
+        body: ThemeArt.bar.text;
     }
 
     if ThemeArt.has-logo: Image {

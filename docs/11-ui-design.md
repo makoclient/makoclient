@@ -23,7 +23,7 @@ Reference: OG Feather Client (2023–2024). The founder considers it the best cl
 | `border` | `#1e2530` | Thin borders |
 | `text` | `#eef4fa` | Main text |
 | `muted` | `#8a97a8` | Secondary text |
-| `accent` | `#0772fe` | Active tab, primary button, enabled toggle |
+| `accent` | `#0a74d2` | Active tab, primary button, enabled toggle |
 | `accent-hover` | `#2b88ff` | Hover |
 | `danger` | `#e5484d` | Close, delete, quit |
 | `online` | `#2fbf71` | Online dot |

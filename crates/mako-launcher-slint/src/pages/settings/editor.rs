@@ -20,7 +20,14 @@ use crate::appearance::expand_path;
 
 /// The accent colours offered as swatches. The first is the default look's accent.
 pub const SWATCHES: [u32; 8] = [
-    0x0772fe, 0x7c4dff, 0xe0508a, 0xe5484d, 0xf27b1f, 0xe8b100, 0x2fbf71, 0x14a7b8,
+    mako_mods::BRAND_BLUE,
+    0x7c4dff,
+    0xe0508a,
+    0xe5484d,
+    0xf27b1f,
+    0xe8b100,
+    0x2fbf71,
+    0x14a7b8,
 ];
 /// Button styles: their label and the theme's corner radius (buttons are drawn at 0.8 of it).
 pub const STYLES: [(&str, f32); 3] = [("Square", 2.0), ("Rounded", 10.0), ("Round", 22.0)];

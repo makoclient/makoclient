@@ -342,15 +342,19 @@ fn team_color(team: &Team) -> Option<u32> {
 
 /// The hyphenated text form of a UUID: the name a server's scoreboard uses for an entity.
 pub fn uuid_string(uuid: u128) -> String {
-    let hex = format!("{uuid:032x}");
-    format!(
-        "{}-{}-{}-{}-{}",
-        &hex[0..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..32]
-    )
+    String::from_utf8_lossy(&uuid_ascii(uuid)).into_owned()
+}
+
+fn uuid_ascii(uuid: u128) -> [u8; 36] {
+    let mut text = [b'-'; 36];
+    let mut shift = 128;
+    for (at, byte) in text.iter_mut().enumerate() {
+        if !matches!(at, 8 | 13 | 18 | 23) {
+            shift -= 4;
+            *byte = b"0123456789abcdef"[(uuid >> shift) as usize & 15];
+        }
+    }
+    text
 }
 
 /// A custom name the way the owner's team shows it: prefix, the name in the team colour (its own
@@ -1491,6 +1495,7 @@ impl BossBars {
 #[derive(Debug, Clone, PartialEq)]
 enum TagKey {
     Player {
+        uuid: u128,
         board: u64,
         players: u64,
     },
@@ -1548,6 +1553,24 @@ struct Tag {
     name: Row,
     below: Option<Row>,
     seen: u64,
+}
+
+fn visible_custom_name(entity: &Entity) -> Option<&Nbt> {
+    let visible = matches!(
+        entity.metadata.get(&META_NAME_VISIBLE),
+        Some(EntityDataValue::Boolean(true))
+    );
+    match entity.metadata.get(&META_CUSTOM_NAME) {
+        Some(EntityDataValue::OptionalComponent(Some(name))) if visible => Some(name),
+        _ => None,
+    }
+}
+
+/// Whether a label at `from_eye` is surely off screen. A label faces the camera, so all of it is as
+/// deep as its anchor; the margins leave room for a view that bobbing or damage tilts.
+fn behind_camera(from_eye: Vec3, forward: Vec3) -> bool {
+    let depth = from_eye.dot(forward);
+    depth < -1.0 && depth * depth > 0.25 * from_eye.length_squared()
 }
 
 fn meta_byte(entity: &Entity, index: u8) -> i8 {
@@ -1781,6 +1804,7 @@ impl NameTags {
                 return false;
             };
             let key = TagKey::Player {
+                uuid: entity.uuid,
                 board: board.generation(),
                 players: world.players.generation(),
             };
@@ -1799,23 +1823,14 @@ impl NameTags {
                 );
             }
         } else {
-            let visible = matches!(
-                entity.metadata.get(&META_NAME_VISIBLE),
-                Some(EntityDataValue::Boolean(true))
-            );
-            let Some(EntityDataValue::OptionalComponent(Some(custom))) =
-                entity.metadata.get(&META_CUSTOM_NAME)
-            else {
+            let Some(custom) = visible_custom_name(entity) else {
                 return false;
             };
-            if !visible {
-                return false;
-            }
             let board_generation = board.generation();
             let described = Description::of(kind, entity);
             let fresh = self.tags.get(&entity.id).is_some_and(|t| {
                 matches!(&t.key, TagKey::Named { board: b, name, below }
-                    if *b == board_generation && name == custom.as_ref() && described.is(below))
+                    if *b == board_generation && name == custom && described.is(below))
             });
             if !fresh {
                 let owner = uuid_string(entity.uuid);
@@ -1828,7 +1843,7 @@ impl NameTags {
                     Tag {
                         key: TagKey::Named {
                             board: board_generation,
-                            name: custom.as_ref().clone(),
+                            name: custom.clone(),
                             below: match described {
                                 Description::None => Description::None,
                                 Description::Usual => Description::Usual,
@@ -1916,6 +1931,16 @@ impl NameTags {
                     continue;
                 }
             }
+            let health_style = match kind {
+                PLAYER => scene.player_health,
+                ARMOR_STAND => None,
+                _ => scene.mob_health.filter(|_| is_living(kind)),
+            }
+            .filter(|_| !invisible);
+            // Most of a world's entities can have no tag at all.
+            if kind != PLAYER && health_style.is_none() && visible_custom_name(entity).is_none() {
+                continue;
+            }
             let place = world.place_of(entity);
             let feet = scene
                 .motions
@@ -1959,13 +1984,7 @@ impl NameTags {
                     == mako_physics_v774::Pose::Crouching;
             let crouch_drop = if person && crouches { 0.125 } else { 0.0 };
             let anchor = feet + DVec3::Y * (height + NAME_TAG_LIFT - crouch_drop) - origin;
-            let health = match kind {
-                PLAYER => scene.player_health,
-                ARMOR_STAND => None,
-                _ => scene.mob_health.filter(|_| is_living(kind)),
-            }
-            .filter(|_| !invisible)
-            .zip(vitals(world, entity, kind));
+            let health = health_style.zip(vitals(world, entity, kind));
             let named = self.refresh(scene, letters, entity, kind);
             if !named && health.is_none() {
                 continue;
@@ -1977,14 +1996,19 @@ impl NameTags {
                 {
                     self.teams_asked += 1;
                 }
-                let member = uuid_string(entity.uuid);
+                let member = uuid_ascii(entity.uuid);
+                let member = std::str::from_utf8(&member).unwrap_or_default();
                 if (invisible
                     && !local_spectator
-                    && !sees_invisible(board, scene.local_name, &member))
-                    || !tag_allowed(board, scene.local_name, &member)
+                    && !sees_invisible(board, scene.local_name, member))
+                    || !tag_allowed(board, scene.local_name, member)
                 {
                     continue;
                 }
+            }
+            if health.is_none() && behind_camera((anchor - (eye - origin)).as_vec3(), forward) {
+                shown += 1;
+                continue;
             }
             let light = {
                 let cell = |v: f64, lift: f64| (v + lift).floor() as i32;
@@ -2075,6 +2099,8 @@ impl NameTags {
                 ),
                 false,
             );
+            let [span] = spans;
+            text = span.text;
         }
     }
 
@@ -2088,6 +2114,7 @@ impl NameTags {
     ) {
         let world = scene.world;
         let key = TagKey::Player {
+            uuid: own.uuid,
             board: world.ui.scoreboard.generation(),
             players: world.players.generation(),
         };
@@ -2588,14 +2615,15 @@ mod tests {
         };
         let mut tags = NameTags::default();
         let mut letters = WorldLetters::default();
-        let mut fill = |world: &World| {
+        let mut yaw = std::f32::consts::PI;
+        let mut fill = |world: &World, yaw: f32| {
             let before = tags.teams_asked;
             let mut mesh = EntityMesh::default();
             tags.fill(
                 &TagScene {
                     world,
                     motions: &Motions::default(),
-                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), 0.0, 0.0),
+                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), yaw, 0.0),
                     local_id: -1,
                     local_name: "Me",
                     lang: &lang(),
@@ -2613,14 +2641,18 @@ mod tests {
             );
             (tags.teams_asked - before, mesh.quad_count())
         };
-        assert_eq!(fill(&world), (0, 0));
+        assert_eq!(fill(&world, yaw), (0, 0));
         // One is named here, and another one far away.
         name(&mut world, 3);
         name(&mut world, 4);
         world.entities.get_mut(4).unwrap().position[0] = 100.0;
-        let (asked, quads) = fill(&world);
+        let (asked, quads) = fill(&world, yaw);
         assert_eq!(asked, 1);
         assert!(quads > 0);
+        // Behind the camera it has nothing to draw.
+        yaw = 0.0;
+        assert_eq!(fill(&world, yaw), (1, 0));
+        yaw = std::f32::consts::PI;
         // The rules of the teams still count.
         let owner = uuid_string(3);
         team(
@@ -2630,7 +2662,86 @@ mod tests {
             TAGS_NEVER,
             &[owner.as_str()],
         );
-        assert_eq!(fill(&world), (1, 0));
+        assert_eq!(fill(&world, yaw), (1, 0));
+    }
+
+    #[test]
+    fn only_labels_surely_off_screen_count_as_behind() {
+        let forward = Vec3::Z;
+        assert!(behind_camera(Vec3::new(0.0, 0.0, -5.0), forward));
+        assert!(behind_camera(Vec3::new(4.0, 1.0, -5.0), forward));
+        assert!(!behind_camera(Vec3::new(0.0, 0.0, 5.0), forward));
+        assert!(!behind_camera(Vec3::new(20.0, 0.0, -2.0), forward));
+        assert!(!behind_camera(Vec3::new(0.0, 0.0, -0.5), forward));
+    }
+
+    #[test]
+    fn a_uuid_is_written_in_its_five_groups() {
+        assert_eq!(
+            uuid_string(0x0123_4567_89ab_cdef_0011_2233_4455_6677),
+            "01234567-89ab-cdef-0011-223344556677"
+        );
+    }
+
+    #[test]
+    fn a_player_number_taken_by_another_player_gets_its_name() {
+        use mako_protocol::v774::entities::clientbound::{
+            PlayerInfoEntry, PlayerInfoUpdate, SpawnEntity,
+        };
+        let mut world = World::new(Dimension::OVERWORLD);
+        world
+            .registries
+            .set_names("minecraft:entity_type", &[PLAYER.into()]);
+        world.players.apply_update(&PlayerInfoUpdate {
+            actions: 0x01,
+            entries: [(1, "a"), (2, "a_longer_name")]
+                .into_iter()
+                .map(|(uuid, name)| PlayerInfoEntry {
+                    uuid,
+                    name: Some(name.into()),
+                    ..Default::default()
+                })
+                .collect(),
+        });
+        let mut tags = NameTags::default();
+        let mut letters = WorldLetters::default();
+        let mut fill = |world: &mut World, uuid: u128| {
+            world.entities.spawn(&SpawnEntity {
+                entity_id: 7,
+                uuid,
+                kind: 0,
+                position: [0.0, 64.0, 3.0],
+                velocity: Default::default(),
+                pitch: 0,
+                yaw: 0,
+                head_yaw: 0,
+                data: 0,
+            });
+            let mut mesh = EntityMesh::default();
+            tags.fill(
+                &TagScene {
+                    world,
+                    motions: &Motions::default(),
+                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), std::f32::consts::PI, 0.0),
+                    local_id: -1,
+                    local_name: "Me",
+                    lang: &lang(),
+                    style: LabelStyle::default(),
+                    scale_attribute: None,
+                    reach: &|_, _| 64.0,
+                    lighting: mako_render::Lighting::FULL,
+                    badge: &|_| Badge::None,
+                    own: None,
+                    player_health: None,
+                    mob_health: None,
+                },
+                &mut letters,
+                &mut mesh,
+            );
+            mesh.quad_count()
+        };
+        let short = fill(&mut world, 1);
+        assert!(fill(&mut world, 2) > short);
     }
 
     #[test]

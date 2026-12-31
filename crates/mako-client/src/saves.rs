@@ -4,39 +4,31 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use mako_integrated_server::{
-    ChunkStore, PlayerData, PlayerState, SECTION_BLOCKS, SaveLock, SavedChunk, SavedTiles, Terrain,
-    WorldMeta, write_chunks, write_meta, write_player, write_tiles,
+    ChunkStore, PlayerData, PlayerState, SaveLock, SavedChunk, SavedTiles, Terrain, WorldMeta,
+    write_chunks, write_meta, write_player, write_tiles,
 };
-use mako_world::{BlockState, Column, Section, World};
+use mako_world::{Column, World};
 
 use crate::sandbox::column_from_chunk;
 
 pub const AUTOSAVE_EVERY: Duration = Duration::from_secs(45);
 
 pub fn saved_chunk(column: &Column) -> SavedChunk {
-    let mut sections = Vec::new();
-    for (y, section) in column.sections.iter().enumerate() {
-        let Some(section) = section.as_ref().filter(|section| !section.is_empty()) else {
-            continue;
-        };
-        let mut blocks = Box::new([0u16; SECTION_BLOCKS]);
-        for (slot, state) in blocks.iter_mut().zip(section.blocks().iter()) {
-            *slot = state.0;
-        }
-        sections.push((y as u8, blocks));
-    }
+    let sections = (0u8..)
+        .zip(&column.sections)
+        .filter_map(|(y, section)| {
+            let section = section.as_ref().filter(|section| !section.is_empty())?;
+            Some((y, section.blocks_only()))
+        })
+        .collect();
     SavedChunk { sections }
 }
 
 pub fn column_from_saved(chunk: &SavedChunk) -> Column {
     let mut column = Column::empty();
-    for (y, blocks) in &chunk.sections {
-        let mut states = Box::new([BlockState::AIR; SECTION_BLOCKS]);
-        for (slot, state) in states.iter_mut().zip(blocks.iter()) {
-            *slot = BlockState(*state);
-        }
+    for (y, section) in &chunk.sections {
         if let Some(slot) = column.sections.get_mut(usize::from(*y)) {
-            *slot = Some(Section::from_states(states));
+            *slot = Some(section.clone());
         }
     }
     column
@@ -243,7 +235,7 @@ impl SaveFlush {
 #[cfg(test)]
 mod tests {
     use mako_integrated_server::{GameMode, SaveError, Saves};
-    use mako_world::ColumnPos;
+    use mako_world::{BlockState, ColumnPos};
 
     use super::*;
     use crate::sandbox;

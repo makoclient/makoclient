@@ -198,6 +198,17 @@ impl Renderer {
         self.set_weather(WeatherView::default());
         self.set_sky_state(SkyState::default());
     }
+
+    pub fn free_classic_tiles(&mut self) {
+        self.tiles.free();
+    }
+
+    pub fn free_modern_sheets(&mut self) {
+        self.entities_v774_renderer.free_sheets();
+        for (_, cape) in &mut self.hd_capes {
+            cape.shown_v774 = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +240,38 @@ mod tests {
             &crate::checker_atlas(),
         ))
         .unwrap()
+    }
+
+    #[test]
+    fn each_version_frees_the_sheets_only_it_draws() {
+        let mut r = renderer();
+        let sheet = Image {
+            width: mako_assets::TILE_SHEET_WIDTH,
+            height: mako_assets::TILE_SHEET_HEIGHT,
+            rgba: vec![
+                255;
+                (mako_assets::TILE_SHEET_WIDTH * mako_assets::TILE_SHEET_HEIGHT * 4) as usize
+            ],
+        };
+        let cell = vec![255; 128 * 128 * 4];
+        for _ in 0..2 {
+            assert!(r.set_tile_sheet(&sheet));
+            assert!(r.tiles.holds_sheet());
+            r.leave_game();
+            r.free_classic_tiles();
+            assert!(!r.tiles.holds_sheet());
+
+            assert!(r.write_entity_v774_texture(0, [128, 128], &cell));
+            assert!(r.write_map_v774(0, &cell));
+            r.set_modern_crumbs(true);
+            assert!(r.entities_v774_renderer.holds_sheets());
+            r.leave_game();
+            r.free_modern_sheets();
+            assert!(!r.entities_v774_renderer.holds_sheets());
+            let camera = crate::Camera::new(glam::Vec3::ZERO, 0.0, 0.0);
+            assert!(r.capture(&camera).is_ok());
+            assert!(!r.entities_v774_renderer.holds_sheets());
+        }
     }
 
     /// All that a game can leave behind, by name.
