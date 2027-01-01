@@ -50,20 +50,9 @@ struct Tile {
 
 // Reads a tile at a level between two of its copies, and never past its border.
 fn tile_texel(tile: Tile, texel: vec2<f32>, level: f32) -> vec4<f32> {
-    let far = ceil(level);
-    let far_edge = 0.5 * exp2(far);
+    let far_edge = 0.5 * exp2(ceil(level));
     let at = clamp(texel, tile.first + far_edge, tile.end - far_edge);
-    // Away from the tile's border the sampler blends both copies in one read.
-    if all(at == texel) || level == far {
-        return textureSampleLevel(atlas, atlas_sampler, at * tile.size, level);
-    }
-    let near_edge = 0.5 * far_edge;
-    let near_at = clamp(texel, tile.first + near_edge, tile.end - near_edge);
-    return mix(
-        textureSampleLevel(atlas, atlas_sampler, near_at * tile.size, far - 1.0),
-        textureSampleLevel(atlas, atlas_sampler, at * tile.size, far),
-        level - far + 1.0,
-    );
+    return textureSampleLevel(atlas, atlas_sampler, at * tile.size, level);
 }
 
 // Texture Filtering "RGSS", fitted to the real client (oracle run 52304325572): four smooth reads
