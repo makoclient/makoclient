@@ -25,8 +25,7 @@ use mako_protocol::v774::configuration::clientbound as cfg_cb;
 use mako_protocol::v774::configuration::serverbound as cfg_sb;
 use mako_protocol::v774::entities::LpVec3;
 use mako_protocol::v774::entities::clientbound::{
-    AcknowledgeBlockChange, AttributeModifier, EntityAttribute, EntityEvent, OpenScreen,
-    SetEntityMotion, UpdateAttributes,
+    AcknowledgeBlockChange, EntityEvent, OpenScreen, SetEntityMotion,
 };
 use mako_protocol::v774::entities::serverbound::{
     COMMAND_START_SPRINTING, COMMAND_STOP_SPRINTING, CloseContainer, ContainerClick, PlayerAction,
@@ -102,6 +101,7 @@ const ACTION_PERFORM_RESPAWN: i32 = 0;
 const ACTION_RELEASE_USE_ITEM: i32 = 5;
 /// Player Abilities (minecraft.wiki/w/Java_Edition_protocol).
 const ABILITY_FLYING: i8 = 0x02;
+mod attributes;
 mod books;
 #[cfg(test)]
 mod command_block_tests;
@@ -150,9 +150,7 @@ const CRAFTING_TITLE: &str = "Crafting";
 const FREEZE_TICKS: i32 = 140;
 const FREEZE_DAMAGE_PERIOD: u64 = 40;
 const FROZEN_TICKS_INDEX: u8 = 7;
-/// The 1.21.11 registry ids of the `movement_speed` attribute and the `freeze` damage type, as
-/// in the real server's packets.
-const MOVEMENT_SPEED_ATTRIBUTE: i32 = 22;
+/// The 1.21.11 registry id of the `freeze` damage type, as in the real server's packets.
 const DAMAGE_FREEZE: i32 = 17;
 
 #[derive(Debug, Error)]
@@ -504,6 +502,7 @@ pub struct Session {
     ticks: u64,
     /// Ticks spent freezing in powder snow, 0 to 140 (entity data 7).
     frozen: i32,
+    attributes: attributes::Attributes,
     digging: Option<(BlockPos, u64)>,
     eating: Option<food::Eating>,
     rng: Rng,
@@ -765,6 +764,7 @@ impl Session {
             time_of_day: 1000,
             ticks: 0,
             frozen: 0,
+            attributes: Default::default(),
             digging: None,
             eating: None,
             window_kind: 0,
@@ -1060,7 +1060,7 @@ impl Session {
         Ok(())
     }
 
-    fn send_frozen(&self, out: &mut Output) -> Result<(), SessionError> {
+    fn send_frozen(&mut self, out: &mut Output) -> Result<(), SessionError> {
         out.send(&SetEntityData {
             entity_id: self.entity_id,
             entries: vec![EntityDataEntry {
@@ -1068,22 +1068,7 @@ impl Session {
                 value: EntityDataValue::Int(self.frozen),
             }],
         })?;
-        let modifiers = (self.frozen > 0)
-            .then(|| AttributeModifier {
-                id: "minecraft:powder_snow".into(),
-                amount: f64::from(-0.05f32 * (self.frozen as f32 / FREEZE_TICKS as f32)),
-                operation: 0,
-            })
-            .into_iter()
-            .collect();
-        out.send(&UpdateAttributes {
-            entity_id: self.entity_id,
-            attributes: vec![EntityAttribute {
-                id: MOVEMENT_SPEED_ATTRIBUTE,
-                base: f64::from(0.1f32),
-                modifiers,
-            }],
-        })
+        self.tell_attributes(true, out)
     }
 
     fn wears_leather(&self) -> bool {
@@ -1690,6 +1675,7 @@ impl Session {
             self.mode = PlayerMode::Spectator;
         }
         self.frozen = 0;
+        self.attributes.begin();
         self.new_body();
         self.xp_total = 0;
         self.score = 0;
@@ -3083,6 +3069,7 @@ impl Session {
 mod tests {
     use super::*;
     use mako_protocol::v774::chunk::ChunkData;
+    use mako_protocol::v774::entities::clientbound::UpdateAttributes;
     use mako_world_v774::World;
     use mako_world_v774::inventory::{CLICK_LEFT, CLICK_RIGHT};
 

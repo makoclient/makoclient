@@ -108,7 +108,13 @@ impl Peer {
             data: 0,
         };
         let body = session.whole_body().encode().ok();
-        entity.encode().ok().into_iter().chain(body)
+        let attributes = session.whole_attributes().encode().ok();
+        entity
+            .encode()
+            .ok()
+            .into_iter()
+            .chain(body)
+            .chain(attributes)
     }
 
     /// Puts the player where it is now into the world of the others, who know nothing of what it
@@ -145,6 +151,8 @@ impl Peer {
             out.send(&self.session.whole_body())?;
             let whole = self.appear(kind);
             out.others.extend(whole);
+            // The real server tells those who see the player come back everything twice.
+            out.send_others(&self.session.whole_attributes())?;
         }
         let before = self.session.looks_told();
         if self.session.looks().hat() != before.hat() {
@@ -268,3 +276,6 @@ impl State {
         }
     }
 }
+
+#[cfg(test)]
+mod attribute_tests;

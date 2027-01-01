@@ -9,6 +9,7 @@ use mako_protocol::v774::metadata::clientbound::SetEntityData;
 use mako_protocol::v774::metadata::{EntityDataEntry, EntityDataValue};
 use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::slot::Slot;
+use mako_world_v774::InventoryState;
 
 use super::{Output, PlayerMode, Session, SessionError};
 use crate::v774::environment::{touches_water, water_above};
@@ -136,6 +137,15 @@ impl Default for Body {
     }
 }
 
+fn held_menu_slot(inventory: &InventoryState) -> usize {
+    HOTBAR + usize::from(inventory.held_slot).min(8)
+}
+
+pub(super) fn equipment_of(inventory: &InventoryState) -> [&Slot; 6] {
+    let slots = &inventory.player_slots;
+    [held_menu_slot(inventory), OFF_HAND, 8, 7, CHEST, 5].map(|slot| &slots[slot])
+}
+
 impl Session {
     fn flags(&self) -> u8 {
         let flag = |on: bool, flag: u8| if on { flag } else { 0 };
@@ -179,34 +189,30 @@ impl Session {
         self.body.told = self.shown();
     }
 
-    /// Tells everybody, the player too, what changed about the body.
+    /// Tells everybody, the player too, what changed about the body and the attributes.
     pub fn tell_body(&mut self, out: &mut Output) -> Result<(), SessionError> {
         let now = self.shown();
         let entries = now.entries(&self.body.told);
-        if entries.is_empty() {
-            return Ok(());
+        let changed = !entries.is_empty();
+        if changed {
+            self.body.told = now;
+            let entity_id = self.entity_id;
+            out.send_all(&SetEntityData { entity_id, entries })?;
         }
-        self.body.told = now;
-        let entity_id = self.entity_id;
-        out.send_all(&SetEntityData { entity_id, entries })
+        self.tell_attributes(changed, out)
     }
 
     /// What the player holds in both hands and wears, in the order of Set Equipment: main hand, off
     /// hand, feet, legs, chest and head.
     pub fn equipment(&self) -> [&Slot; 6] {
-        let slots = &self.inventory.player_slots;
-        [self.held_menu_slot(), OFF_HAND, 8, 7, CHEST, 5].map(|slot| &slots[slot])
-    }
-
-    fn held_menu_slot(&self) -> usize {
-        HOTBAR + usize::from(self.inventory.held_slot).min(8)
+        equipment_of(&self.inventory)
     }
 
     pub(super) fn swap_hands(&mut self, out: &mut Output) -> Result<(), SessionError> {
         if self.is_spectator() {
             return Ok(());
         }
-        let held = self.held_menu_slot();
+        let held = held_menu_slot(&self.inventory);
         self.inventory.player_slots.swap(held, OFF_HAND);
         self.inventory.bump_state_id();
         self.send_slot_update(held, out)?;
