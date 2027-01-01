@@ -266,6 +266,9 @@ final class Scenario {
 	/** Asks the client what a piston does with every state of every block (PistonProbe). */
 	@SerializedName("piston_probe")
 	boolean pistonProbe;
+	/** Asks the client for the collision boxes of every block state (CollisionProbe). */
+	@SerializedName("collision_probe")
+	boolean collisionProbe;
 	/** Writes every state of these blocks with its number to `blocks.json`. */
 	@SerializedName("block_report")
 	String[] blockReport = new String[0];
