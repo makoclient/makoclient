@@ -1,0 +1,172 @@
+{
+  "blocks": {
+    "-1 -60 3": "minecraft:chest[facing=north,type=left]",
+    "-1000 100 2000": "minecraft:water[level=0]",
+    "-2 -60 -2": "minecraft:command_block[conditional=false,facing=up]",
+    "-3 -60 2": "minecraft:barrel[facing=up,open=false]",
+    "-4 -60 -1": "minecraft:red_bed[facing=north,occupied=false,part=head]",
+    "-4 -60 0": "minecraft:red_bed[facing=north,occupied=false,part=foot]",
+    "0 -60 3": "minecraft:chest[facing=north,type=right]",
+    "1 -60 -2": "minecraft:oak_sign[rotation=0,waterlogged=false]",
+    "1000000 0 -1000000": "minecraft:gold_ore",
+    "16 -60 16": "minecraft:stone",
+    "16 -60 17": "minecraft:lapis_ore",
+    "16 -60 18": "minecraft:oxeye_daisy",
+    "16 -60 19": "minecraft:snow[layers=1]",
+    "17 -60 16": "minecraft:granite",
+    "17 -60 17": "minecraft:redstone_ore",
+    "17 -60 18": "minecraft:brown_mushroom",
+    "17 -60 19": "minecraft:snow[layers=2]",
+    "18 -60 16": "minecraft:diorite",
+    "18 -60 17": "minecraft:diamond_ore",
+    "18 -60 18": "minecraft:red_mushroom",
+    "18 -60 19": "minecraft:oak_log[axis=y]",
+    "19 -60 16": "minecraft:andesite",
+    "19 -60 17": "minecraft:emerald_ore",
+    "19 -60 18": "minecraft:cactus",
+    "19 -60 19": "minecraft:oak_log[axis=x]",
+    "20 -60 16": "minecraft:deepslate",
+    "20 -60 17": "minecraft:short_grass",
+    "20 -60 18": "minecraft:sugar_cane",
+    "20 -60 19": "minecraft:oak_log[axis=z]",
+    "21 -60 16": "minecraft:dirt",
+    "21 -60 17": "minecraft:fern",
+    "21 -60 18": "minecraft:pumpkin",
+    "21 -60 19": "minecraft:spruce_log[axis=y]",
+    "22 -60 16": "minecraft:bedrock",
+    "22 -60 17": "minecraft:dead_bush",
+    "22 -60 18": "minecraft:lily_pad",
+    "22 -60 19": "minecraft:spruce_log[axis=x]",
+    "23 -60 16": "minecraft:sand",
+    "23 -60 17": "minecraft:dandelion",
+    "23 -60 18": "minecraft:snow_block",
+    "23 -60 19": "minecraft:spruce_log[axis=z]",
+    "24 -60 16": "minecraft:sandstone",
+    "24 -60 17": "minecraft:poppy",
+    "24 -60 18": "minecraft:grass_block[snowy=false]",
+    "24 -60 19": "minecraft:birch_log[axis=y]",
+    "25 -60 16": "minecraft:gravel",
+    "25 -60 17": "minecraft:blue_orchid",
+    "25 -60 18": "minecraft:grass_block[snowy=true]",
+    "25 -60 19": "minecraft:birch_log[axis=x]",
+    "26 -60 16": "minecraft:clay",
+    "26 -60 17": "minecraft:allium",
+    "26 -60 18": "minecraft:water[level=0]",
+    "26 -60 19": "minecraft:birch_log[axis=z]",
+    "27 -60 16": "minecraft:mycelium",
+    "27 -60 17": "minecraft:azure_bluet",
+    "27 -60 18": "minecraft:water[level=1]",
+    "27 -60 19": "minecraft:jungle_log[axis=y]",
+    "28 -60 16": "minecraft:ice",
+    "28 -60 17": "minecraft:red_tulip",
+    "28 -60 18": "minecraft:water[level=8]",
+    "28 -60 19": "minecraft:jungle_log[axis=x]",
+    "29 -60 16": "minecraft:coal_ore",
+    "29 -60 17": "minecraft:orange_tulip",
+    "29 -60 18": "minecraft:lava[level=0]",
+    "29 -60 19": "minecraft:jungle_log[axis=z]",
+    "3 -60 -2": "minecraft:furnace[facing=south,lit=true]",
+    "3 -60 2": "minecraft:chest[facing=north,type=single]",
+    "30 -60 16": "minecraft:iron_ore",
+    "30 -60 17": "minecraft:white_tulip",
+    "30 -60 18": "minecraft:lava[level=1]",
+    "30 -60 19": "minecraft:acacia_log[axis=y]",
+    "31 -60 16": "minecraft:gold_ore",
+    "31 -60 17": "minecraft:pink_tulip",
+    "31 -60 18": "minecraft:lava[level=8]",
+    "31 -60 19": "minecraft:acacia_log[axis=x]",
+    "5 -60 5": "minecraft:oak_log[axis=x]",
+    "5 319 5": "minecraft:stone",
+    "6 -61 6": "minecraft:air",
+    "6 -64 6": "minecraft:diamond_ore"
+  },
+  "commands": {
+    "-2 -60 -2": {
+      "Command": "say old times",
+      "SuccessCount": 0,
+      "TrackOutput": 1,
+      "UpdateLastExecution": 1,
+      "auto": 1,
+      "conditionMet": 0,
+      "powered": 0
+    }
+  },
+  "land": "41bd409cc5fe4c46",
+  "player": {
+    "experience": 160,
+    "food": 15,
+    "hardcore": false,
+    "health": 13.5,
+    "held": 4,
+    "inventory": [
+      "5 minecraft:iron_helmet 1",
+      "6 minecraft:iron_chestplate 1",
+      "7 minecraft:iron_leggings 1",
+      "8 minecraft:iron_boots 1",
+      "9 minecraft:oak_log 33",
+      "35 minecraft:iron_ingot 64",
+      "36 minecraft:bow 1 01010200030c0608000a4f6c6420667269656e64",
+      "44 minecraft:bread 9",
+      "45 minecraft:shield 1"
+    ],
+    "mode": 0,
+    "position": [
+      0.5,
+      -60.0,
+      0.5
+    ],
+    "saturation": 2.5
+  },
+  "raining": true,
+  "texts": {
+    "1 -60 -2": {
+      "back_text": {
+        "color": "black",
+        "has_glowing_text": 0,
+        "messages": [
+          "Home",
+          "sweet",
+          "",
+          "ä😀"
+        ]
+      },
+      "front_text": {
+        "color": "black",
+        "has_glowing_text": 0,
+        "messages": [
+          "Home",
+          "sweet",
+          "",
+          "ä😀"
+        ]
+      },
+      "is_waxed": 0
+    }
+  },
+  "time_of_day": 77024,
+  "windows": {
+    "-1 -60 3": [
+      "0 minecraft:dirt 1",
+      "26 minecraft:coal 2",
+      "27 minecraft:apple 3",
+      "53 minecraft:bread 4"
+    ],
+    "-3 -60 2": [
+      "13 minecraft:diamond 99"
+    ],
+    "0 -60 3": [
+      "0 minecraft:dirt 1",
+      "26 minecraft:coal 2",
+      "27 minecraft:apple 3",
+      "53 minecraft:bread 4"
+    ],
+    "3 -60 -2": [
+      "1 minecraft:coal 5",
+      "2 minecraft:iron_ingot 2"
+    ],
+    "3 -60 2": [
+      "0 minecraft:stone 64",
+      "26 minecraft:bow 1 01010200030c0608000a4f6c6420667269656e64"
+    ]
+  }
+}

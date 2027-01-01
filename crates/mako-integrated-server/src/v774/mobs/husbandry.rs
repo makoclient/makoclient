@@ -288,7 +288,7 @@ impl Mob {
         let seed = (self.rng.unit() * 9.0e15) as i64;
         out.broadcast.extend(super::sound_payload(
             snd::CHICKEN_EGG,
-            super::SOURCE_NEUTRAL,
+            super::sounds::SOURCE_NEUTRAL,
             self.position,
             1.0,
             pitch,
@@ -662,6 +662,6 @@ impl Mobs {
             .extend(self.spawn_with(kind, position, yaw, farm, true));
         let value = 1 + (self.rng().unit() * 7.0) as i32;
         out.broadcast
-            .extend(self.spawn_orb([position[0], position[1] + 0.5, position[2]], value));
+            .extend(self.drop_experience([position[0], position[1] + 0.5, position[2]], value));
     }
 }

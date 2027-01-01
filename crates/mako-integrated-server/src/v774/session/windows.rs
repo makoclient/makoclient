@@ -15,6 +15,7 @@ use mako_world_v774::menu_click::{
 };
 use mako_world_v774::{MenuKind, RegistryLookups};
 
+use super::experience::whole_points;
 use super::held::BINDING_CURSE;
 use super::{
     CHEST_STORAGE_END, CHEST_STORAGE_FIRST, EYE_HEIGHT, HOTBAR_MENU_FIRST, Output, PlayerMode,
@@ -270,11 +271,10 @@ impl Session {
             }
         }
         if taken {
-            let experience = self.chests().take_experience(storage.first);
-            let extra = self.rng.unit() < f64::from(experience.fract());
-            let points = experience.floor() as i32 + i32::from(extra);
+            let smelted = self.chests().take_experience(storage.first);
+            let points = whole_points(smelted, &mut self.rng);
             if points > 0 {
-                self.add_experience(points, out)?;
+                out.orbs.push((self.position, points));
             }
         }
         Ok(())

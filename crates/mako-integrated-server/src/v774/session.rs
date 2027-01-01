@@ -7,6 +7,7 @@ use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{Direction, Spot};
 
 use super::drops;
+use super::experience;
 use super::game_data::{EntityIds, GameData};
 use super::guests::{Guest, goodbye};
 use super::items::{BLOCK_PICKUP_DELAY, ItemDrop, Rng, THROWN_PICKUP_DELAY};
@@ -130,6 +131,8 @@ const FIRST_DROPPED_MENU_SLOT: usize = 5;
 const CHEST_STORAGE_FIRST: usize = 9;
 const CHEST_STORAGE_END: usize = 45;
 const MAX_EDIT_DISTANCE_SQ: f64 = 8.0 * 8.0;
+/// Its number in the real client's list of enchantments.
+const SILK_TOUCH: i32 = 34;
 const COMMAND_STOP_SLEEPING: i32 = 0;
 const COMMAND_START_GLIDING: i32 = 6;
 const DATA_AIR: u8 = 1;
@@ -353,6 +356,8 @@ pub struct Output {
     pub pressed: Option<(BlockPos, u64)>,
     /// Items the player's actions put into the world.
     pub drops: Vec<ItemDrop>,
+    /// Experience that comes out of something: where, and how many points.
+    pub orbs: Vec<([f64; 3], i32)>,
     /// What the player typed after a slash; the server runs it.
     pub command: Option<String>,
     /// The command came in the packet that has no room for signatures.
@@ -370,6 +375,14 @@ pub struct Output {
 }
 
 impl Output {
+    /// Lets experience come out of the middle of a block.
+    pub(super) fn drop_experience(&mut self, from: BlockPos, points: i32) {
+        if points > 0 {
+            let middle = [from.x, from.y, from.z].map(|v| f64::from(v) + 0.5);
+            self.orbs.push((middle, points));
+        }
+    }
+
     pub fn send<P: Packet>(&mut self, packet: &P) -> Result<(), SessionError> {
         self.own.push(packet.encode()?);
         Ok(())
@@ -1541,7 +1554,7 @@ impl Session {
         out: &mut Output,
     ) -> Result<(), SessionError> {
         let spawn = world.spawn_point();
-        out.send(&super::commands::tree(self.config.commands))?;
+        out.send(&super::server::commands::tree(self.config.commands))?;
         // Permission level 4 or 0, as the real server tells it (`1.21.11-own-commands`).
         out.send(&EntityEvent {
             entity_id: self.entity_id,
@@ -2571,6 +2584,8 @@ impl Session {
             .then(|| world.block(pos.x, pos.y, pos.z));
         match state.flatten() {
             Some(state) if state != AIR => {
+                // What the block gives depends on the tool as it was before it wore.
+                let tool = self.inventory.held_item().clone();
                 let other = doubled::other_half(&self.config.blocks, world, pos, state);
                 self.change_block(pos, AIR, world, out)?;
                 if let Some(other) = other {
@@ -2583,7 +2598,10 @@ impl Session {
                     global: false,
                 })?;
                 out.broken = Some(pos);
-                let stored = self.chests().take((pos.x, pos.y, pos.z));
+                let key = (pos.x, pos.y, pos.z);
+                let smelted = self.chests().take_experience(key);
+                let mut points = experience::whole_points(smelted, &mut self.rng);
+                let stored = self.chests().take(key);
                 for stack in stored {
                     self.drop_at(stack, pos, out);
                 }
@@ -2591,8 +2609,10 @@ impl Session {
                     self.vitals.broke_block();
                     if self.harvests(state) {
                         self.drop_block_items(state, pos, out);
+                        points += self.block_experience(state, Some(&tool));
                     }
                 }
+                out.drop_experience(pos, points);
             }
             _ => self.resend_block(pos, world, out)?,
         }
@@ -2710,6 +2730,17 @@ impl Session {
         dig::tool_is_correct(tool, &block, None)
     }
 
+    /// What a block gives that was broken with the stack `dug`, or by a command.
+    pub(super) fn block_experience(&mut self, state: u32, dug: Option<&Slot>) -> i32 {
+        let blocks = &self.config.blocks;
+        let natural = blocks.property(state, "natural") == Some("true");
+        let enchantments = dug.and_then(Slot::enchantments).unwrap_or_default();
+        let silk_touch = enchantments.iter().any(|(id, _)| *id == SILK_TOUCH);
+        blocks.short_name(state).map_or(0, |block| {
+            experience::of_block(block, natural, silk_touch, &mut self.rng)
+        })
+    }
+
     /// A broken block's items pop out of its centre with a little random
     /// speed and a short pickup delay.
     fn drop_block_items(&mut self, state: u32, pos: BlockPos, out: &mut Output) {
@@ -2820,10 +2851,7 @@ impl Session {
     fn drop_inventory(&mut self, out: &mut Output) -> Result<(), SessionError> {
         let points = Self::death_experience(self.xp_total);
         if points > 0 {
-            self.pending_orb = Some((
-                [self.position[0], self.position[1] + 0.5, self.position[2]],
-                points,
-            ));
+            self.pending_orb = Some((self.position, points));
         }
         self.xp_total = 0;
         self.send_experience(out)?;
@@ -3159,7 +3187,7 @@ mod tests {
                 command: "difficulty hard".into(),
             },
         );
-        // The server runs it and answers (`tests/v774_commands.rs`).
+        // The server runs it and answers (`tests/v774_commands`).
         assert_eq!(out.command.as_deref(), Some("difficulty hard"));
         // The Options page's Difficulty button sends the new level.
         let out = feed(

@@ -1,6 +1,5 @@
 mod chat;
-mod commands;
-mod fill;
+pub(super) mod commands;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -39,10 +38,11 @@ mod window_tests;
 use self::line::{Entrance, Outlet, Queue};
 use super::chests::ChestStore;
 use super::doubled;
+use super::experience::whole_points;
 use super::falling::{Around, FallingBlocks, MAX_FALLING};
 use super::guests::{DUPLICATE_LOGIN, Guest, NAME_TAKEN, goodbye};
 use super::item_data::{Budget, to_saved};
-use super::items::{ItemDrop, ItemEntities};
+use super::items::{ItemDrop, ItemEntities, Rng};
 use super::maps::MapStore;
 use super::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use super::mobs::named_sound_payload;
@@ -710,17 +710,38 @@ impl State {
         self.broadcast(&broadcasts);
     }
 
+    fn drop_death_experience(&mut self) {
+        let sessions = self.peers.values_mut().map(|peer| &mut peer.session);
+        let left = sessions.filter_map(Session::take_death_experience);
+        let left = left.collect();
+        self.drop_experience(left);
+    }
+
+    fn drop_experience(&mut self, left: Vec<([f64; 3], i32)>) {
+        for (position, points) in left {
+            let payloads = self.mobs.drop_experience(position, points);
+            self.broadcast(&payloads);
+        }
+    }
+
+    /// What was smelted in a furnace that somebody else than a player breaks.
+    fn drop_smelted(&mut self, pos: BlockPos) {
+        let key = (pos.x, pos.y, pos.z);
+        let chests = self.config.chests.lock();
+        let smelted = chests
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_experience(key);
+        let at = [pos.x, pos.y, pos.z];
+        let mix = |seed: u64, v: &i32| seed.rotate_left(21) ^ *v as u64;
+        let mut rng = Rng::new(at.iter().fold(self.tick, mix));
+        let points = whole_points(smelted, &mut rng);
+        let middle = at.map(|v| f64::from(v) + 0.5);
+        self.drop_experience(vec![(middle, points)]);
+    }
+
     /// The mobs' tick: spawning, movement, fights. Applies what comes out of it.
     fn tick_mobs(&mut self) {
-        let mut orbs = Vec::new();
-        for peer in self.peers.values_mut() {
-            if let Some((position, points)) = peer.session.take_death_experience() {
-                orbs.extend(self.mobs.spawn_orb(position, points));
-            }
-        }
-        if !orbs.is_empty() {
-            self.broadcast(&orbs);
-        }
+        self.drop_death_experience();
         let radius = self.config.simulation();
         let players: Vec<PlayerRef> = self
             .peers
@@ -766,6 +787,7 @@ impl State {
                 y: cell[1],
                 z: cell[2],
             };
+            self.drop_smelted(pos);
             let held = self.set_block(pos, state).into_iter();
             let drops = held.map(|stack| ItemDrop {
                 stack,
@@ -1118,6 +1140,7 @@ impl State {
                 self.broadcast(&out.broadcast);
                 self.broadcast_except(id, &out.others);
                 self.spawn_drops(std::mem::take(&mut out.drops));
+                self.drop_experience(std::mem::take(&mut out.orbs));
                 if let Some(peer) = self.peers.get(&id) {
                     for payload in out.own {
                         if peer.tx.send(payload).is_err() {
@@ -1238,6 +1261,7 @@ impl State {
 
     /// Saves everything. What fails is tried again by the next save.
     fn save_all(&mut self) {
+        self.drop_death_experience();
         // The files know no falling blocks, so these come down before. The ones that still wait to
         // fall are part of the world.
         let mut drops = Vec::new();
@@ -1346,6 +1370,7 @@ impl State {
         }
         peer.session.put_away(&mut out);
         self.spawn_drops(out.drops);
+        self.drop_experience(peer.session.take_death_experience().into_iter().collect());
         if peer.announced {
             let mut payloads = Vec::new();
             if let Ok(payload) = (ent_cb::RemoveEntities {
@@ -1870,6 +1895,32 @@ mod tests {
     }
 
     #[test]
+    fn a_blast_throws_out_the_experience_of_a_furnace() {
+        use super::super::save::{SavedContainerV774, SavedStoveV774};
+        let (config, world, _, at) = sleeper();
+        let mut state = state_with(config, world);
+        let furnace = SavedStoveV774 {
+            lit_left: 0,
+            lit_total: 0,
+            cook: 0,
+            cook_total: 0,
+            experience_hundredths: 1000,
+        };
+        let container = SavedContainerV774 {
+            position: [at.x, at.y, at.z],
+            items: Vec::new(),
+            furnace: Some(furnace),
+        };
+        *state.config.chests.lock().unwrap() =
+            ChestStore::restore(&[container], &state.config.items);
+        state.apply_mob_output(MobOutput {
+            blocks: vec![([at.x, at.y, at.z], 0)],
+            ..MobOutput::default()
+        });
+        assert_eq!(state.mobs.orb_count(), 2, "7 and 3 points");
+    }
+
+    #[test]
     fn a_blast_beside_half_a_chest_leaves_a_single_one() {
         let (mut config, world, _, at) = sleeper();
         let half = |id: u32, half: &str| {
@@ -2036,6 +2087,35 @@ mod tests {
             (8192, Some(0)),
             "all of it lies on the ground"
         );
+    }
+
+    /// Experience comes out of the dead with the next tick, and a save can be before it.
+    #[test]
+    fn no_save_loses_what_a_dead_player_left() {
+        use super::hostile_tests::{OWNER, Server, config};
+        for leaves in [false, true] {
+            let mut server = Server::new(config());
+            let temp = tempfile::tempdir().unwrap();
+            let saves = SavesV774::new(Some(temp.path().join("saves")));
+            let (folder, _) = saves
+                .create("Test", 0, GameMode::Survival, WorldTypeV774::Flat, 0)
+                .unwrap();
+            let config = &server.state.config;
+            let (blocks, items) = (config.blocks.clone(), config.items.clone());
+            server.state.save = Some(saves.open_locked(&folder, blocks, items).unwrap());
+            let session = &mut server.state.peers.get_mut(&OWNER).unwrap().session;
+            session.set_level(16, &mut Output::default()).unwrap();
+            session.end(&mut Output::default()).unwrap();
+            if leaves {
+                server.state.handle(Inbound::Close(OWNER));
+            } else {
+                server.state.save_all();
+            }
+            let dir = saves.dir(&folder).unwrap();
+            let mobs = super::super::save::read_mobs(&dir).unwrap();
+            let points: i32 = mobs.orbs.iter().map(|orb| orb.value).sum();
+            assert_eq!(points, 100, "leaves: {leaves}");
+        }
     }
 
     /// The item stays in the world, so the connection would end again at every start.
