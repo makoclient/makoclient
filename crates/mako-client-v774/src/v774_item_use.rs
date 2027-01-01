@@ -7,6 +7,8 @@ use mako_protocol::v774::slot::{DataComponent, KineticCondition, Slot};
 use mako_render::v774::use_arms::SpearUse;
 use serde_json::{Map, Value};
 
+use crate::food_bar::FoodValue;
+
 /// Items that work at once when used in the air: the click swings, restarts the hand's rise and
 /// is used up (`1.21.11-projectiles`, `1.21.11-pvp` and `1.21.11-use-map-eye` traces). An empty map
 /// stays in the hand until the server has filled it.
@@ -56,6 +58,7 @@ pub fn lights_fire(name: &str) -> bool {
 
 /// Component ids of `minecraft:use_effects` and `minecraft:bundle_contents` in a slot's removed list.
 const USE_EFFECTS_ID: i32 = 5;
+const FOOD_ID: i32 = 23;
 const BUNDLE_CONTENTS_ID: i32 = 48;
 
 /// Whether a bundle in use throws a stack out after this many ticks: at once, and from the 13th tick on every
@@ -101,6 +104,33 @@ pub fn default_remainder(components: &Map<String, Value>) -> Option<(&str, i32)>
     let left = components.get("minecraft:use_remainder")?;
     let count = left.get("count").and_then(Value::as_i64).unwrap_or(1);
     Some((left.get("id")?.as_str()?, i32::try_from(count).ok()?))
+}
+
+/// What eating `slot` gives: its own `minecraft:food`, else the one of the item.
+pub fn food_value(slot: &Slot, components: &Map<String, Value>) -> Option<FoodValue> {
+    let own = slot.added.iter().find_map(|component| match component {
+        DataComponent::Food(food) => Some(food),
+        _ => None,
+    });
+    if let Some(own) = own {
+        return Some(FoodValue {
+            food: own.nutrition,
+            saturation: own.saturation,
+            always_edible: own.can_always_eat,
+        });
+    }
+    if slot.removed.contains(&FOOD_ID) {
+        return None;
+    }
+    let food = components.get("minecraft:food")?;
+    Some(FoodValue {
+        food: i32::try_from(food.get("nutrition")?.as_i64()?).ok()?,
+        saturation: food.get("saturation")?.as_f64()? as f32,
+        always_edible: food
+            .get("can_always_eat")
+            .and_then(Value::as_bool)
+            .unwrap_or(false),
+    })
 }
 
 /// The use of an item from its id and default components.
@@ -397,10 +427,32 @@ pub fn is_arrow(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mako_protocol::v774::slot::Food;
     use serde_json::json;
 
     fn components(value: Value) -> Map<String, Value> {
         value.as_object().cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn food_comes_from_the_stack_first_and_then_from_the_item() {
+        let steak = components(json!({"minecraft:food": {"nutrition": 8, "saturation": 12.8}}));
+        let value = |slot: &Slot, item: &Map<String, Value>| {
+            food_value(slot, item).map(|food| (food.food, food.saturation, food.always_edible))
+        };
+        let mut slot = Slot::empty();
+        assert_eq!(value(&slot, &steak), Some((8, 12.8, false)));
+        assert_eq!(value(&slot, &Map::new()), None);
+        slot.removed = vec![FOOD_ID];
+        assert_eq!(value(&slot, &steak), None);
+        slot.removed.clear();
+        slot.added = vec![DataComponent::Food(Food {
+            nutrition: 2,
+            saturation: 0.5,
+            can_always_eat: true,
+        })];
+        assert_eq!(value(&slot, &steak), Some((2, 0.5, true)));
+        assert_eq!(slot.added[0].id(), FOOD_ID);
     }
 
     #[test]

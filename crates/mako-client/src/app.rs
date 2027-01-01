@@ -85,6 +85,7 @@ use crate::containers::{ContainerUi, PlayerPreview};
 use crate::debug_screen::{self, DebugInfo, DebugSample};
 use crate::demo::{SPAWN, demo_world, section_positions};
 use crate::font::BitmapFont;
+use crate::food_bar::{FoodBar, FoodValue};
 use crate::fov::{self, FovEase};
 use crate::framestats::{MOUSE_COUNTS_PER_EVENT, Scene, spawn_heavy, tick_heavy};
 use crate::game_options::{Clouds, FullscreenMode, GameOptions};
@@ -140,7 +141,7 @@ use crate::sim::{Mount, Phase, Sim, TICK_SECONDS, camera_pitch, camera_yaw};
 use crate::skins::{Kind, Look, Skins, cache_dir};
 use crate::smooth_scroll::wheel_lines;
 use crate::sound::Sounds;
-use crate::survival::{self, Damage, Survival};
+use crate::survival::{self, Damage, Survival, always_edible, meal_of};
 use crate::tab_complete::TabCompletion;
 use crate::teardown;
 use crate::text::{LabelLayout, colored_glyphs, span_lines, spans_width};
@@ -9295,6 +9296,19 @@ impl App {
         }
     }
 
+    fn food_bar(&self, info: &HudInfo) -> Option<FoodBar> {
+        let style = self.mods.visual.food_bar?;
+        let held = self.world.inventory.held().and_then(|stack| {
+            let meal = meal_of(stack.item, stack.damage)?;
+            Some(FoodValue {
+                food: meal.food,
+                saturation: meal.saturation,
+                always_edible: always_edible(stack.item),
+            })
+        });
+        Some(FoodBar::new(style, info.food?, info.saturation, held))
+    }
+
     fn low_health(&self, now: Instant) -> f32 {
         let Some(warning) = self.mods.visual.low_health.filter(|_| self.has_vitals()) else {
             return 0.0;
@@ -10586,6 +10600,7 @@ impl App {
         self.hud.track_held(&self.world.inventory);
         self.hud.border_warning = self.border_warning(now);
         self.hud.low_health = self.low_health(now);
+        self.hud.food_bar = self.food_bar(&info);
         self.hud.server_ui.set_style(self.mods.ui);
         if self.chat_style != self.mods.ui.chat {
             self.chat_style = self.mods.ui.chat;

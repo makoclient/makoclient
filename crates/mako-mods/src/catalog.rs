@@ -1408,11 +1408,23 @@ pub const BUILTIN: &[ModInfo] = &[
     ModInfo {
         id: crate::SATURATION,
         name: "Saturation",
-        description: "Shows the saturation the server sent with your food level.",
+        description: "Shows your saturation as a number and on the food bar, and what the food in your hand gives.",
         category: Category::PvpHud,
         new: true,
         hud: Some((0.0, 0.85)),
         settings: &[
+            toggle(
+                "food_bar",
+                "Line on the food bar",
+                "Draws your saturation as a gold line under the food bar.",
+                true,
+            ),
+            toggle(
+                "held_food",
+                "Preview held food",
+                "Shows on the food bar what the food in your hand would give.",
+                true,
+            ),
             BACKGROUND,
             BLUR,
             BACKGROUND_COLOR,

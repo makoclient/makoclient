@@ -2,14 +2,16 @@ use glam::{Mat4, Vec3};
 use mako_mods::{
     BLOCK_OUTLINE, CUSTOM_SKY, FOV_CHANGER, FULLBRIGHT, GLINT_COLOR, GlintStyle, HIT_COLOUR,
     HURT_CAM, HitParticles, LOW_FIRE, LOW_HEALTH, MENU_BLUR, MOTION_BLUR, MenuBlur, ModConfig,
-    OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SHADERS, SettingValue, ShaderSettings,
-    VIEW_MODEL,
+    OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SATURATION, SHADERS, SettingValue,
+    ShaderSettings, VIEW_MODEL,
 };
 use mako_physics::{SLOWNESS_POTION_UUID, SPEED_POTION_UUID, SPRINT_UUID};
 use mako_render::BlurLook;
 use mako_render::custom_sky::{BuiltinSky, CustomSkyLook, SkySource};
 use mako_render::daylight::VANILLA_HURT_FLASH;
 use mako_render::outline::OutlineStyle;
+
+use crate::food_bar::FoodBarStyle;
 
 const FIRE_DROP: f32 = 0.4;
 const HAND_PIVOT: Vec3 = Vec3::new(0.56, -0.52, -0.72);
@@ -34,6 +36,7 @@ pub struct Visual {
     pub fire_alpha: f32,
     pub hand_offset: Mat4,
     pub low_health: Option<LowHealth>,
+    pub food_bar: Option<FoodBarStyle>,
     pub swap: Option<crate::hand::SwapStyle>,
     pub custom_sky: Option<CustomSkyLook>,
 }
@@ -81,6 +84,7 @@ impl Default for Visual {
             fire_alpha: 1.0,
             hand_offset: Mat4::IDENTITY,
             low_health: None,
+            food_bar: None,
             swap: None,
             custom_sky: None,
         }
@@ -136,6 +140,10 @@ impl Visual {
             below: number(config, LOW_HEALTH, "hearts", 4.0) * 2.0,
             strength: number(config, LOW_HEALTH, "strength", 70.0) / 100.0,
             pulse: config.flag(LOW_HEALTH, "pulse"),
+        });
+        visual.food_bar = active(SATURATION).then(|| FoodBarStyle {
+            line: config.flag(SATURATION, "food_bar"),
+            held_food: config.flag(SATURATION, "held_food"),
         });
         visual.swap = active(mako_mods::SMOOTH_SWAP).then(|| crate::hand::SwapStyle {
             speed: number(config, mako_mods::SMOOTH_SWAP, "speed", 150.0) / 100.0,

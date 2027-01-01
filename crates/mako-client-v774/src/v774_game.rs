@@ -77,6 +77,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::environment;
+use crate::food_bar::FoodBar;
 use crate::framestats::{
     ENTITIES, EVENTS, Entry, FrameStats, LABELS, Lap, MOUSE_COUNTS_PER_EVENT, NETWORK,
     PacketCounter, RECORD_STAGES, SlowInput, StageRecord,
@@ -8051,6 +8052,10 @@ impl Game {
                     .local
                     .crosshair_shown(&self.world, &self.assets.registry, &collider);
             input.mount_health = self.local.mount_health(&self.world);
+            input.food_bar = self.mod_hud.mods.visual.food_bar.map(|style| {
+                let held = self.local.held_food(&self.world);
+                FoodBar::new(style, input.food, input.saturation, held)
+            });
             follow_waypoints(&mut self.hud.locator, &self.world, &self.entities.motions);
             let eye = self.view_cam.eye();
             input.view = LocatorView {

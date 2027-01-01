@@ -18,6 +18,7 @@ use crate::command_block::{self, CommandBlockEdit};
 use crate::crosshair::{Crosshair, CrosshairContext};
 use crate::debug_screen::{DebugInfo, DebugLines};
 use crate::font::{BitmapFont, LINE};
+use crate::food_bar::FoodBar;
 use crate::held_name::{self, HeldName};
 use crate::items::ItemIcons;
 use crate::profile_chip::{self, Profile};
@@ -251,6 +252,7 @@ pub struct Hud {
     pub hardcore: bool,
     pub border_warning: f32,
     pub low_health: f32,
+    pub food_bar: Option<FoodBar>,
     pub local: bool,
     pub account_switch: bool,
     pub profile: Profile,
@@ -342,6 +344,7 @@ impl Hud {
             hardcore: false,
             border_warning: 0.0,
             low_health: 0.0,
+            food_bar: None,
             local: false,
             account_switch: false,
             profile: Profile::default(),
@@ -1111,6 +1114,22 @@ impl Hud {
                         rgb(WHITE),
                     );
                 }
+            }
+            if let Some(bar) = self.food_bar {
+                let pulse = self.vitals.preview_pulse();
+                if let Some(after) = bar.food_after() {
+                    for i in (food.max(0) / 2)..10 {
+                        let u = match (i * 2 + 1).cmp(&after) {
+                            std::cmp::Ordering::Less => 52.0 + filled,
+                            std::cmp::Ordering::Equal => 61.0 + filled,
+                            std::cmp::Ordering::Greater => break,
+                        };
+                        let x = right - i as f32 * 8.0 - 9.0;
+                        let y = top + self.vitals.food_offset(i as u32);
+                        ui.sprite(x, y, 9.0, 9.0, icon(u, 27.0, 9.0, 9.0), rgba(WHITE, pulse));
+                    }
+                }
+                bar.draw_line(ui, right, top, pulse);
             }
         }
         if let Some(air) = info.air {

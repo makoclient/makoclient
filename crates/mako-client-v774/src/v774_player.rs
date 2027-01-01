@@ -60,6 +60,7 @@ use mako_world_v774::{
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::Value;
 
+use crate::food_bar::FoodValue;
 use crate::ride_ready::{WALK_STEPS, Waiting, camel_pose, horse_standing};
 use crate::v774_adventure;
 use crate::v774_bob::{BobTick, ViewBob};
@@ -102,6 +103,7 @@ const BRUSH_USE_TICKS: f32 = 200.0;
 /// The Entity Animation numbers of the two arm swings (Minecraft Wiki, Java Edition protocol).
 const ANIMATE_MAIN_HAND: u8 = 0;
 const ANIMATE_OFF_HAND: u8 = 3;
+const OFF_HAND_MENU: usize = 45;
 // Entity data indices of the player's own entity (Entity, then Player).
 const COMMAND_LEAVE_BED: i32 = 0;
 const METADATA_SHARED_FLAGS: u8 = 0;
@@ -2968,6 +2970,22 @@ impl LocalPlayer {
     pub fn set_fov_mods(&mut self, no_sprint: bool, no_effects: bool) {
         self.no_sprint_fov = no_sprint;
         self.no_effects_fov = no_effects;
+    }
+
+    /// What eating the food in the main hand gives, else the food in the off hand.
+    pub fn held_food(&self, world: &World) -> Option<FoodValue> {
+        let inventory = &world.inventory;
+        [
+            Some(inventory.hotbar_item(self.selected_slot())),
+            inventory.player_slots.get(OFF_HAND_MENU),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|stack| !stack.is_empty())
+        .find_map(|stack| {
+            let item = self.dig_data.item(stack, &world.registries)?;
+            v774_item_use::food_value(stack, &item.components)
+        })
     }
 
     /// The texture ids of the pictures the worn armour draws over the view (a carved pumpkin's

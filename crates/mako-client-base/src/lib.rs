@@ -28,6 +28,7 @@ pub mod debug_screen;
 pub mod demo;
 pub mod environment;
 pub mod font;
+pub mod food_bar;
 pub mod fov;
 pub mod frame_graph;
 pub mod framestats;
