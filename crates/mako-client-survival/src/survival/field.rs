@@ -15,7 +15,7 @@ use super::persist::{finite_in_range, restored_stack, saved_stack};
 pub const PICKUP_DELAY: u32 = 10;
 pub const DEATH_PICKUP_DELAY: u32 = 40;
 const MAX_SAVED_DROPS: usize = 4096;
-/// A player file over 16 MiB does not open. Beyond so many items the data of written books counts.
+/// A player file over 128 MiB does not open. Beyond so many items the data of written books counts.
 const ALWAYS_SAVED_DROPS: usize = 256;
 const MAX_SAVED_TAGS: usize = 8 * 1024 * 1024;
 const MAX_MOTION: f64 = 3.9;
