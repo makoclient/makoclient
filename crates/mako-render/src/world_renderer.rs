@@ -3809,6 +3809,31 @@ mod tests {
     }
 
     #[test]
+    fn an_atlas_of_two_pages_gets_passes_and_a_flat_copy() {
+        let mut r = renderer();
+        let mut tall = crate::checker_atlas();
+        tall.image.rgba.extend_from_within(..);
+        tall.image.height *= 2;
+        for rect in tall.tiles.values_mut() {
+            rect.v0 /= 2.0;
+            rect.v1 /= 2.0;
+        }
+        for mips in [None, Some(Vec::new())] {
+            tall.mips = mips;
+            r.set_atlas(&tall);
+            assert_eq!(r.atlas_texture.depth_or_array_layers(), 2);
+            assert_eq!(r.atlas_view().texture().depth_or_array_layers(), 1);
+            assert_eq!(r.pipelines.len(), 4);
+        }
+        for passes in r.pipelines_v774.iter().flatten() {
+            assert_eq!(passes.len(), 4);
+        }
+        r.set_atlas(&crate::checker_atlas());
+        assert_eq!(r.atlas_texture.depth_or_array_layers(), 1);
+        assert_eq!(r.pipelines.len(), 4);
+    }
+
+    #[test]
     fn the_atlas_of_the_newer_version_selects_its_own_passes_and_tiles() {
         let mut r = renderer();
         assert!(!r.see_through_hides() && r.pipelines_v774.is_none());
