@@ -65,7 +65,7 @@ await shot("4-game");
 for (const path of ["privacy.html", "server-control.html"]) {
   await send("Page.navigate", { url: `http://127.0.0.1:4321/${path}` });
   await wait(1500);
-  await run(`[...document.querySelectorAll("td, th, code, dt, li")].find((cell) => /Song lyrics|now_playing|Now playing/.test(cell.textContent))?.scrollIntoView({ block: "center" })`);
+  console.log(path, await run(`(() => { const found = [...document.querySelectorAll("dt, code")].find((part) => /^(Song lyrics|now_playing)/.test(part.textContent.trim())); found?.scrollIntoView({ block: "center", behavior: "instant" }); return Boolean(found); })()`));
   await wait(400);
   await shot(path.replace(".html", ""));
 }
