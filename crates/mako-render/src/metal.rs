@@ -171,7 +171,7 @@ mod tests {
     }
 
     /// All shaders but the two of GPU culling, which needs the draw counts Metal does not have.
-    const SHADERS: [(&str, &str); 25] = [
+    const SHADERS: [(&str, &str); 27] = [
         ("blur", include_str!("blur.wgsl")),
         ("boxes", include_str!("boxes.wgsl")),
         ("clouds", include_str!("clouds.wgsl")),

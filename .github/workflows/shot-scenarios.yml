@@ -30,7 +30,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: shot-scenarios-${{ github.ref }}
+  group: shot-scenarios-${{ github.ref }}-${{ inputs.packs }}
   cancel-in-progress: true
 
 jobs:
