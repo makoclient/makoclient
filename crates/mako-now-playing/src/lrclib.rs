@@ -333,7 +333,10 @@ mod tests {
                 .unwrap();
             println!("{} recordings after {:?}", records.len(), asked.elapsed());
             let lyrics = fitting(records, length);
-            println!("lines that fit: {:?}", lyrics.as_ref().map(|lyrics| lyrics.lines().len()));
+            println!(
+                "lines that fit: {:?}",
+                lyrics.as_ref().map(|lyrics| lyrics.lines().len())
+            );
             lyrics.is_some()
         };
         assert!(ask("Auld Lang Syne", "Traditional", 171.0));

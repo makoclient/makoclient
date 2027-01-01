@@ -81,6 +81,40 @@ impl NowPlaying {
         }
     }
 
+    /// A made-up song at some second of it. Nobody is asked for anything.
+    pub fn record(
+        &mut self,
+        (seconds, length): (f64, f64),
+        lyrics: &str,
+        accent: u32,
+        look: NowPlayingLook,
+        font: &BitmapFont,
+        renderer: &mut Renderer,
+    ) {
+        let now = Instant::now();
+        let running = self.0.get_or_insert_with(|| Running {
+            watcher: Some(None),
+            finder: Some(None),
+            ..Running::default()
+        });
+        running.track = Track {
+            song: Some(Arc::new(Song {
+                id: 1,
+                title: "Paper Boats".to_owned(),
+                artist: "The Examples".to_owned(),
+            })),
+            since: now.checked_sub(std::time::Duration::from_secs_f64(seconds)),
+            age: 0.0,
+            playing: true,
+            clock: Some(Clock::new(now, seconds, 0.0, length)),
+            seconds,
+            accent: Some(accent),
+            asked: None,
+            lyrics: Lyrics::parse(lyrics).map(Arc::new),
+        };
+        running.update(look, font, renderer);
+    }
+
     pub fn view(&self) -> Option<NowPlayingView<'_>> {
         let Running { track, rows, .. } = self.0.as_ref()?;
         let song = track.song.as_ref().filter(|_| track.playing)?;

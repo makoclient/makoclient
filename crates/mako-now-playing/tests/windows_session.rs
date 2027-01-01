@@ -59,13 +59,19 @@ fn watch(watcher: &Watcher, start: Instant, seconds: u64) {
             let now = Instant::now();
             print!("{:6.2} ", (now - start).as_secs_f64());
             match update {
-                Update::Song(song) => println!("song {} {:?} by {:?}", song.id, song.title, song.artist),
+                Update::Song(song) => {
+                    println!("song {} {:?} by {:?}", song.id, song.title, song.artist)
+                }
                 Update::Clock(Some(clock)) => {
                     println!("clock {:.2} of {:.2}", clock.seconds(now), clock.length)
                 }
                 Update::Clock(None) => println!("no clock"),
                 Update::Cover(Some(cover)) => {
-                    println!("cover {} bytes, accent {:06x}", cover.rgba.len(), cover.accent)
+                    println!(
+                        "cover {} bytes, accent {:06x}",
+                        cover.rgba.len(),
+                        cover.accent
+                    )
                 }
                 Update::Cover(None) => println!("no cover"),
                 Update::Playing(on) => println!("playing {on}"),

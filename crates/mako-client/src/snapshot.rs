@@ -5356,6 +5356,55 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         before.yaw += 0.12;
         renderer.capture(&before)?;
     }
+    if let (true, Some(folder)) = (song.is_some(), std::env::var_os("MAKO_SONG_FRAMES")) {
+        const RATE: f64 = 30.0;
+        const SHOWN: f64 = 13.0;
+        const WORDS: &str = "[00:01.20]These words are written in the sky\n[00:04.60]each line comes when it is sung\n[00:08.00]and waits behind the hills\n[00:11.60]\n[00:20.00]The end";
+        let folder = Path::new(&folder);
+        std::fs::create_dir_all(folder)?;
+        let look = mako_client_base::visual::NowPlayingLook {
+            box_lyrics: true,
+            sky_lyrics: Some(mako_client_base::visual::SkyLyrics {
+                size: 1.0,
+                color: mako_client_base::visual::SkyLyricsColor::Sky,
+                pixels: false,
+            }),
+        };
+        let mut config = mako_mods::ModConfig::default();
+        config.set_enabled(mako_mods::NOW_PLAYING, true);
+        let mut playing = crate::now_playing::NowPlaying::default();
+        let mut layout = Vec::new();
+        let ahead = camera.yaw;
+        renderer.set_sky_words(None);
+        renderer.set_custom_sky(
+            custom_sky_scene(scene.name).map(|look| CustomSkyLook { speed: 1.0, ..look }),
+        );
+        for index in 0..(SHOWN * RATE) as u32 {
+            let seconds = f64::from(index) / RATE;
+            renderer.set_seconds(seconds as f32);
+            renderer.set_cloud_ticks(CLOUD_TICKS + seconds * 20.0);
+            camera.yaw = ahead + 0.1 * (seconds as f32 * 0.5).sin();
+            let times = (seconds, 20.0);
+            playing.record(times, WORDS, SONG_ACCENT, look, &font, &mut renderer);
+            if index % 30 == 0 {
+                std::thread::sleep(Duration::from_millis(300));
+                playing.record(times, WORDS, SONG_ACCENT, look, &font, &mut renderer);
+            }
+            let ui = renderer.ui_mut();
+            ui.begin(width, height, scale);
+            hud.draw(ui, &info, &inventory, Instant::now(), None, None);
+            let shown = HudFrame {
+                now_playing: playing.view(),
+                ..frame
+            };
+            let active = |id: &str| id == mako_mods::NOW_PLAYING;
+            hud_mods::draw_all(ui, &config, active, &shown, &mut layout);
+            let image = renderer.capture(&camera)?;
+            let png = mako_assets::encode_png(&image)?;
+            std::fs::write(folder.join(format!("{index:04}.png")), png)?;
+        }
+        return Ok(());
+    }
     if song.is_some() {
         // The words have come up after this.
         renderer.capture(&camera)?;

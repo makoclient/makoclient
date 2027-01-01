@@ -288,6 +288,7 @@ pub struct Renderer {
     tiles: TileRenderer,
     lod: LodRenderer,
     started: Instant,
+    fixed_seconds: Option<f32>,
     depth_view: wgpu::TextureView,
     /// The depth buffer lives in the GPU's tile memory only: see `depth_stays_in_tiles`.
     tile_depth: bool,
@@ -1364,6 +1365,7 @@ impl Renderer {
             tiles,
             lod,
             started: Instant::now(),
+            fixed_seconds: None,
             depth_view,
             tile_depth,
             render_scale: render_scale::FULL_PERCENT,
@@ -1869,6 +1871,15 @@ impl Renderer {
 
     pub fn set_custom_sky(&mut self, look: Option<crate::custom_sky::CustomSkyLook>) {
         self.sky.set_custom(look);
+    }
+
+    pub fn set_seconds(&mut self, seconds: f32) {
+        self.fixed_seconds = Some(seconds);
+    }
+
+    fn seconds(&self) -> f32 {
+        self.fixed_seconds
+            .unwrap_or_else(|| self.started.elapsed().as_secs_f32())
     }
 
     /// The words across the sky from now on. Without any the renderer keeps nothing for them, so
@@ -3023,7 +3034,7 @@ impl Renderer {
         self.tiles.prepare(
             &mut self.frame_uniforms,
             &view_proj,
-            [lit, gamma, ambient, self.started.elapsed().as_secs_f32()],
+            [lit, gamma, ambient, self.seconds()],
             self.world.light_extra(),
             self.world.boss_darken(),
         );
@@ -3032,12 +3043,12 @@ impl Renderer {
             &camera.sky_view_proj_with(aspect, SKY_NEAR, SKY_FAR, bob),
             &environment,
             self.sky_state.time,
-            self.started.elapsed().as_secs_f32(),
+            self.seconds(),
         );
         self.sky.prepare_preview(
             self.sky_preview,
             self.sky_state.time,
-            self.started.elapsed().as_secs_f32(),
+            self.seconds(),
             (self.config.width, self.config.height),
         );
         if let Some(words) = &mut self.sky_words {
@@ -3046,7 +3057,7 @@ impl Renderer {
                 [camera.yaw, camera.pitch],
                 &environment,
                 self.sky.custom_look(),
-                self.started.elapsed().as_secs_f32(),
+                self.seconds(),
             );
         }
         let holes = self.sky_words.as_ref().map(SkyWordsRenderer::holes);

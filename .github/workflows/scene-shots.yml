@@ -65,6 +65,46 @@ jobs:
           path: out/
           retention-days: 7
 
+  film:
+    if: contains(inputs.scenes, 'film')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries
+        run: |
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config mesa-vulkan-drivers libvulkan1 ffmpeg
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: rui314/setup-mold@v1
+      - run: cargo build --release -p mako-client --features mako-client/dev
+      - name: Minecraft 1.8.9 files from Mojang (read at runtime; never committed)
+        run: bash tools/fetch-minecraft-files.sh "$HOME/.minecraft"
+      - name: Draw the frames
+        shell: bash
+        env:
+          WGPU_BACKEND: vulkan
+          RUST_LOG: warn
+        run: |
+          set -u
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
+          mkdir -p film
+          for scene in song-nebula song-sunset song-clean; do
+            MAKO_SONG_FRAMES="$RUNNER_TEMP/$scene" timeout 1500 target/release/mako-client --screenshot "$RUNNER_TEMP/$scene.png" --size 1280x720 --scene "$scene" || echo "FAILED $scene"
+            ls "$RUNNER_TEMP/$scene" | wc -l
+            ffmpeg -y -loglevel error -framerate 30 -i "$RUNNER_TEMP/$scene/%04d.png" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart "film/$scene.mp4"
+            ffmpeg -y -loglevel error -framerate 30 -i "$RUNNER_TEMP/$scene/%04d.png" -vf "fps=15,scale=960:-1:flags=lanczos" -c:v libwebp_anim -lossless 0 -quality 72 -compression_level 6 -loop 0 "film/$scene.webp"
+            for at in 0039 0048 0060 0100 0136 0145 0160 0238 0246 0262 0330 0350 0380; do cp "$RUNNER_TEMP/$scene/$at.png" "film/$scene-$at.png"; done
+          done
+          ls -la film
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: film-${{ github.run_id }}
+          path: film/
+          retention-days: 7
+
   game:
     if: contains(inputs.scenes, 'game')
     runs-on: ubuntu-24.04
