@@ -23,6 +23,7 @@ mako-launcher-core = { path = "crates/mako-launcher-core" }
 mako-integrated-server = { path = "crates/mako-integrated-server" }
 mako-inventory = { path = "crates/mako-inventory" }
 mako-mods = { path = "crates/mako-mods" }
+mako-now-playing = { path = "crates/mako-now-playing" }
 mako-peakstone = { path = "crates/mako-peakstone" }
 peakstone-host = { path = "crates/peakstone-host" }
 mako-physics = { path = "crates/mako-physics" }
