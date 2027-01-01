@@ -42,7 +42,7 @@ use experience::Experience;
 pub use field::Pickup;
 use field::{DEATH_PICKUP_DELAY, DropField, PICKUP_DELAY};
 use fishing::{Fishing, ITEM_FISHING_ROD, RodUse};
-use food::meal_of;
+pub use food::{always_edible, meal_of};
 use inhabited::Inhabited;
 use orbs::OrbField;
 pub use rng::Rng;

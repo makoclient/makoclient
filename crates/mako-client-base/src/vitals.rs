@@ -5,6 +5,7 @@ const REGENERATION_CYCLE: u32 = 25;
 const BLINK_AFTER_DAMAGE: u32 = 20;
 const BLINK_AFTER_HEAL: u32 = 10;
 const BLINK_PERIOD: u32 = 3;
+const PREVIEW_CYCLE: u32 = 32;
 const SEED: u32 = 0x2545_f491;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -91,6 +92,12 @@ impl Vitals {
 
     pub fn blinking(&self) -> bool {
         self.blink_until > self.tick && ((self.blink_until - self.tick) / BLINK_PERIOD) % 2 == 1
+    }
+
+    /// A slow wave between 0.2 and 0.8, for what is only a preview.
+    pub fn preview_pulse(&self) -> f32 {
+        let ticks = (self.tick % PREVIEW_CYCLE) as f32 + (self.accumulator / TICK_SECONDS) as f32;
+        0.5 - 0.3 * (ticks / PREVIEW_CYCLE as f32 * std::f32::consts::TAU).cos()
     }
 
     pub fn old_health(&self) -> i32 {

@@ -1,6 +1,6 @@
 use mako_world::Effect;
 
-use super::effects::{HUNGER, NAUSEA, POISON};
+use super::effects::{HUNGER, ITEM_GOLDEN_APPLE, NAUSEA, POISON};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Meal {
@@ -49,6 +49,11 @@ pub fn meal_of(item: u16, damage: i16) -> Option<Meal> {
         424 => meal(6, 9.6),
         _ => None,
     }
+}
+
+/// Eaten also with a full food bar.
+pub fn always_edible(item: u16) -> bool {
+    item == ITEM_GOLDEN_APPLE
 }
 
 pub fn leftover_of(item: u16) -> Option<u16> {

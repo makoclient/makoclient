@@ -7,13 +7,13 @@
 pub use mako_client_base::{
     achievements, banner_tex, block_properties, book, border_view, boss, brand, chat, chat_badge,
     chat_history, chat_item, chat_view, chunk_borders, chunk_ram, clipboard, connect_error,
-    crosshair, debug_screen, demo, font, fov, frame_graph, framestats, game_options, hand, heads,
-    held_name, hitbox, hud, hud_mods, image_clipboard, items, keybinds, limiter, links, menu_theme,
-    mods, nametag, needles, net_types, owner_badge, picking, preview_art, profile_chip, safe_mode,
-    scoreboard_ui, screenshot, screenshot_actions, screenshot_panel, screenshot_upload,
-    server_packs, server_ui, sign_editor, skins, smooth_scroll, startup, statistics, stats_data,
-    text, text_field, titles, tooltip, ui_style, unicode_font, v774_settings, visual, vitals,
-    wheel, widgets,
+    crosshair, debug_screen, demo, font, food_bar, fov, frame_graph, framestats, game_options,
+    hand, heads, held_name, hitbox, hud, hud_mods, image_clipboard, items, keybinds, limiter,
+    links, menu_theme, mods, nametag, needles, net_types, owner_badge, picking, preview_art,
+    profile_chip, safe_mode, scoreboard_ui, screenshot, screenshot_actions, screenshot_panel,
+    screenshot_upload, server_packs, server_ui, sign_editor, skins, smooth_scroll, startup,
+    statistics, stats_data, text, text_field, titles, tooltip, ui_style, unicode_font,
+    v774_settings, visual, vitals, wheel, widgets,
 };
 pub use mako_client_base::{environment, health_tag, tnt_timer, waypoints};
 

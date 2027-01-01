@@ -8,6 +8,7 @@ use mako_render::hearts::HeartIcons;
 use mako_render::{Picture, Ui, Weight, rgb, rgba};
 use mako_world_v774::{InventoryState, ItemRegistry, PLAYER_MENU_SLOTS, RegistryLookups};
 
+use crate::food_bar::FoodBar;
 use crate::held_name;
 use crate::v774_held_name::HeldName;
 
@@ -1708,6 +1709,8 @@ pub struct HudInput {
     pub jump_bar: Option<(f32, bool)>,
     /// Where the locator bar's angles are taken from.
     pub view: LocatorView,
+    /// What the Saturation mod draws on the food bar.
+    pub food_bar: Option<FoodBar>,
 }
 
 /// The `attackIndicator` option.
@@ -1781,6 +1784,7 @@ impl HudInput {
             mount_health: None,
             jump_bar: player.jump_bar(),
             view: LocatorView::default(),
+            food_bar: None,
         }
     }
 
@@ -2176,6 +2180,26 @@ impl Hud {
                 Fill::Empty => {}
             }
         }
+        let Some(bar) = input.food_bar else {
+            return;
+        };
+        let pulse = self.vitals.preview_pulse();
+        if let Some(after) = bar.food_after() {
+            for slot in 0..BAR_SLOTS {
+                let added = match fill(after, slot) {
+                    new if new == fill(input.food, slot) => continue,
+                    Fill::Full => full,
+                    Fill::Half => half,
+                    Fill::Empty => break,
+                };
+                let (x, y) = food_pos(width, height, slot);
+                let y = y + self.vitals.food_offset(slot);
+                let color = rgba(WHITE, pulse);
+                ui.sprite(x, y, ICON_SIZE, ICON_SIZE, added.src(), color);
+            }
+        }
+        let (x, y) = food_pos(width, height, 0);
+        bar.draw_line(ui, x + ICON_SIZE, y, pulse);
     }
 
     /// The jump bar: the charge fills it, a resting camel shows the cooldown sprite.
@@ -2385,6 +2409,7 @@ mod tests {
             mount_health: None,
             jump_bar: None,
             view: LocatorView::default(),
+            food_bar: None,
         }
     }
 
@@ -2395,6 +2420,34 @@ mod tests {
         ui.begin(width, height, scale);
         hud.draw(&mut ui, input);
         ui.vertex_count() / 4
+    }
+
+    #[test]
+    fn the_saturation_mod_adds_its_line_and_the_held_food_to_the_food_bar() {
+        use crate::food_bar::{FoodBarStyle, FoodValue};
+        let style = FoodBarStyle {
+            line: true,
+            held_food: true,
+        };
+        let steak = FoodValue {
+            food: 8,
+            saturation: 12.8,
+            always_edible: false,
+        };
+        let plain = HudInput {
+            food: 9,
+            saturation: 4.0,
+            ..input()
+        };
+        let with = |held| HudInput {
+            food_bar: Some(FoodBar::new(style, 9, 4.0, held)),
+            ..plain.clone()
+        };
+        let drawn = |input: &HudInput| quads(input, 1920, 1080, 2.0);
+        // The gold line and the rest of its track.
+        assert_eq!(drawn(&with(None)), drawn(&plain) + 2);
+        // 9 to 17 points fill up icon 4, add 5 to 7 and half of 8; the line gets its own preview.
+        assert_eq!(drawn(&with(Some(steak))), drawn(&plain) + 4 + 5);
     }
 
     #[test]

@@ -51,7 +51,7 @@ The table is generated from the client's mod registry and checked by the `mako-m
 | `particle_changer` | Particle changer | Shows more or bigger crit and sharpness particles when hits land. | Off |
 | `menu_blur` | Menu blur | Blurs the game behind menus and inventories and sets its colour strength. | Off |
 | `speedometer` | Speedometer | Shows how fast you move. | Off |
-| `saturation` | Saturation | Shows the saturation the server sent with your food level. | Off |
+| `saturation` | Saturation | Shows your saturation as a number and on the food bar, and what the food in your hand gives. | Off |
 | `compass` | Compass | A compass strip that turns with you. | Off |
 | `inventory_hud` | Inventory HUD | Shows the items of your inventory on the screen. | Off |
 | `paper_doll` | Paper doll | Shows your own player model on the screen. | Off |
