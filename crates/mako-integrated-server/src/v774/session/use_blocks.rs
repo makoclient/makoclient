@@ -1,4 +1,4 @@
-//! A use click on a door, trapdoor, fence gate, button or lever.
+//! A use click on a work station, door, trapdoor, fence gate, button or lever.
 
 use mako_physics_v774::Direction;
 use mako_protocol::v774::entities::serverbound::UseItemOn;
@@ -8,8 +8,10 @@ use mako_world_v774::block_sounds::use_event;
 use super::{Output, Session, SessionError};
 use crate::v774::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use crate::v774::mobs::named_sound_payload;
+use crate::v774::stations::station;
 use crate::v774::world::ServerWorld;
 
+const CRAFTING_TABLE: &str = "crafting_table";
 const STONE_BUTTON_TICKS: u64 = 20;
 const WOODEN_BUTTON_TICKS: u64 = 30;
 const HINGE_PITCH: f32 = 0.9;
@@ -57,6 +59,12 @@ impl Session {
         world: &mut ServerWorld,
         out: &mut Output,
     ) -> Result<bool, SessionError> {
+        let name = self.config.blocks.short_name(state).unwrap_or_default();
+        let station = station(name);
+        if station.is_some() || name == CRAFTING_TABLE {
+            self.open_table(pos, station, out)?;
+            return Ok(true);
+        }
         let pitch = HINGE_PITCH + 0.1 * self.rng.unit() as f32;
         let Some(click) = self.clicked_block(pos, state, world, pitch) else {
             return Ok(false);

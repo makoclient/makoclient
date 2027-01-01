@@ -28,6 +28,7 @@ mod save;
 mod server;
 mod session;
 mod special;
+mod stations;
 mod tcp;
 mod terrain;
 mod terrain_v2;

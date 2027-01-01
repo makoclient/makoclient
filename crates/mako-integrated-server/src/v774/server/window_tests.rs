@@ -1,6 +1,8 @@
 //! What an open window does while the world goes on: a furnace that is filled late, a player who
 //! walks away, dies or leaves.
 
+mod stations;
+
 use mako_protocol::v774::entities::clientbound::{CloseContainer, OpenScreen};
 use mako_protocol::v774::entities::serverbound::ContainerClick;
 use mako_protocol::v774::play::serverbound::ClientCommand;

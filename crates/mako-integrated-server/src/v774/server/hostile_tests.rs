@@ -30,7 +30,7 @@ use crate::save::GameMode;
 pub(super) const OWNER: u64 = 1;
 const GUEST: u64 = 2;
 
-const BLOCKS: &[u8] = br#"{
+pub(super) const BLOCKS: &[u8] = br#"{
     "minecraft:air": {"states": [{"id": 0, "default": true}]},
     "minecraft:stone": {"states": [{"id": 1, "default": true}]},
     "minecraft:grass_block": {"states": [{"id": 9, "default": true}]},
