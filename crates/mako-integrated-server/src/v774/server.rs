@@ -948,11 +948,27 @@ impl State {
         };
         peer.last_attack = tick;
         peer.session.attacked();
-        let (_, out) =
+        let (hurt, out) =
             self.mobs
                 .player_attack(interact.target, attacker, base, speed, &self.config.items);
         self.apply_mob_output(out);
+        if hurt && let Some(peer) = self.peers.get_mut(&id) {
+            let mut reply = Output::default();
+            if peer.session.wear_by_blow(&mut reply).is_ok() {
+                self.reply(id, reply);
+            }
+        }
         true
+    }
+
+    /// Sends what came of something a player did: first what everybody hears, then its own part.
+    fn reply(&mut self, id: u64, reply: Output) {
+        self.broadcast(&reply.broadcast);
+        if let Some(peer) = self.peers.get(&id) {
+            for payload in reply.own {
+                let _ = peer.tx.send(payload);
+            }
+        }
     }
 
     /// The player file for a guest that logs in. Nobody gets in as the player whose world it is;

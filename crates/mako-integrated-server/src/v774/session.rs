@@ -112,6 +112,7 @@ mod held;
 mod sign_tests;
 mod signs;
 mod use_blocks;
+mod wear;
 mod windows;
 
 /// The sneak key in Player Input (minecraft.wiki/w/Java_Edition_protocol).
@@ -2557,6 +2558,7 @@ impl Session {
         match state.flatten() {
             Some(state) if state != AIR => {
                 let other = doubled::other_half(&self.config.blocks, world, pos, state);
+                let dug = self.wear_by_digging(state, out)?;
                 self.change_block(pos, AIR, world, out)?;
                 if let Some(other) = other {
                     self.change_block(other, AIR, world, out)?;
@@ -2574,10 +2576,11 @@ impl Session {
                 }
                 if self.mode.mortal() {
                     self.vitals.broke_block();
-                    if self.harvests(state) {
+                    if self.harvests(&dug.tool, state) {
                         self.drop_block_items(state, pos, out);
                     }
                 }
+                self.send_slot_updates(dug.worn.as_slice(), out)?;
             }
             _ => self.resend_block(pos, world, out)?,
         }
@@ -2676,9 +2679,9 @@ impl Session {
         dig::destroy_progress(tool, &block, None, &state)
     }
 
-    /// Whether breaking `state` with the held item yields drops: blocks that
+    /// Whether breaking `state` with `held` yields drops: blocks that
     /// need a tool (stone, ores) drop nothing when dug by hand.
-    fn harvests(&self, state: u32) -> bool {
+    fn harvests(&self, held: &Slot, state: u32) -> bool {
         let Some(name) = self.config.blocks.block_name(state) else {
             return true;
         };
@@ -2686,7 +2689,6 @@ impl Session {
         if !block.hardness.requires_tool {
             return true;
         }
-        let held = self.inventory.held_item();
         let tool = (!held.is_empty())
             .then(|| u16::try_from(held.item_id).ok())
             .flatten()
