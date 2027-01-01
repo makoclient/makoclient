@@ -8,6 +8,7 @@ use mako_protocol::v774::slot::{DataComponent, Slot};
 use mako_world_v774::ItemRegistry;
 use serde_json::Value;
 
+use super::GameData;
 use super::body::OFF_HAND;
 use super::{MAIN_HAND, Output, Session, SessionError};
 
@@ -24,6 +25,23 @@ const SHEARS: &str = "minecraft:shears";
 const FREE_FOR_SHEARS: [&str; 2] = ["minecraft:fire", "minecraft:soul_fire"];
 /// What a spear has. It pays in another way, when it stabs.
 const STABS: &str = "minecraft:piercing_weapon";
+
+/// These do not work in our worlds yet (#1440, I14). Until they do, an item that has one does not
+/// wear at all: it would break far too early, and for good.
+const SPARING: [&str; 2] = ["minecraft:unbreaking", "minecraft:mending"];
+
+fn spared(data: Option<&GameData>, stack: &Slot) -> bool {
+    let Some(data) = data else {
+        return false;
+    };
+    let numbers = SPARING.map(|name| data.number("minecraft:enchantment", name));
+    stack.added.iter().any(|component| match component {
+        DataComponent::Enchantments(list) => list
+            .iter()
+            .any(|&(id, level)| level > 0 && numbers.contains(&Some(id))),
+        _ => false,
+    })
+}
 
 /// The entity event that tells everybody that the item in a slot of the player's menu broke.
 fn broken(menu: usize) -> i8 {
@@ -136,6 +154,9 @@ impl Session {
         let Some(stack) = self.inventory.player_slots.get_mut(menu) else {
             return Ok(false);
         };
+        if spared(self.config.data.as_deref(), stack) {
+            return Ok(false);
+        }
         let Some((damage, limit)) = durability(&self.config.items, stack) else {
             return Ok(false);
         };
@@ -201,6 +222,7 @@ mod tests {
     use std::sync::Arc;
 
     use mako_protocol::packet::Packet;
+    use mako_protocol::v774::configuration::{Registry, RegistryEntry};
     use mako_protocol::v774::nbt::Nbt;
     use mako_protocol::v774::play::BlockPos;
     use mako_protocol::v774::slot::Tool;
@@ -208,7 +230,7 @@ mod tests {
 
     use super::*;
     use crate::save::GameMode;
-    use crate::v774::session::{HOTBAR_MENU_FIRST, ServerConfig};
+    use crate::v774::session::{EntityIds, HOTBAR_MENU_FIRST, ServerConfig};
     use crate::v774::world::{FlatBlocks, ServerWorld};
 
     const HAND: usize = HOTBAR_MENU_FIRST;
@@ -291,6 +313,46 @@ mod tests {
         let mut real = sword.clone();
         real.added[1] = damage(8);
         assert_eq!(worn(sword, 1), Some(real));
+    }
+
+    #[test]
+    fn unbreaking_and_mending_keep_an_item_whole_until_they_work() {
+        let registry = |id: &str, names: &[&str]| Registry {
+            id: id.to_owned(),
+            entries: names
+                .iter()
+                .map(|name| RegistryEntry {
+                    id: (*name).to_owned(),
+                    data: None,
+                })
+                .collect(),
+        };
+        let names = [
+            "minecraft:mending",
+            "minecraft:sharpness",
+            "minecraft:unbreaking",
+        ];
+        let data = GameData {
+            registries: vec![registry("minecraft:enchantment", &names)],
+            tags: Vec::new(),
+            entity_ids: EntityIds::default(),
+        };
+        let session = session();
+        let sword = |list: Vec<(i32, i32)>| {
+            let enchantments = DataComponent::Enchantments(list);
+            stack(&session, "iron_sword", vec![enchantments])
+        };
+        for (list, expected) in [
+            (vec![(0, 1)], true),
+            (vec![(1, 5)], false),
+            (vec![(1, 5), (2, 3)], true),
+            (vec![(2, 0)], false),
+            (Vec::new(), false),
+        ] {
+            let sword = sword(list);
+            assert_eq!(spared(Some(&data), &sword), expected, "{sword:?}");
+            assert!(!spared(None, &sword));
+        }
     }
 
     /// Run 53174682349: shears pay for what breaks at once, a stick with their component does not.

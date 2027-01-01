@@ -316,14 +316,7 @@ impl Session {
 
     /// One use of the tool in `hand`. Every tool that works on a block wears here.
     pub(super) fn wear_tool(&mut self, hand: i32, out: &mut Output) -> Result<(), SessionError> {
-        let [main, off] = self.held_ids();
-        let id = if hand == MAIN_HAND { main } else { off };
-        let item = u16::try_from(id).ok();
-        let item = item.and_then(|id| self.config.items.item(id));
-        match item.map(|item| item.max_damage) {
-            Some(durability) if durability > 0 => self.wear_held(hand, durability, out),
-            _ => Ok(()),
-        }
+        self.wear_held_by(hand, 1, out)
     }
 
     pub(super) fn stack_named(&self, name: &str, count: i32) -> Option<Slot> {
