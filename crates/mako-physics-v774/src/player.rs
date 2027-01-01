@@ -965,7 +965,6 @@ impl Player {
             && input.has_forward_impulse()
             && !blocked
             && has_food
-            && !wall
             && !shallow
             // Nobody starts to sprint while gliding (`glide_sprint_key`), but for a dive
             // (`glide_into_water_sprint`).
