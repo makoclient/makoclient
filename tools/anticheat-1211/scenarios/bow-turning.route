@@ -1,0 +1,215 @@
+# Draw and release a bow while moving, turning, jumping and sneaking on flat ground.
+chat /effect clear Bot
+3
+chat /clear Bot
+3
+chat /fill 232 67 20 262 69 44 air
+3
+chat /fill 232 67 20 262 69 20 stone
+3
+chat /fill 232 67 44 262 69 44 stone
+3
+chat /fill 232 67 20 232 69 44 stone
+3
+chat /fill 262 67 20 262 69 44 stone
+3
+chat /give Bot bow 1
+3
+chat /give Bot arrow 64
+3
+chat /give Bot bow 1
+10
+chat /tp Bot 247.5 67 32.5 0 0
+30
+1 slot=0
+9 turn=25
+4 forward
+8 back sprint rhold rclick turn=-16
+14 back jump sprint rhold rclick turn=-30
+10 forward sprint rhold rclick
+6 right jump sneak rhold turn=8
+3 forward left sprint rhold
+5 forward jump turn=25 pitch=-2
+8 forward sprint
+2 forward left jump rhold rclick turn=16 pitch=29
+6 right jump sneak rhold turn=18 pitch=27
+11 forward sprint
+5 forward sprint
+8 forward jump sneak rhold turn=36
+13 forward jump rhold rclick turn=-14
+8 back jump sneak sprint rhold turn=-23
+12 sprint rhold
+2 forward sprint turn=29 pitch=-8
+13 forward sprint
+8 forward rhold rclick
+12 forward rhold
+10 forward sprint rhold rclick
+14 back jump sneak sprint turn=-19
+9 back rhold rclick
+5 right jump sprint rhold rclick slot=0
+6 forward jump turn=26
+11 back jump sprint rhold turn=5 pitch=26 slot=0
+8 back jump sprint
+3 back jump rhold rclick turn=20 pitch=-10
+10 forward jump sprint
+14 forward rhold
+9 forward left sprint rhold
+9 left
+5 forward left rhold turn=-38 pitch=-5 slot=1
+10 right sprint turn=-36 pitch=11
+4 back jump
+9 forward
+10 jump
+4 sprint rhold rclick slot=0
+10 right sprint rhold rclick
+14 right jump sprint rhold
+7 forward jump rhold turn=-16 pitch=-10
+7 left jump rhold
+13 sneak
+12 rhold turn=40
+7 left rhold rclick
+3 forward right rhold turn=40 slot=0
+11 left sprint rhold
+5 forward sneak rhold turn=-16 pitch=3
+4 forward right sneak sprint turn=-28 pitch=19
+7 right jump rhold rclick turn=6
+5 forward jump sprint rhold
+8 forward left rhold
+8 forward
+13 forward jump rhold rclick
+5 forward right sprint
+8 slot=0
+13 forward left jump sprint rhold rclick turn=-8 pitch=11
+10 right rhold turn=36
+8 forward rhold rclick turn=23
+10
+chat /tp Bot 247.5 69 32.5 90 0
+30
+9 forward right sprint rhold rclick turn=18
+10 forward rhold turn=-15 pitch=11
+14 forward jump sneak rhold rclick
+3 right rhold
+10 forward rhold rclick turn=-30
+12 forward right turn=-10 pitch=13
+14 jump rhold rclick slot=0
+14 forward sprint rhold rclick turn=37
+9 left jump turn=-19
+4 forward left
+4 forward left sprint rhold rclick
+7 forward right rhold turn=16
+6 forward jump
+6 jump rhold turn=-10 pitch=20
+10 forward right
+7 left sprint turn=-37
+8 jump turn=-6
+10 back turn=-9 pitch=12
+12 left jump sneak sprint
+8 left jump rhold rclick
+7 forward sneak sprint rhold rclick turn=-12
+13 left jump turn=18 slot=0
+8 rhold rclick turn=33
+13 forward jump sprint rhold rclick turn=29 pitch=21 slot=1
+6 right sprint
+4 forward right turn=39
+14 right rhold
+6
+6 forward
+2 forward sprint
+14 forward right sneak rhold rclick turn=-28
+14 right rhold rclick turn=26 pitch=7 slot=0
+9 left rhold rclick
+4 left jump sneak sprint rhold rclick turn=-26
+13 forward rhold rclick turn=29
+8 forward sprint
+4 forward right jump sprint rhold rclick turn=15
+14 left jump turn=-16
+11 left jump sprint rhold
+6 forward right jump sprint rhold rclick turn=-21
+8 left jump rhold rclick turn=-18
+7 left sprint rhold slot=1
+12 jump sprint rhold
+4 back jump sneak rhold rclick turn=-13
+6 back jump rhold rclick
+11
+8 forward right jump sneak rhold turn=21 pitch=23
+7 forward jump sprint rhold rclick turn=-20 pitch=25
+9 forward right sprint rhold
+10 left sprint turn=-10 pitch=24
+9 forward rhold turn=-2 pitch=21
+8 forward jump rhold
+10 forward rhold
+6 forward left jump rhold rclick slot=1
+12 left turn=-22 pitch=-1
+10 jump rhold slot=0
+6 back
+14 right jump rhold rclick
+7 left jump rhold rclick turn=39
+2 left jump
+10
+chat /tp Bot 247.5 69 32.5 180 0
+30
+6 forward right rhold rclick turn=-12
+3 sprint rhold
+4 forward
+14 forward right rhold
+12 left rhold rclick turn=38
+12 back sprint rhold rclick turn=-5 pitch=-2
+10 forward left rhold rclick
+2 right sneak sprint
+4 right rhold
+12 forward sprint rhold turn=35 pitch=27
+7 forward jump rhold rclick turn=36
+2 back rhold rclick turn=-6
+9 sprint rhold rclick
+9 forward left sprint rhold
+12 forward left jump sprint rhold rclick turn=4
+9 forward jump sneak turn=17
+7 forward jump sprint turn=-20 pitch=9
+6 forward jump sneak rhold rclick turn=4
+14 forward jump rhold rclick turn=-21 pitch=13
+6 forward left jump rhold
+8 forward sprint rhold rclick
+6 forward sprint rhold rclick
+13 forward right rhold
+6 forward jump rhold rclick
+2 jump sprint turn=7
+14 back turn=8
+2 forward sprint rhold rclick turn=23
+2 forward left rhold rclick
+6 forward turn=-38
+10 jump rhold rclick turn=14 pitch=22
+3 left
+12 forward right sprint
+12 forward turn=33
+8 forward rhold
+8 forward sprint turn=17 pitch=20
+13 forward jump sprint rhold rclick
+10 forward right jump
+10 right rhold rclick turn=15
+12 right rhold rclick
+10 forward jump sprint rhold rclick
+8 forward right jump sprint turn=-25
+14 forward left sneak rhold rclick
+4 back jump sprint rhold turn=-28
+6 back jump rhold rclick turn=14 slot=1
+7 left sneak rhold
+11 right
+2 right rhold rclick turn=36 slot=2
+9 forward
+10 forward left jump sprint rhold rclick
+9 right rhold rclick turn=11 pitch=2
+8 forward left jump
+10 forward rhold turn=28
+2 back sprint rhold
+2 right rhold turn=-38 pitch=-6
+13 back rhold rclick turn=-26 pitch=28
+10 forward jump rhold rclick
+14 left jump rhold rclick turn=26
+14 forward rhold rclick
+14 forward jump sprint
+13 back
+10
+chat /tp Bot 247.5 69 32.5 270 0
+30
+chat /fill 232 67 20 262 69 44 air
+10
