@@ -3131,10 +3131,18 @@ impl App {
         let resume = meta.player.filter(|_| !player_data.dead);
         let terrain = meta.terrain();
         let view = self.options.benchmark.as_ref().and_then(|b| b.view);
+        let place: Option<Vec<f64>> = std::env::var("MAKO_CHECK_PLACE").ok().map(|place| {
+            place
+                .split(' ')
+                .filter_map(|part| part.parse().ok())
+                .collect()
+        });
+        let place = place.filter(|place| place.len() == 5);
         let start = match view {
             Some(view) => Some(benchmark_start(&terrain, view)),
             None => resume.map(|player| [player.x, player.y, player.z]),
         };
+        let start = place.as_ref().map(|p| [p[0], p[1], p[2]]).or(start);
         let (mut session, world, spawn) = sandbox::open(terrain, store, start);
         let surface = self
             .game_options
@@ -3169,6 +3177,9 @@ impl App {
             Some(view) => (view.yaw, view.pitch),
             None => resume.map_or((0.0, 0.0), |p| (p.yaw, p.pitch)),
         };
+        let (yaw, pitch) = place
+            .as_ref()
+            .map_or((yaw, pitch), |p| (p[3] as f32, p[4] as f32));
         self.sim.spawn(spawn[0], spawn[1], spawn[2], yaw, pitch);
         self.sim.sync_camera(&mut self.camera);
         self.mesh_queue.push(&section_positions(&self.world));
@@ -3246,7 +3257,16 @@ impl App {
             .map(|entry| entry.folder)
             .or_else(|| {
                 saves
-                    .create("New World", random_seed(), GameMode::Survival, now_ms())
+                    .create(
+                        "New World",
+                        if std::env::var_os("MAKO_CHECK_PLACE").is_some() {
+                            0
+                        } else {
+                            random_seed()
+                        },
+                        GameMode::Creative,
+                        now_ms(),
+                    )
                     .ok()
                     .map(|(folder, _)| folder)
             });
@@ -6283,6 +6303,9 @@ impl App {
     }
 
     fn focus_lost(&mut self) {
+        if std::env::var_os("MAKO_CHECK_PLACE").is_some() {
+            return;
+        }
         self.sync_modifiers(ModifiersState::empty());
         self.release_held_input();
         self.held_codes.clear();

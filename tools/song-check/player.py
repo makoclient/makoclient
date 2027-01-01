@@ -59,6 +59,7 @@ class Player(dbus.service.Object):
             return {"Identity": "Check"}
         if not self.looks:
             say("the game asked for the first time")
+            self.change(self.song)
             for when, action, value in self.plan["steps"]:
                 GLib.timeout_add(int(when * 1000), self.step, action, value)
         self.looks.append(time.monotonic())

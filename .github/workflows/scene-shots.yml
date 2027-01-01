@@ -165,6 +165,7 @@ jobs:
           check nebula-189 1.8.9 short.json "$nebula"
           check nebula-1211 1.21.11 short.json "$nebula"
           sunset='{"mods":{"now_playing":{"enabled":true,"settings":{"lyrics":"Box and sky"}},"custom_sky":{"enabled":true,"settings":{"sky":"Sunset"}},"environment":{"enabled":true,"settings":{"time":"Sunset"}}}}'
+          check sunset-189 1.8.9 short.json "$sunset"
           check sunset-1211 1.21.11 short.json "$sunset"
           check box-only-189 1.8.9 short.json '{"mods":{"now_playing":{"enabled":true}}}'
           QUIET=1 check off-189 1.8.9 short.json '{"mods":{}}'

@@ -24,7 +24,7 @@ printf 'fullscreen:true\npauseOnLostFocus:false\nrenderDistance:8\nmaxFps:60\nen
 export MAKO_CONFIG_DIR="$config" MAKO_MINECRAFT_DIR="$HOME/.minecraft"
 export MAKO_LYRICS_ADDRESS="http://127.0.0.1:8099/api/search"
 case "$version" in
-  1.8.9) args=(--singleplayer) ;;
+  1.8.9) args=(--singleplayer); export MAKO_CHECK_PLACE="-24 79 -26 0 -9" ;;
   *) args=(--game-version "$version" --host --host-port "$((27000 + RANDOM % 900))") ;;
 esac
 timeout 600 "$root/target/release/mako-client" "${args[@]}" --name MakoDev > "$out/client.log" 2>&1 &

@@ -3029,7 +3029,14 @@ impl Renderer {
         self.tiles.prepare(
             &mut self.frame_uniforms,
             &view_proj,
-            [lit, gamma, ambient, (self.fixed_seconds.unwrap_or_else(|| self.started.elapsed().as_secs_f32()))],
+            [
+                lit,
+                gamma,
+                ambient,
+                (self
+                    .fixed_seconds
+                    .unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
+            ],
             self.world.light_extra(),
             self.world.boss_darken(),
         );
@@ -3038,12 +3045,16 @@ impl Renderer {
             &camera.sky_view_proj_with(aspect, SKY_NEAR, SKY_FAR, bob),
             &environment,
             self.sky_state.time,
-            (self.fixed_seconds.unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
+            (self
+                .fixed_seconds
+                .unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
         );
         self.sky.prepare_preview(
             self.sky_preview,
             self.sky_state.time,
-            (self.fixed_seconds.unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
+            (self
+                .fixed_seconds
+                .unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
             (self.config.width, self.config.height),
         );
         if let Some(words) = &mut self.sky_words {
@@ -3052,7 +3063,9 @@ impl Renderer {
                 [camera.yaw, camera.pitch],
                 &environment,
                 self.sky.custom_look(),
-                (self.fixed_seconds.unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
+                (self
+                    .fixed_seconds
+                    .unwrap_or_else(|| self.started.elapsed().as_secs_f32())),
             );
         }
         let holes = self.sky_words.as_ref().map(SkyWordsRenderer::holes);
