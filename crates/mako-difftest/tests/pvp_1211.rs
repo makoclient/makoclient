@@ -3,6 +3,8 @@
 //! and every tick its packets, motion, pose, hands and attack charge must be the real ones.
 //! Recorded with `tools/oracle-1211` (`play_packets`, `remote_motion`).
 
+mod game_blocks;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -136,6 +138,8 @@ const SETS: &[&str] = &[
     "1.21.11-mixed-moves",
     "1.21.11-reach-limit",
 ];
+/// A bow drawn and let go while walking, jumping and turning over blocks of odd heights.
+const BOW_SET: &str = "1.21.11-bow-moves";
 /// Pistons beside the player, with every block of the scene and every block under way.
 const PISTON_SETS: [&str; 4] = [
     "1.21.11-pistons",
@@ -588,7 +592,11 @@ fn cell(name: &str) -> Result<[i32; 3]> {
 
 impl Game {
     fn new(scenario: &Value, ticks: &[Value]) -> Result<Self> {
-        let blocks = block_list()?;
+        let blocks = if scenario["set"] == BOW_SET {
+            game_blocks::game()?.registry
+        } else {
+            block_list()?
+        };
         let wears = scenario["set"] == WEAR_SET;
         let every_item = if wears { item_list()? } else { Vec::new() };
         let mut listing = items();
@@ -2104,6 +2112,11 @@ fn replay_all(sets: &[&str]) -> Result {
         failures.join("\n")
     );
     Ok(())
+}
+
+#[test]
+fn bow_moves_match_the_real_client_tick_for_tick() -> Result {
+    replay_all(&[BOW_SET])
 }
 
 /// A block the player breaks is out of the way for the move of the same tick.
