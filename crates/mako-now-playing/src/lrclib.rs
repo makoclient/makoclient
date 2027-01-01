@@ -15,6 +15,11 @@ use crate::query::{Query, queries};
 use crate::watch::Song;
 
 const SEARCH: &str = "https://lrclib.net/api/search";
+
+fn address() -> String {
+    std::env::var("MAKO_LYRICS_ADDRESS").unwrap_or_else(|_| SEARCH.to_owned())
+}
+
 const USER_AGENT: &str = concat!(
     "Mako Client v",
     env!("MAKO_RELEASE_VERSION"),
@@ -234,7 +239,7 @@ struct Service {
 impl Service {
     fn new() -> Self {
         let client = Client::builder()
-            .https_only(true)
+            .https_only(address() == SEARCH)
             .user_agent(USER_AGENT)
             .connect_timeout(Duration::from_secs(10))
             .timeout(ANSWER_TIME)
@@ -262,7 +267,7 @@ impl Ask for Service {
 
 fn search_url(query: &Query) -> Option<Url> {
     let parts = [("track_name", &query.title), ("artist_name", &query.artist)];
-    Url::parse_with_params(SEARCH, parts).ok()
+    Url::parse_with_params(&address(), parts).ok()
 }
 
 fn read(response: Response) -> Result<Vec<Record>, Failure> {
@@ -313,6 +318,28 @@ fn random_part() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore]
+    fn the_real_service_answers() {
+        let mut service = Service::new();
+        let mut ask = |title: &str, artist: &str, length: f64| {
+            let asked = Instant::now();
+            let records = service
+                .ask(&Query {
+                    title: title.to_owned(),
+                    artist: artist.to_owned(),
+                })
+                .unwrap();
+            println!("{} recordings after {:?}", records.len(), asked.elapsed());
+            let lyrics = fitting(records, length);
+            println!("lines that fit: {:?}", lyrics.as_ref().map(|lyrics| lyrics.lines().len()));
+            lyrics.is_some()
+        };
+        assert!(ask("Auld Lang Syne", "Traditional", 171.0));
+        assert!(!ask("Auld Lang Syne", "Traditional", 1.0));
+        assert!(!ask("zq xv no song has this name", "qz vx nobody", 171.0));
+    }
 
     const SONG: &str = "[00:01.00]paper boats\n[00:05.00]on a small lake";
 

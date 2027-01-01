@@ -4,11 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       scenes:
-        description: Snapshot scene names, separated by spaces
+        description: Which checks to run (game windows site service)
         required: true
-        default: objects-maps
+        default: game windows site service
       size:
-        description: Image size
+        description: Unused here
         required: false
         default: 1280x720
 
@@ -16,11 +16,56 @@ permissions:
   contents: read
 
 concurrency:
-  group: scene-shots-${{ github.ref }}
+  group: scene-shots-${{ github.ref }}-${{ inputs.scenes }}
   cancel-in-progress: true
 
 jobs:
-  shots:
+  service:
+    if: contains(inputs.scenes, 'service')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update -q && sudo apt-get install -yq --no-install-recommends libssl-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p mako-now-playing --lib -- --ignored --nocapture the_real_service_answers
+
+  windows:
+    if: contains(inputs.scenes, 'windows')
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p mako-now-playing
+      - name: The service that keeps the media sessions
+        shell: pwsh
+        run: |
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version | Format-List
+          Get-Service | Where-Object { $_.Name -like 'NPSM*' -or $_.Name -like 'Audio*' } | Format-Table Name, Status, StartType
+          Get-Service | Where-Object { $_.Name -like 'NPSMSvc*' -and $_.Status -ne 'Running' } | ForEach-Object { try { Start-Service $_.Name -ErrorAction Stop; "started $($_.Name)" } catch { "cannot start $($_.Name): $_" } }
+          query session
+      - run: cargo test -p mako-now-playing --test windows_session -- --ignored --nocapture
+
+  site:
+    if: contains(inputs.scenes, 'site')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - run: timeout 240 node tools/song-check/site.mjs out/site
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: site-${{ github.run_id }}
+          path: out/
+          retention-days: 7
+
+  game:
+    if: contains(inputs.scenes, 'game')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -28,96 +73,65 @@ jobs:
       - name: System libraries
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config xvfb openbox xdotool imagemagick dbus dbus-x11 python3-dbus python3-gi python3-pil mesa-vulkan-drivers libvulkan1
       - uses: dtolnay/rust-toolchain@stable
-      - name: Find a software Vulkan driver
-        shell: bash
-        run: |
-          set -u
-          uname -a
-          cat /etc/os-release 2>/dev/null | head -n 3 || true
-          icd=""
-          for f in /usr/share/vulkan/icd.d/lvp_icd*.json /etc/vulkan/icd.d/lvp_icd*.json; do
-            if [ -f "$f" ]; then icd="$f"; break; fi
-          done
-          if [ -z "$icd" ]; then
-            dir="$RUNNER_TEMP/lavapipe"
-            rm -rf "$dir"
-            mkdir -p "$dir/debs" "$dir/root"
-            if command -v apt-get >/dev/null 2>&1; then
-              cd "$dir/debs"
-              wanted="mesa-vulkan-drivers libvulkan1"
-              deps="$(apt-cache depends --recurse --no-recommends --no-suggests --no-conflicts \
-                --no-breaks --no-replaces --no-enhances mesa-vulkan-drivers libvulkan1 \
-                | grep '^[a-z0-9]' | sort -u)"
-              for pkg in $wanted $deps; do
-                if ! dpkg -s "$pkg" >/dev/null 2>&1 || [ "$pkg" = mesa-vulkan-drivers ]; then
-                  apt-get download "$pkg" >/dev/null 2>&1 && echo "downloaded $pkg" || echo "cannot download $pkg"
-                fi
-              done
-              for deb in *.deb; do [ -f "$deb" ] && dpkg -x "$deb" "$dir/root"; done
-            elif command -v dnf >/dev/null 2>&1; then
-              cd "$dir/debs"
-              dnf download --setopt=cachedir="$dir/cache" mesa-vulkan-drivers vulkan-loader || true
-              for rpm in *.rpm; do [ -f "$rpm" ] && (cd "$dir/root" && rpm2cpio "$dir/debs/$rpm" | cpio -idm --quiet); done
-            fi
-            lib="$(find "$dir/root" -name 'libvulkan_lvp.so' | head -n 1)"
-            json="$(find "$dir/root" -name 'lvp_icd*.json' | head -n 1)"
-            if [ -n "$lib" ] && [ -n "$json" ]; then
-              sed -i "s#\"library_path\": *\"[^\"]*\"#\"library_path\": \"$lib\"#" "$json"
-              icd="$json"
-              libs="$(find "$dir/root" -name '*.so*' -printf '%h\n' | sort -u | paste -sd: -)"
-              echo "LD_LIBRARY_PATH=$libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
-            fi
-          fi
-          if [ -z "$icd" ]; then
-            echo "No lavapipe driver on this runner and none could be unpacked without root."
-            exit 1
-          fi
-          echo "lavapipe: $icd"
-          echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-          echo "VK_DRIVER_FILES=$icd" >> "$GITHUB_ENV"
+      - uses: rui314/setup-mold@v1
       - run: cargo build --release -p mako-client --features mako-client/dev
-      - name: Minecraft 1.8.9 client jar from Mojang (textures are read at runtime; never committed)
+      - name: Minecraft files from Mojang (read at runtime; never committed)
         run: |
           set -euo pipefail
-          dir="$HOME/.minecraft/versions/1.8.9"
-          mkdir -p "$dir"
-          meta="$(curl -fsSL https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.versions[] | select(.id == "1.8.9") | .url')"
-          curl -fsSL "$meta" -o "$dir/1.8.9.json"
-          read -r url sha < <(jq -r '.downloads.client | "\(.url) \(.sha1)"' "$dir/1.8.9.json")
-          curl -fsSL "$url" -o "$dir/1.8.9.jar"
-          echo "$sha  $dir/1.8.9.jar" | sha1sum -c -
-      - name: Render scenes
+          bash tools/fetch-minecraft-files.sh "$HOME/.minecraft"
+          MAKO_GAME_VERSION=1.21.11 bash tools/fetch-minecraft-files.sh "$HOME/.minecraft"
+          assets="$HOME/.minecraft/assets"
+          id="$(jq -r .assetIndex.id "$HOME/.minecraft/versions/1.21.11/1.21.11.json")"
+          for name in sounds.json font/include/unifont{,_pua}.json font/unifont{,_jp,_pua}.zip textures/gui/title/background/panorama_{0..5}.png; do
+            hash="$(jq -r --arg n "minecraft/$name" '.objects[$n].hash' "$assets/indexes/$id.json")"
+            mkdir -p "$assets/objects/${hash:0:2}"
+            curl -fsSL "https://resources.download.minecraft.net/${hash:0:2}/$hash" -o "$assets/objects/${hash:0:2}/$hash"
+            echo "$hash  $assets/objects/${hash:0:2}/$hash" | sha1sum -c -
+          done
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Block and item reports from Mojang's data generator
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/report-work"; reports="$HOME/.minecraft/versions/1.21.11/reports"
+          mkdir -p "$work" "$reports"
+          meta="$(curl -fsSL https://piston-meta.mojang.com/mc/game/version_manifest_v2.json | jq -r '.versions[] | select(.id == "1.21.11") | .url')"
+          curl -fsSL "$meta" -o "$work/version.json"
+          read -r url sha < <(jq -r '.downloads.server | "\(.url) \(.sha1)"' "$work/version.json")
+          curl -fsSL "$url" -o "$work/server.jar"
+          echo "$sha  $work/server.jar" | sha1sum -c -
+          (cd "$work" && java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports --output out > generator.log 2>&1) || { tail -n 30 "$work/generator.log"; exit 1; }
+          cp "$work"/out/reports/blocks.json "$work"/out/reports/items.json "$work"/out/reports/registries.json "$reports/"
+      - name: Play songs to the real game
         shell: bash
         env:
           WGPU_BACKEND: vulkan
-          RUST_LOG: warn
-          SCENES: ${{ inputs.scenes }}
-          SIZE: ${{ inputs.size }}
+          RUST_LOG: info,wgpu_hal=off,wgpu_core=warn
         run: |
-          set -o pipefail
-          mkdir -p scene-shots
-          failed=0
-          for scene in $SCENES; do
-            case "$scene" in
-              *[!a-z0-9-]*) echo "skip bad scene name"; failed=1; continue ;;
-            esac
-            echo "== $scene"
-            if ! timeout 1200 target/release/mako-client --screenshot "scene-shots/$scene.png" \
-                --size "$SIZE" --scene "$scene" 2>&1 | tee "scene-shots/$scene.log" | tail -n 5; then
-              failed=1
-            fi
-            [ -f "scene-shots/$scene.png" ] || { echo "FAIL $scene"; failed=1; }
-          done
-          if grep -h "checker atlas" scene-shots/*.log >/dev/null 2>&1; then
-            echo "No Minecraft 1.8.9 assets on this runner: the shots use the checker atlas."
-          fi
-          ls -la scene-shots
-          exit $failed
+          set -u
+          icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
+          export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
+          python3 tools/song-check/plans.py "$RUNNER_TEMP/song data"
+          check() { dbus-run-session -- bash tools/song-check/run.sh "$@"; }
+          both='{"mods":{"now_playing":{"enabled":true,"settings":{"lyrics":"Box and sky"}}}}'
+          check song-189 1.8.9 plan.json "$both"
+          check song-1211 1.21.11 plan.json "$both"
+          nebula='{"mods":{"now_playing":{"enabled":true,"settings":{"lyrics":"Box and sky"}},"custom_sky":{"enabled":true,"settings":{"sky":"Nebula"}},"environment":{"enabled":true,"settings":{"time":"Night"}}}}'
+          check nebula-189 1.8.9 short.json "$nebula"
+          check nebula-1211 1.21.11 short.json "$nebula"
+          sunset='{"mods":{"now_playing":{"enabled":true,"settings":{"lyrics":"Box and sky"}},"custom_sky":{"enabled":true,"settings":{"sky":"Sunset"}},"environment":{"enabled":true,"settings":{"time":"Sunset"}}}}'
+          check sunset-1211 1.21.11 short.json "$sunset"
+          check box-only-189 1.8.9 short.json '{"mods":{"now_playing":{"enabled":true}}}'
+          QUIET=1 check off-189 1.8.9 short.json '{"mods":{}}'
+          QUIET=1 check off-1211 1.21.11 short.json '{"mods":{}}'
+          find out -name '*.png' | sort
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: scene-shots-${{ github.run_id }}
-          path: scene-shots/
+          name: game-${{ github.run_id }}
+          path: out/
           retention-days: 7

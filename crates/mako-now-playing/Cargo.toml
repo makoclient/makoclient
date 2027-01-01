@@ -21,5 +21,8 @@ zbus = "5"
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Foundation", "Media_Control", "Storage_Streams"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { version = "0.62", features = ["Media", "Media_Core", "Media_Playback", "Storage_Streams"] }
+
 [lints]
 workspace = true
