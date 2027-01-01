@@ -1,4 +1,5 @@
 use rayon::prelude::*;
+use serde_json::Value;
 
 use crate::{Image, VersionJar, decode_png};
 
@@ -314,10 +315,21 @@ impl VersionJar {
     pub fn mob_textures(&mut self) -> Vec<Option<Image>> {
         let raw: Vec<_> = MOB_TEXTURES
             .iter()
-            .map(|spec| (spec, self.read(spec.path)))
+            .enumerate()
+            .map(|(index, spec)| {
+                let is_fire =
+                    index == MobTexture::FireLow.index() || index == MobTexture::FireHigh.index();
+                if is_fire {
+                    let (bytes, meta) = self.read_top_with_meta(spec.path);
+                    (true, spec, bytes, meta)
+                } else {
+                    (false, spec, self.read(spec.path), None)
+                }
+            })
             .collect();
-        raw.into_par_iter()
-            .map(|(spec, bytes)| {
+        let mut images: Vec<Option<Image>> = raw
+            .into_par_iter()
+            .map(|(is_fire, spec, bytes, meta)| {
                 let image = match bytes.and_then(|bytes| decode_png(&bytes)) {
                     Ok(image) => image,
                     Err(e) => {
@@ -325,10 +337,180 @@ impl VersionJar {
                         return None;
                     }
                 };
-                crop_frame(image, spec)
+                if is_fire {
+                    fit_fire_strip(image, meta.as_deref(), spec.path, spec.width, spec.height)
+                } else {
+                    crop_frame(image, spec)
+                }
             })
-            .collect()
+            .collect();
+        if !self.packs.is_empty() {
+            for (index, slot) in images.iter_mut().enumerate() {
+                if slot.is_some() {
+                    continue;
+                }
+                let spec = &MOB_TEXTURES[index];
+                let is_fire =
+                    index == MobTexture::FireLow.index() || index == MobTexture::FireHigh.index();
+                *slot = if is_fire {
+                    self.fallback_fire_strip(spec)
+                } else {
+                    self.usable_image(spec.path, |image| crop_frame(image, spec))
+                        .ok()
+                };
+            }
+        }
+        images
     }
+
+    /// Reads `path` and its paired `.mcmeta` from the same topmost pack (or base jar) so a pack's
+    /// texture is never paired with an unrelated `.mcmeta` from a lower layer.
+    fn read_top_with_meta(&mut self, path: &str) -> (crate::Result<Vec<u8>>, Option<Vec<u8>>) {
+        let meta_path = format!("{path}.mcmeta");
+        for pack in self.packs.iter().rev().filter(|pack| pack.contains(path)) {
+            match pack.read(path) {
+                Err(crate::Error::MissingFile(_)) => {}
+                bytes => return (bytes, pack.read(&meta_path).ok()),
+            }
+        }
+        (self.read_base(path), self.read_base(&meta_path).ok())
+    }
+
+    /// Falls back through lower packs and the base jar when the topmost fire strip cannot be used.
+    fn fallback_fire_strip(&mut self, spec: &MobTextureSpec) -> Option<Image> {
+        let meta_path = format!("{}.mcmeta", spec.path);
+        for pack in self
+            .packs
+            .iter()
+            .rev()
+            .filter(|pack| pack.contains(spec.path))
+        {
+            let Ok(image) = pack.read(spec.path).and_then(|bytes| decode_png(&bytes)) else {
+                continue;
+            };
+            let meta = pack.read(&meta_path).ok();
+            if let Some(fitted) =
+                fit_fire_strip(image, meta.as_deref(), spec.path, spec.width, spec.height)
+            {
+                return Some(fitted);
+            }
+        }
+        let image = self
+            .read_base(spec.path)
+            .and_then(|bytes| decode_png(&bytes))
+            .ok()?;
+        let meta = self.read_base(&meta_path).ok();
+        fit_fire_strip(image, meta.as_deref(), spec.path, spec.width, spec.height)
+    }
+}
+
+/// Parses optional `.mcmeta` `animation.frames` indices for a vertical strip with `frame_count`
+/// square frames, capped at `limit` slots.
+fn fire_frame_sequence(mcmeta: Option<&[u8]>, frame_count: usize, limit: usize) -> Vec<usize> {
+    let parsed = mcmeta.and_then(|bytes| {
+        let value: Value = serde_json::from_slice(bytes).ok()?;
+        let animation = value.get("animation")?;
+        let default_time = animation
+            .get("frametime")
+            .and_then(Value::as_u64)
+            .unwrap_or(1)
+            .clamp(1, limit as u64) as usize;
+        let list = animation.get("frames")?.as_array()?;
+        let mut seq = Vec::new();
+        for entry in list {
+            let (index, time) = match entry {
+                Value::Number(n) => (usize::try_from(n.as_u64()?).ok()?, default_time),
+                Value::Object(o) => {
+                    let index = usize::try_from(o.get("index")?.as_u64()?).ok()?;
+                    let time = o
+                        .get("time")
+                        .and_then(Value::as_u64)
+                        .map_or(default_time, |t| t.clamp(1, limit as u64) as usize);
+                    (index, time)
+                }
+                _ => continue,
+            };
+            if index < frame_count {
+                for _ in 0..time {
+                    seq.push(index);
+                    if seq.len() >= limit {
+                        return Some(seq);
+                    }
+                }
+            }
+        }
+        (!seq.is_empty()).then_some(seq)
+    });
+    parsed.unwrap_or_else(|| (0..frame_count.min(limit)).collect())
+}
+
+/// Fits an animated vertical fire strip of any square frame size and frame count (e.g. 16-frame
+/// 64x1024 or static 16x16) into the fixed `width` x `height` entity-fire slot (32 frames of 16x16).
+fn fit_fire_strip(
+    image: Image,
+    mcmeta: Option<&[u8]>,
+    path: &str,
+    width: u32,
+    height: u32,
+) -> Option<Image> {
+    let valid = width > 0
+        && height > 0
+        && height.is_multiple_of(width)
+        && image.width > 0
+        && image.height >= image.width
+        && image.height.is_multiple_of(image.width)
+        && image.rgba.len() == image.width as usize * image.height as usize * 4;
+    if !valid {
+        log::warn!(
+            "mob texture {path} is {}x{}, expected a vertical strip of square frames",
+            image.width,
+            image.height,
+        );
+        return None;
+    }
+    let slots = (height / width) as usize;
+    let frame_count = (image.height / image.width) as usize;
+    let sequence = fire_frame_sequence(mcmeta, frame_count, slots);
+    if image.width == width
+        && image.height == height
+        && sequence.len() == slots
+        && sequence.iter().enumerate().all(|(i, &f)| i == f)
+    {
+        return Some(image);
+    }
+    let src_w = image.width as usize;
+    let dst_w = width as usize;
+    let frame_bytes = dst_w * dst_w * 4;
+    let mut scaled_cache: Vec<Option<Vec<u8>>> = vec![None; frame_count];
+    let mut rgba = Vec::with_capacity(slots * frame_bytes);
+    for slot in 0..slots {
+        let frame_idx = sequence[slot % sequence.len()];
+        let frame = scaled_cache[frame_idx].get_or_insert_with(|| {
+            if src_w == dst_w {
+                let start = frame_idx * frame_bytes;
+                image.rgba[start..start + frame_bytes].to_vec()
+            } else {
+                let top = frame_idx * src_w;
+                let mut out = Vec::with_capacity(frame_bytes);
+                for y in 0..dst_w {
+                    let sy = top + y * src_w / dst_w;
+                    let row = sy * src_w;
+                    for x in 0..dst_w {
+                        let sx = x * src_w / dst_w;
+                        let at = (row + sx) * 4;
+                        out.extend_from_slice(&image.rgba[at..at + 4]);
+                    }
+                }
+                out
+            }
+        });
+        rgba.extend_from_slice(frame);
+    }
+    Some(Image {
+        width,
+        height,
+        rgba,
+    })
 }
 
 fn double(image: &Image) -> Image {
@@ -529,5 +711,54 @@ mod tests {
             rgba: vec![0; 24],
         };
         assert!(crop_frame(wrong, &spec).is_none());
+    }
+
+    #[test]
+    fn fire_strip_supports_arbitrary_frame_counts_and_hd_resolutions() {
+        // 16 frames of 64x64 (64x1024), each frame tagged with its index in the red channel.
+        let src_w = 64usize;
+        let frames = 16usize;
+        let mut rgba = Vec::with_capacity(src_w * src_w * frames * 4);
+        for f in 0..frames {
+            for _ in 0..src_w * src_w {
+                rgba.extend_from_slice(&[(f * 10) as u8, 128, 64, 255]);
+            }
+        }
+        let strip = Image {
+            width: src_w as u32,
+            height: (src_w * frames) as u32,
+            rgba,
+        };
+        let fitted = fit_fire_strip(strip.clone(), None, "fire_layer_0.png", 16, 512).unwrap();
+        assert_eq!((fitted.width, fitted.height), (16, 512));
+        assert_eq!(fitted.rgba.len(), 16 * 512 * 4);
+        // Slot 0 -> frame 0, slot 15 -> frame 15, slot 16 wraps to frame 0.
+        assert_eq!(fitted.rgba[0], 0);
+        assert_eq!(fitted.rgba[15 * 16 * 16 * 4], 150);
+        assert_eq!(fitted.rgba[16 * 16 * 16 * 4], 0);
+
+        // Respects .mcmeta frame order (e.g. rotated by 8 frames).
+        let mcmeta = br#"{"animation":{"frames":[8,9,10,11,12,13,14,15,0,1,2,3,4,5,6,7]}}"#;
+        let rotated = fit_fire_strip(strip, Some(mcmeta), "fire_layer_0.png", 16, 512).unwrap();
+        assert_eq!(rotated.rgba[0], 80);
+        assert_eq!(rotated.rgba[8 * 16 * 16 * 4], 0);
+
+        // Static 1-frame fire texture (16x16) fills all 32 slots.
+        let single = Image {
+            width: 16,
+            height: 16,
+            rgba: vec![200u8; 16 * 16 * 4],
+        };
+        let tiled = fit_fire_strip(single, None, "fire_layer_1.png", 16, 512).unwrap();
+        assert_eq!((tiled.width, tiled.height), (16, 512));
+        assert_eq!(tiled.rgba[31 * 16 * 16 * 4], 200);
+
+        // Non-multiple height is rejected.
+        let bad = Image {
+            width: 16,
+            height: 24,
+            rgba: vec![0; 16 * 24 * 4],
+        };
+        assert!(fit_fire_strip(bad, None, "fire_layer_0.png", 16, 512).is_none());
     }
 }
