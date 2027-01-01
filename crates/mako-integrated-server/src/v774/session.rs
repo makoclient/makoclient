@@ -111,6 +111,7 @@ mod held;
 #[cfg(test)]
 mod sign_tests;
 mod signs;
+mod tools;
 mod use_blocks;
 mod wear;
 mod windows;
@@ -2556,7 +2557,7 @@ impl Session {
     }
 
     fn resend_block(
-        &mut self,
+        &self,
         pos: BlockPos,
         world: &mut ServerWorld,
         out: &mut Output,
@@ -2911,6 +2912,28 @@ impl Session {
                 sequence: action.sequence,
             });
         }
+        let told = out.own.len();
+        self.click_block(action, world, out)?;
+        // A window comes before the cells, a changed slot after them.
+        let (slots, windows): (Vec<_>, Vec<_>) = out
+            .own
+            .drain(told..)
+            .partition(|payload| packet_id(payload).is_ok_and(|id| id == ContainerSetSlot::ID));
+        out.own.extend(windows);
+        self.tell_clicked(action, world, out)?;
+        out.own.extend(slots);
+        out.send(&AcknowledgeBlockChange {
+            sequence: action.sequence,
+        })
+    }
+
+    /// What the click does, without the cells and the answer that follow every click.
+    fn click_block(
+        &mut self,
+        action: &UseItemOn,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
         let clicked = world.block(action.location.x, action.location.y, action.location.z);
         // With sneak, the click is one of the item in the hand, if there is one.
         let of_the_item = self.sneaking && self.held_ids() != [0, 0];
@@ -2923,26 +2946,21 @@ impl Session {
             && self.within_reach(action.location)
         {
             self.use_storage(action.location, state, world, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         if let Some(state) = clicked
             && !of_the_item
             && self.within_reach(action.location)
-            && self.use_block(action.location, state, world, out)?
+            && (self.use_block(action.location, state, world, out)?
+                || self.carve(action, state, world, out)?)
         {
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         if clicked.is_some_and(|state| self.is_crafting_table(state))
             && self.within_reach(action.location)
         {
             self.open_crafting_table(action.location, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let sign = clicked.filter(|&state| {
             let name = self.config.blocks.short_name(state);
@@ -2954,31 +2972,30 @@ impl Session {
             && self.within_reach(action.location)
         {
             self.use_sign(action.location, state, world, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         if let Some(state) = clicked
             && action.hand == MAIN_HAND
             && !of_the_item
             && self.use_command_block(action.location, state, world, out)?
         {
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let bed = clicked
             .and_then(|state| self.config.blocks.short_name(state))
             .is_some_and(|name| name.ends_with("_bed"));
         if bed && self.within_reach(action.location) {
             out.bed = Some(action.location);
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let Some(face) = Direction::from_id(action.direction) else {
             return Ok(());
         };
+        if let Some(state) = clicked
+            && self.use_tool(action, state, world, out)?
+        {
+            return Ok(());
+        }
         let state = self
             .held_state(action.hand)
             .filter(|_| self.mode != PlayerMode::Adventure);
@@ -3046,12 +3063,8 @@ impl Session {
                 }
             }
             self.consume_held(out)?;
-        } else {
-            self.resend_block(target, world, out)?;
         }
-        out.send(&AcknowledgeBlockChange {
-            sequence: action.sequence,
-        })
+        Ok(())
     }
 
     /// Vanilla refuses a solid block whose cell overlaps the player's
@@ -3716,7 +3729,7 @@ mod tests {
         assert_eq!(update.location, pos(2, -60, 0));
         assert_eq!(update.block_state, 1);
         assert_eq!(
-            AcknowledgeBlockChange::decode(&out.own[0])
+            AcknowledgeBlockChange::decode(out.own.last().unwrap())
                 .unwrap()
                 .sequence,
             9
@@ -3756,9 +3769,14 @@ mod tests {
         let out = place(&mut session, &mut world, pos(2, -61, 0), 0, 11);
         assert!(out.broadcast.is_empty());
         assert_eq!(world.block(2, -62, 0), Some(FlatBlocks::default().dirt));
+        // The clicked cell and the one beside it, as the real server answers every click.
         assert_eq!(
             ids(&out),
-            [play_cb::BlockUpdate::ID, AcknowledgeBlockChange::ID]
+            [
+                play_cb::BlockUpdate::ID,
+                play_cb::BlockUpdate::ID,
+                AcknowledgeBlockChange::ID
+            ]
         );
     }
 
