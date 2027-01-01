@@ -439,3 +439,40 @@ fn item_models_of_a_newer_pack_draw_its_pictures() {
     };
     assert!(!quads.is_empty());
 }
+
+#[test]
+fn mob_textures_accept_hd_fire_strips_and_fall_back_to_jar() {
+    const OWN: [u8; 3] = [20, 40, 220];
+    const PACK: [u8; 3] = [220, 60, 20];
+    let temp = crate::tests::TempDir::new();
+    let fire0 = MobTexture::FireLow.spec().path;
+    let fire1 = MobTexture::FireHigh.spec().path;
+    let wither = MobTexture::Wither.spec().path;
+
+    let own = [
+        (fire0, picture(16, 512, OWN)),
+        (fire1, picture(16, 512, OWN)),
+        (wither, picture(64, 32, OWN)),
+    ];
+    // Pack has a valid 16-frame 64x1024 fire_layer_0 (half the vanilla frame count), a broken
+    // non-square fire_layer_1, and a wrong-aspect 128x128 wither texture.
+    let pack = [
+        (fire0, picture(64, 1024, PACK)),
+        (fire1, picture(16, 24, PACK)),
+        (wither, picture(128, 128, PACK)),
+    ];
+    let mut jar = game_and_pack(&temp, &own, &pack);
+    let textures = jar.mob_textures();
+
+    let low = textures[MobTexture::FireLow.index()].as_ref().unwrap();
+    assert_eq!((low.width, low.height), (16, 512));
+    assert_eq!(&low.rgba[0..3], &PACK);
+
+    let high = textures[MobTexture::FireHigh.index()].as_ref().unwrap();
+    assert_eq!((high.width, high.height), (16, 512));
+    assert_eq!(&high.rgba[0..3], &OWN);
+
+    let boss = textures[MobTexture::Wither.index()].as_ref().unwrap();
+    assert_eq!((boss.width, boss.height), (64, 32));
+    assert_eq!(&boss.rgba[0..3], &OWN);
+}
