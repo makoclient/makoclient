@@ -114,7 +114,7 @@ fn block_texel(texel: vec2<f32>, packed: vec2<u32>) -> vec4<f32> {
     let first = vec2<f32>(vec2<u32>(packed.x & 0xFFFFu, packed.x >> 16u));
     let size = 1.0 / f32(1u << ((packed.y >> 20u) & 0xFu));
     let tile = Tile(first, first + f32(packed.y & 0x3FFFu), size);
-    let filter_mode = (packed.y >> 14u) & 7u;
+    let filter_mode = 1u;
     let dx = dpdx(texel);
     let dy = dpdy(texel);
     let width = sqrt(max(dx * dx + dy * dy, vec2<f32>(1e-12)));
