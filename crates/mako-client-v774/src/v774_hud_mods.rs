@@ -239,6 +239,7 @@ fn empty_items() -> ItemIcons {
             rgba: Vec::new(),
         },
         icons: Default::default(),
+        cit_icons: Default::default(),
         grass: 0,
         foliage: 0,
     };

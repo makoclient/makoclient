@@ -288,6 +288,7 @@ mod tests {
                 material: ((i / 3 + slot) % 5) as u8,
                 dye: i.is_multiple_of(4).then_some(0x0033_66cc),
                 enchanted: (i + slot).is_multiple_of(3),
+                texture: None,
             })
         })
     }
