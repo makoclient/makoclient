@@ -1551,9 +1551,16 @@ pub const BUILTIN: &[ModInfo] = &[
                 100.0,
             ),
             range(
+                "totem_size",
+                "Totem size",
+                "Size of a totem of undying in your hand, on top of Size.",
+                (30.0, 160.0, 5.0),
+                100.0,
+            ),
+            range(
                 "x",
                 "Left and right",
-                "Moves the hand. Negative is left.",
+                "Moves the hand. Negative is left. The off hand goes the other way.",
                 (-60.0, 60.0, 2.0),
                 0.0,
             ),
