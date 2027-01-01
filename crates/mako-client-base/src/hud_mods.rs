@@ -1920,6 +1920,14 @@ fn make_room_at_edge(
     nearest.map(|(_, candidate, neighbor, moved)| (candidate, neighbor, moved))
 }
 
+/// The hotbar with the bars above it, and where the player looks.
+fn bars_and_middle((width, height): (f32, f32)) -> [Rect; 2] {
+    [
+        Rect::new(width / 2.0 - 120.0, height - 60.0, 240.0, 60.0),
+        Rect::new(width * 0.32, height * 0.28, width * 0.36, height * 0.34),
+    ]
+}
+
 fn shift_conflicting_defaults(
     config: &ModConfig,
     screen: (f32, f32),
@@ -1968,7 +1976,13 @@ fn shift_conflicting_defaults(
             .enumerate()
             .filter(|(other, _)| *other != index && !pending[*other])
             .map(|(_, &(_, rect, _))| rect);
-        if let Some(candidate) = nearest_clear_rect(rect, screen, others) {
+        let wanted_free = bars_and_middle(screen);
+        let most = if guest(id) { wanted_free.len() } else { 0 };
+        let clear = (0..=most).rev().find_map(|count| {
+            let free = wanted_free.into_iter().take(count);
+            nearest_clear_rect(rect, screen, others.clone().chain(free))
+        });
+        if let Some(candidate) = clear {
             entries[index].1 = candidate;
         } else if !guest(id)
             && let Some((candidate, neighbor, moved)) =
@@ -2359,6 +2373,31 @@ mod tests {
             &mut alone,
         );
         assert_eq!((alone[0].1.x, alone[0].1.y), (MARGIN, MARGIN));
+    }
+
+    #[test]
+    fn the_song_box_leaves_the_hotbar_and_the_middle_free() {
+        let screen = (480.0, 270.0);
+        let config = ModConfig::default();
+        let song = Rect::new(MARGIN, MARGIN, 144.0, 53.0);
+        let place = |others: &[Rect]| {
+            let mut entries = vec![(mako_mods::NOW_PLAYING, song, 1.0)];
+            entries.extend(others.iter().map(|&rect| (mako_mods::CLOCK, rect, 1.0)));
+            shift_conflicting_defaults(&config, screen, &mut entries);
+            assert!(others.iter().all(|&other| !overlaps(entries[0].1, other)));
+            entries[0].1
+        };
+        let [bars, middle] = bars_and_middle(screen);
+        let left = Rect::new(MARGIN, MARGIN, 80.0, 266.0);
+        assert_eq!((place(&[left]).x, place(&[left]).y), (82.0, MARGIN));
+
+        let top = Rect::new(82.0, MARGIN, 396.0, 40.0);
+        let beside = place(&[left, top]);
+        assert!(!overlaps(beside, bars) && !overlaps(beside, middle));
+
+        let right = Rect::new(330.0, 42.0, 148.0, 226.0);
+        let inside = place(&[left, top, right]);
+        assert!(!overlaps(inside, bars) && overlaps(inside, middle));
     }
 
     #[test]
