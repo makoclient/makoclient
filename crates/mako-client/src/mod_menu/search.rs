@@ -451,6 +451,9 @@ impl ModMenu {
                     }
                     Item::Scale => ("Scale", "Size of the HUD widget"),
                     Item::NickText => ("Name text", "Name to show when Nick hider is on"),
+                    Item::PotionEffectsFilter => {
+                        ("Filter effects", "Show or hide every potion effect at once")
+                    }
                     Item::ShaderPack => ("Shader pack", "The shader pack to run"),
                     Item::ShaderOptions => ("Pack options", "The settings of the shader pack"),
                     Item::Section(_) | Item::ShaderStatus => continue,

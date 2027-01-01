@@ -439,3 +439,107 @@ fn item_models_of_a_newer_pack_draw_its_pictures() {
     };
     assert!(!quads.is_empty());
 }
+
+#[test]
+fn mob_textures_accept_hd_fire_strips_and_fall_back_to_jar() {
+    const OWN: [u8; 3] = [20, 40, 220];
+    const PACK: [u8; 3] = [220, 60, 20];
+    let temp = crate::tests::TempDir::new();
+    let fire0 = MobTexture::FireLow.spec().path;
+    let fire1 = MobTexture::FireHigh.spec().path;
+    let wither = MobTexture::Wither.spec().path;
+
+    let own = [
+        (fire0, picture(16, 512, OWN)),
+        (fire1, picture(16, 512, OWN)),
+        (wither, picture(64, 32, OWN)),
+    ];
+    // Pack has a valid 16-frame 64x1024 fire_layer_0 (half the vanilla frame count), a broken
+    // non-square fire_layer_1, and a wrong-aspect 128x128 wither texture.
+    let pack = [
+        (fire0, picture(64, 1024, PACK)),
+        (fire1, picture(16, 24, PACK)),
+        (wither, picture(128, 128, PACK)),
+    ];
+    let mut jar = game_and_pack(&temp, &own, &pack);
+    let textures = jar.mob_textures();
+
+    let low = textures[MobTexture::FireLow.index()].as_ref().unwrap();
+    assert_eq!((low.width, low.height), (16, 512));
+    assert_eq!(&low.rgba[0..3], &PACK);
+
+    let high = textures[MobTexture::FireHigh.index()].as_ref().unwrap();
+    assert_eq!((high.width, high.height), (16, 512));
+    assert_eq!(&high.rgba[0..3], &OWN);
+
+    let boss = textures[MobTexture::Wither.index()].as_ref().unwrap();
+    assert_eq!((boss.width, boss.height), (64, 32));
+    assert_eq!(&boss.rgba[0..3], &OWN);
+}
+
+#[test]
+fn cit_durability_rules_load_deduplicated_armour_layers_and_item_icons() {
+    const VANILLA: [u8; 3] = [60, 180, 220];
+    const GREEN: [u8; 3] = [40, 210, 60];
+    const RED: [u8; 3] = [220, 40, 40];
+    let temp = crate::tests::TempDir::new();
+    let own = [
+        (
+            "assets/minecraft/textures/models/armor/diamond_layer_1.png",
+            picture(64, 32, VANILLA),
+        ),
+        (
+            "assets/minecraft/textures/models/armor/diamond_layer_2.png",
+            picture(64, 32, VANILLA),
+        ),
+        (
+            "assets/minecraft/textures/items/diamond_helmet.png",
+            picture(16, 16, VANILLA),
+        ),
+    ];
+    let pack = [
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/armor_layer1.png",
+            picture(128, 64, GREEN),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/helmet.properties",
+            b"type=armor\nitems=310\ntexture.diamond_layer_1=armor_layer1\ndamage=20%-50%\n"
+                .to_vec(),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/boots.properties",
+            b"type=armor\nitems=313\ntexture.diamond_layer_1=armor_layer1\ndamage=20%-50%\n"
+                .to_vec(),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/critical/diamond_helmet.png",
+            picture(16, 16, RED),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/critical/helmet_icon.properties",
+            b"type=item\nitems=310\ntexture=diamond_helmet\ndamage=85%-100%\n".to_vec(),
+        ),
+    ];
+    let mut jar = game_and_pack(&temp, &own, &pack);
+
+    // Armour CIT: helmet and boots share the same deduplicated texture slot (12), downscaled to 64x32.
+    let (textures, cit_armour) = jar.armour_textures_with_cit();
+    assert_eq!(textures.len(), ARMOUR_TEXTURES + 1);
+    let slot = cit_armour.slot(310, 0, 100).unwrap();
+    assert_eq!(slot as usize, ARMOUR_TEXTURES);
+    assert_eq!(cit_armour.slot(313, 0, 150), Some(slot));
+    assert_eq!(cit_armour.slot(310, 0, 0), None);
+    assert_eq!(cit_armour.slot(310, 1, 100), None);
+    let extra = textures[ARMOUR_TEXTURES].as_ref().unwrap();
+    assert_eq!((extra.width, extra.height), (ARMOUR_WIDTH, ARMOUR_HEIGHT));
+    assert_eq!(&extra.rgba[0..3], &GREEN);
+
+    // Item icon CIT: packed into the GUI atlas and matched only in the 85%-100% damage range.
+    let gui = jar.gui_atlas().unwrap();
+    assert!(gui.cit_icons.icon(310, 0).is_none());
+    assert!(gui.cit_icons.icon(310, 100).is_none());
+    let [x, y, side] = gui.cit_icons.icon(310, 340).unwrap();
+    assert_eq!(side, 16.0);
+    assert_eq!(gui_colour(&gui, x as u32, y as u32), RED);
+}

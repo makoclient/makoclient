@@ -413,6 +413,7 @@ pub struct App {
     projectiles: Projectiles,
     skins_loaded: bool,
     mobs_loaded: bool,
+    cit_armour: mako_assets::CitArmour,
     glint_clock: f32,
     map_slots: MapSlots,
     needles: Needles,
@@ -959,6 +960,7 @@ struct Pictures {
     skins: (Image, Image),
     sky: (Image, Image),
     armour: Vec<Option<Image>>,
+    cit_armour: mako_assets::CitArmour,
     lang: Translations,
     unicode: Option<crate::unicode_font::UnicodeFont>,
     weather: Option<(Image, Image)>,
@@ -1048,7 +1050,7 @@ impl Pictures {
         let mut jar = version(packs.to_vec())?;
         let skins = jar.default_skins()?;
         let sky = jar.sky_textures()?;
-        let armour = jar.armour_textures();
+        let (armour, cit_armour) = jar.armour_textures_with_cit();
         crate::startup::mark("assets: skins, sky and armour read");
         let lang = localized(&mut jar, code)?;
         let unicode = crate::unicode_font::UnicodeFont::open(packs.to_vec());
@@ -1104,6 +1106,7 @@ impl Pictures {
             skins,
             sky,
             armour,
+            cit_armour,
             lang,
             unicode,
             weather,
@@ -1150,6 +1153,7 @@ impl ClientAssets {
         BitmapFont,
         Arc<ItemIcons>,
         Arc<Translations>,
+        mako_assets::CitArmour,
         bool,
         bool,
         bool,
@@ -1203,6 +1207,7 @@ impl ClientAssets {
             BitmapFont::from_atlas(&blocks.gui).with_unicode(pictures.unicode),
             Arc::new(blocks.icons.with_skins(skin_cache)),
             Arc::new(pictures.lang),
+            pictures.cit_armour,
             skins,
             mobs_loaded,
             panorama_loaded,
@@ -2023,6 +2028,7 @@ impl App {
             projectiles: Projectiles::default(),
             skins_loaded: false,
             mobs_loaded: false,
+            cit_armour: mako_assets::CitArmour::default(),
             glint_clock: 0.0,
             map_slots: MapSlots::default(),
             needles: Needles::default(),
@@ -2416,6 +2422,7 @@ impl App {
             self.font,
             self.item_icons,
             self.lang,
+            self.cit_armour,
             self.skins_loaded,
             self.mobs_loaded,
             self.panorama_loaded,
@@ -7992,7 +7999,7 @@ impl App {
                 draw.mushrooms = self.item_icons.held(&Worn::plain(RED_MUSHROOM));
             }
             if holds_items(kind) {
-                let armour = gear::armour_from(&entity.equipment);
+                let armour = gear::armour_from_cit(&entity.equipment, &self.cit_armour);
                 if armour.iter().any(Option::is_some) {
                     draw.armour = Some(armour);
                 }
@@ -8410,7 +8417,7 @@ impl App {
                             arms: flags & 4 != 0,
                             base: flags & 8 == 0,
                             visible: !entity.is_invisible(),
-                            armour: gear::armour_from(&entity.equipment),
+                            armour: gear::armour_from_cit(&entity.equipment, &self.cit_armour),
                             hurt,
                         };
                         let crown = gear::head_item(&self.item_icons, &entity.equipment);
@@ -8752,7 +8759,7 @@ impl App {
                     cape,
                     layers: entity.skin_parts,
                     local: false,
-                    armour: gear::armour_from(&entity.equipment),
+                    armour: gear::armour_from_cit(&entity.equipment, &self.cit_armour),
                 };
                 let hat = (!hide_skin && self.mods.cosmetics_allowed())
                     .then(|| crate::model_cosmetics::hat_of(uuid))
@@ -8909,7 +8916,7 @@ impl App {
             return 0.0;
         }
         let equipment = gear::own_equipment(&self.world.inventory);
-        let armour = gear::armour_from(&equipment);
+        let armour = gear::armour_from_cit(&equipment, &self.cit_armour);
         let crowned = gear::head_item(&self.item_icons, &equipment).is_some();
         crate::model_cosmetics::effective_hat()
             .and_then(|hat| crate::model_cosmetics::worn_by(&hat, 0))
@@ -9191,7 +9198,7 @@ impl App {
                 }),
             layers: self.game_options.skin_parts_byte(),
             local: true,
-            armour: gear::armour_from(equipment),
+            armour: gear::armour_from_cit(equipment, &self.cit_armour),
         }
     }
 

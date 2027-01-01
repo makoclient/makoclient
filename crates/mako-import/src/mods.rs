@@ -51,6 +51,7 @@ const CHILD_SPOTS: &[(&str, &str)] = &[
 #[derive(Clone, Copy)]
 enum Conv {
     Flag,
+    InvertedFlag,
     Number,
     Argb,
     Time,
@@ -91,6 +92,156 @@ const OPTIONS: &[OptionRow] = &[
         Conv::Number,
     ),
     opt("TIME_CHANGER", "timeChangerTime", "custom_time", Conv::Time),
+    opt(
+        "POTION_EFFECTS",
+        "excludePerm",
+        "hide_permanent",
+        Conv::Flag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeSpeed",
+        "effect_speed",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeSlowness",
+        "effect_slowness",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeHaste",
+        "effect_haste",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeMiningFatigue",
+        "effect_mining_fatigue",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeStrength",
+        "effect_strength",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeInstantHealth",
+        "effect_instant_health",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeInstantDamage",
+        "effect_instant_damage",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeJumpBoost",
+        "effect_jump_boost",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeNausea",
+        "effect_nausea",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeRegeneration",
+        "effect_regeneration",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeRegen",
+        "effect_regeneration",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeResistance",
+        "effect_resistance",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeFireRes",
+        "effect_fire_resistance",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeWaterBreathing",
+        "effect_water_breathing",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeInvis",
+        "effect_invisibility",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeBlindness",
+        "effect_blindness",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeNightVision",
+        "effect_night_vision",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeHunger",
+        "effect_hunger",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeWeakness",
+        "effect_weakness",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludePoison",
+        "effect_poison",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeWither",
+        "effect_wither",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeHealthBoost",
+        "effect_health_boost",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeAbsorption",
+        "effect_absorption",
+        Conv::InvertedFlag,
+    ),
+    opt(
+        "POTION_EFFECTS",
+        "excludeSaturation",
+        "effect_saturation",
+        Conv::InvertedFlag,
+    ),
 ];
 
 const ROWS: &[Row] = &[
@@ -258,6 +409,9 @@ fn settings_of(mako: &'static str, raw: &RawMod) -> Vec<(&'static str, SettingVa
         match row.conv {
             Conv::Flag => {
                 settings.extend(flag_of(value).map(|on| (row.mako, SettingValue::Bool(on))))
+            }
+            Conv::InvertedFlag => {
+                settings.extend(flag_of(value).map(|on| (row.mako, SettingValue::Bool(!on))))
             }
             Conv::Number => {
                 settings.extend(number_of(value).map(|n| (row.mako, SettingValue::Number(n))));

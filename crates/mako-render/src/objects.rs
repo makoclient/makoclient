@@ -1057,12 +1057,12 @@ impl EntityMesh {
         let mut layer = 0;
         let before = self.replace_baked(Some(Lamp::FULL));
         while (layer as f32) * FIRE_STEP < tall && layer < MAX_FIRE_LAYERS {
-            let (texture, frame) = if layer % 2 == 0 {
-                (MobTexture::FireLow, (tick + FIRE_FRAMES / 2) % FIRE_FRAMES)
+            let texture = if layer % 2 == 0 {
+                MobTexture::FireLow
             } else {
-                (MobTexture::FireHigh, tick % FIRE_FRAMES)
+                MobTexture::FireHigh
             };
-            let top = frame as f32 * FIRE_CELL;
+            let top = (tick % FIRE_FRAMES) as f32 * FIRE_CELL;
             let (u0, u1) = if (layer / 2) % 2 == 0 {
                 (0.0, FIRE_CELL)
             } else {
@@ -1577,5 +1577,26 @@ mod tests {
             assert!((quad[0].z - (0.26 - 0.03 * step) * scale).abs() < 1e-4);
         }
         assert!(layers(0.0, 1.0).is_empty());
+    }
+
+    #[test]
+    fn both_fire_strips_are_read_at_the_same_row() {
+        let mut mesh = EntityMesh::default();
+        mesh.fire(Vec3::ZERO, 0.9, 0.9, Vec3::X, Vec3::Z, 5);
+        let mut expected = EntityMesh::default();
+        for texture in [MobTexture::FireLow, MobTexture::FireHigh] {
+            expected.front_quad(
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Y,
+                (1.0, 1.0),
+                texture_origin(texture),
+                [0.0, 5.0 * FIRE_CELL, FIRE_CELL, 6.0 * FIRE_CELL],
+                [1.0; 4],
+                [1.0, 0.0],
+            );
+        }
+        let uvs = |mesh: &EntityMesh| mesh.uvs().collect::<Vec<_>>();
+        assert_eq!(uvs(&mesh), uvs(&expected));
     }
 }
