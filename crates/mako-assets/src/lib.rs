@@ -46,7 +46,7 @@ pub use font_glyphs::{
     Glyph, SHEET_CELL, SHEET_HIGH, SHEET_LEAD, SPACE_WIDTH, bold_offset, glyph_advance, glyph_for,
     glyph_widths, sheet_code,
 };
-pub use install::{ASSET_INDEX, GAME_VERSION, MISSING_FILES_EXIT_CODE};
+pub use install::{ASSET_INDEX, GAME_VERSION, GRAPHICS_FAILED_EXIT_CODE, MISSING_FILES_EXIT_CODE};
 pub use item_definitions::{
     Facts, InUse, ItemDefinitions, Look, MISSING_MODEL, MODEL_LOOK, Place, full_id,
     is_model_texture, look_parts, missing_texture,

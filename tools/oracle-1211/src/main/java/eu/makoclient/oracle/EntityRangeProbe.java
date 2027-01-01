@@ -4,6 +4,7 @@ import java.lang.reflect.Method;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.RemotePlayer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.AgeableMob;
 import net.minecraft.world.entity.Entity;
@@ -32,7 +33,10 @@ final class EntityRangeProbe {
 		Map<String, Object> ranges = new LinkedHashMap<>();
 		for (EntityType<?> type : BuiltInRegistries.ENTITY_TYPE) {
 			String name = BuiltInRegistries.ENTITY_TYPE.getKey(type).getPath();
-			Entity entity = name.equals("player") ? mc.player : type.create(mc.level, EntitySpawnReason.COMMAND);
+			// What is asked about a player is another one, not the own.
+			Entity entity = name.equals("player")
+				? new RemotePlayer(mc.level, mc.player.getGameProfile())
+				: type.create(mc.level, EntitySpawnReason.COMMAND);
 			if (entity == null) {
 				ranges.put(name, null);
 				continue;

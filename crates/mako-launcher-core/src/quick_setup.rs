@@ -853,7 +853,9 @@ pub fn apply(
     }
     write_atomic(undo_path, &serde_json::to_vec(&undo)?)
         .context("Could not save the undo data.")?;
-    preferences.graphics_api = Some(choice.api);
+    // The one automatic starts with stays automatic, which still moves on by itself if it breaks.
+    preferences.graphics_api =
+        Some(choice.api).filter(|&api| GraphicsApi::offered().first() != Some(&api));
     preferences.failed_sessions = 0;
     Ok(())
 }
@@ -1301,12 +1303,16 @@ mod tests {
         fs::write(&options, "renderDistance:4\nfov:90.0\n")?;
         let mut preferences = Preferences::default();
         assert!(!can_undo(&undo_path));
+        let offered = GraphicsApi::offered();
         let choice = Choice {
-            api: GraphicsApi::offered()[0],
+            api: offered[offered.len() - 1],
             video: LIGHTER,
         };
         apply(choice, &mut preferences, Some(&options), &undo_path)?;
-        assert_eq!(preferences.graphics_api, Some(choice.api));
+        assert_eq!(
+            preferences.graphics_api,
+            (offered.len() > 1).then_some(choice.api)
+        );
         let written = fs::read_to_string(&options)?;
         assert!(written.contains("renderDistance:8") && written.contains("maxFps:260"));
         assert!(can_undo(&undo_path));
@@ -1318,6 +1324,24 @@ mod tests {
         );
         assert!(!can_undo(&undo_path));
         assert!(undo(&mut preferences, Some(&options), &undo_path).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn the_api_automatic_starts_with_is_not_saved_as_a_choice() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut preferences = Preferences::default();
+        let choice = Choice {
+            api: GraphicsApi::offered()[0],
+            video: LIGHTER,
+        };
+        apply(
+            choice,
+            &mut preferences,
+            None,
+            &dir.path().join("undo.json"),
+        )?;
+        assert_eq!(preferences.graphics_api, None);
         Ok(())
     }
 

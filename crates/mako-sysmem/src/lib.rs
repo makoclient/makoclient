@@ -1,3 +1,4 @@
+pub mod alert;
 pub mod background;
 pub mod cache_groups;
 pub mod cores;

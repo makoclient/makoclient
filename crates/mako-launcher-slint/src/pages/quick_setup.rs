@@ -148,7 +148,22 @@ fn result_line(report: &Report) -> String {
         }
         _ => {}
     }
+    for name in vsync_only(report) {
+        line.push_str(&format!(" {name} cannot run without VSync on this PC."));
+    }
     line
+}
+
+/// The APIs that offered no way to show pictures without waiting for the screen.
+fn vsync_only(report: &Report) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    for run in &report.runs {
+        let name = api_name(run.api);
+        if run.outcome == Outcome::Ok && run.present_mode == "Fifo" && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    names
 }
 
 fn result_details(report: &Report) -> String {
@@ -695,6 +710,20 @@ mod tests {
             "Done. Your game now uses normal graphics, with no FPS limit. Your screen held the test back, so the real speed is unknown."
         );
         assert_eq!(api_lines(&finished)[0].value, "60 FPS (screen limit)");
+        let forced = Measured {
+            present_mode: "Fifo".into(),
+            held: true,
+            ..run(GraphicsApi::Gl, Outcome::Ok, 60.0)
+        };
+        let fast = run(GraphicsApi::Vulkan, Outcome::Ok, 1500.0);
+        assert_eq!(
+            result_line(&report(
+                Some(choice),
+                true,
+                vec![fast, forced.clone(), forced]
+            )),
+            "Done. Your game now uses normal graphics, with no FPS limit. It reached about 1,500 FPS in the test. OpenGL cannot run without VSync on this PC."
+        );
         assert_eq!(
             result_details(&finished),
             "Balanced · Vulkan · render distance 12, Fancy, smooth lighting max · no FPS limit, VSync off"

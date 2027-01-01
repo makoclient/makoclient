@@ -32,6 +32,7 @@ pub mod fov;
 pub mod frame_graph;
 pub mod framestats;
 pub mod game_options;
+pub mod gpu_start;
 pub mod hand;
 pub mod hardware;
 pub mod heads;
