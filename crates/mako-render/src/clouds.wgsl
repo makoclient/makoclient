@@ -1,8 +1,15 @@
+struct Hole {
+    ahead: vec4<f32>,
+    right: vec4<f32>,
+};
+
 struct Clouds {
     view_proj: mat4x4<f32>,
     color: vec4<f32>,
     fog: vec4<f32>,
     offset: vec4<f32>,
+    holes: array<Hole, 2>,
+    open: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> clouds: Clouds;
@@ -32,17 +39,34 @@ fn vs_main(v: VertexIn) -> VertexOut {
     return out;
 }
 
+/// How much of the cloud is left where it makes room for words in the sky.
+fn beside_words(rel: vec3<f32>) -> f32 {
+    var open = 0.0;
+    for (var i = 0u; i < 2u; i += 1u) {
+        let hole = clouds.holes[i];
+        let depth = dot(rel, hole.ahead.xyz);
+        if clouds.open[i] > 0.0 && depth > 0.0 {
+            let up = cross(hole.right.xyz, hole.ahead.xyz);
+            let at = vec2<f32>(dot(rel, hole.right.xyz), dot(rel, up)) / depth;
+            let beside = max(abs(at) - vec2<f32>(hole.ahead.w, hole.right.w), vec2<f32>(0.0));
+            open += clouds.open[i] * (1.0 - smoothstep(0.0, 0.16, length(beside)));
+        }
+    }
+    return 1.0 - 0.8 * min(open, 1.0);
+}
+
 fn cloud(v: VertexOut) -> vec4<f32> {
+    let alpha = clouds.color.a * beside_words(v.rel);
     if clouds.fog.w < 0.0 {
         let fade = 1.0 - clamp(length(v.rel) / -clouds.fog.w, 0.0, 1.0);
-        return vec4<f32>(clouds.color.rgb * v.shade, clouds.color.a * fade);
+        return vec4<f32>(clouds.color.rgb * v.shade, alpha * fade);
     }
     let start = clouds.offset.w;
     let end = clouds.fog.w;
     let f = clamp((length(v.rel) - start) / max(end - start, 0.001), 0.0, 1.0);
     let rgb = mix(clouds.color.rgb * v.shade, clouds.fog.rgb, f);
     // The 1.8.9 clouds fade to the fog colour but keep their own alpha: far clouds stay as a fog coloured veil.
-    return vec4<f32>(rgb, clouds.color.a);
+    return vec4<f32>(rgb, alpha);
 }
 
 @fragment

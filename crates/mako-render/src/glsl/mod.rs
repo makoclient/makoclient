@@ -45,6 +45,7 @@ use crate::screen_overlay::ScreenOverlay;
 use crate::shadow_pass::{SHADOW_DEPTH_FORMAT, ShadowMap, ShadowSetup, compare_sampler};
 use crate::shadows::ShadowRenderer;
 use crate::sky::{SKY_VERTICES, SkyPart, SkyRenderer};
+use crate::sky_words::SkyWordsRenderer;
 use crate::tiles::{TILE_NORMALS, TILE_VERTICES, TileRenderer};
 use crate::v774::EntitiesV774;
 use crate::vertex::PackedVertex;
@@ -816,6 +817,7 @@ pub(crate) struct Parts<'a> {
     pub cracks: Option<&'a CrackRenderer>,
     pub outline: &'a OutlineRenderer,
     pub weather: &'a WeatherRenderer,
+    pub words: Option<&'a SkyWordsRenderer>,
     pub clouds: &'a CloudRenderer,
     pub particles: &'a ParticleRenderer,
     pub water_overlay: &'a WaterOverlay,
@@ -844,6 +846,8 @@ enum Step {
     /// Rain and snow.
     Weather,
     Lightning,
+    /// Across the sky.
+    Words,
     Clouds,
     Particles,
     /// Of beacons.
@@ -859,6 +863,7 @@ struct Present {
     /// Rain or snow, unless the pack turns them off.
     weather: bool,
     lightning: bool,
+    words: bool,
     clouds: bool,
     particles: bool,
     beams: bool,
@@ -887,6 +892,7 @@ impl Present {
     /// Between [`Moment::Water`] and [`Moment::World`].
     fn late(self) -> Vec<Step> {
         let steps = [
+            (self.words, Step::Words),
             (self.clouds, Step::Clouds),
             (self.particles, Step::Particles),
             (self.beams, Step::Beams),
@@ -1766,6 +1772,7 @@ impl GlslPipeline {
             | Step::Things
             | Step::Outline
             | Step::Lightning
+            | Step::Words
             | Step::Beams
             | Step::HandExtras => None,
         }
@@ -1816,6 +1823,7 @@ impl GlslPipeline {
             cracks: parts.cracks.is_some_and(CrackRenderer::is_active),
             weather: self.shows_weather && parts.weather.has_streaks(),
             lightning: parts.weather.has_bolts(),
+            words: parts.words.is_some_and(SkyWordsRenderer::is_active),
             clouds: parts.clouds.is_active(),
             particles: parts.particles.is_active(),
             beams: parts.tiles.has_beams(),
@@ -2244,6 +2252,12 @@ impl GlslPipeline {
             Step::Lightning => {
                 parts.weather.draw_bolts(pass);
                 Section::Weather
+            }
+            Step::Words => {
+                if let Some(words) = parts.words {
+                    words.draw_behind(pass);
+                }
+                Section::Sky
             }
             Step::Clouds => {
                 match &self.clouds {
@@ -2747,6 +2761,7 @@ mod tests {
             cracks: true,
             weather: true,
             lightning: true,
+            words: true,
             clouds: true,
             particles: true,
             beams: true,
@@ -2762,7 +2777,8 @@ mod tests {
         let water = Step::Terrain(TRANSLUCENT, false);
         let expected = [water, Step::WaterDepth, Step::Weather, Step::Lightning];
         assert_eq!(all.water(true), expected);
-        assert_eq!(all.late(), [Step::Clouds, Step::Particles, Step::Beams]);
+        let late = [Step::Words, Step::Clouds, Step::Particles, Step::Beams];
+        assert_eq!(all.late(), late);
         let nothing = Present::default();
         assert!(!nothing.solid().contains(&Step::Cracks));
         assert_eq!(nothing.water(false), [water]);

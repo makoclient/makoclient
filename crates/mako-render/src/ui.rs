@@ -93,6 +93,9 @@ fn cape_origin(slot: u16) -> (u32, u32) {
         slot / CAPE_COLUMNS * CAPE_FACE.1,
     )
 }
+/// How wide and high the cover of a song is. Below it lies a copy of half the size for small places.
+pub const SONG_COVER: u32 = 128;
+const SONG_COVER_SHEET: (u32, u32) = (SONG_COVER, SONG_COVER / 2 * 3);
 const GLINT_SIZE: u32 = mako_assets::GLINT_SIZE;
 const ICON_SHEET: (u32, u32) = (ICON_COLS * ICON_CELL, ICON_ROWS * ICON_CELL);
 const GLYPH_PADDING: u32 = 1;
@@ -100,7 +103,7 @@ const GLYPH_COLUMNS: u32 = GUI_WIDTH / mako_assets::GLYPH_CELL;
 const GLYPH_SLOTS: u32 = GLYPH_COLUMNS * mako_assets::GUI_GLYPH_ROWS;
 const MAX_TEXT_PX: f32 = 256.0;
 const REGULAR_TTF: &[u8] = include_bytes!("../assets/fonts/Poppins-Regular.ttf");
-const SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/Poppins-SemiBold.ttf");
+pub(crate) const SEMIBOLD_TTF: &[u8] = include_bytes!("../assets/fonts/Poppins-SemiBold.ttf");
 const BRAND_TTF: &[u8] = include_bytes!("../assets/fonts/Tektur-SemiBold.ttf");
 
 mod color_glyphs;
@@ -844,6 +847,26 @@ impl Ui {
         self.picture(quad::ICON, (x, y, w, h), part, tint, radius);
     }
 
+    /// The cover of the song that plays, a square.
+    pub fn song_cover(&mut self, x: f32, y: f32, side: f32, tint: Color, radius: f32) {
+        if side <= 0.0 || tint[3] <= 0.0 {
+            return;
+        }
+        let (top, size) = if side * self.scale > (SONG_COVER / 2) as f32 {
+            (0, SONG_COVER)
+        } else {
+            (SONG_COVER, SONG_COVER / 2)
+        };
+        let (sheet_w, sheet_h) = (SONG_COVER_SHEET.0 as f32, SONG_COVER_SHEET.1 as f32);
+        let part = [
+            0.5 / sheet_w,
+            (top as f32 + 0.5) / sheet_h,
+            (size as f32 - 0.5) / sheet_w,
+            ((top + size) as f32 - 0.5) / sheet_h,
+        ];
+        self.picture(quad::COVER, (x, y, side, side), part, tint, radius);
+    }
+
     pub fn cape_face(&mut self, x: f32, y: f32, w: f32, h: f32, slot: u16, tint: Color) {
         if w <= 0.0 || h <= 0.0 || tint[3] <= 0.0 || slot >= CAPE_FACES {
             return;
@@ -1441,6 +1464,7 @@ pub struct UiRenderer {
     icons: LazyTexture,
     capes: LazyTexture,
     colored: LazyTexture,
+    song_cover: LazyTexture,
     /// A clear texel, for the textures that hold nothing yet.
     empty: wgpu::TextureView,
     /// The finer pictures of a resource pack.
@@ -1465,6 +1489,20 @@ fn cover(target: f32, image: f32) -> (f32, f32) {
     }
 }
 
+/// The same square picture at half the size.
+fn halved(rgba: &[u8], side: usize) -> Vec<u8> {
+    let byte = |x: usize, y: usize, channel: usize| u32::from(rgba[(y * side + x) * 4 + channel]);
+    let mut half = Vec::with_capacity(rgba.len() / 4);
+    for (y, x) in (0..side / 2).flat_map(|y| (0..side / 2).map(move |x| (2 * y, 2 * x))) {
+        for channel in 0..4 {
+            let upper = byte(x, y, channel) + byte(x + 1, y, channel);
+            let lower = byte(x, y + 1, channel) + byte(x + 1, y + 1, channel);
+            half.push(((upper + lower + 2) / 4) as u8);
+        }
+    }
+    half
+}
+
 fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
@@ -1480,7 +1518,7 @@ fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
 
 /// The bindings of the samplers and textures, in the order [`UiRenderer::make_bind_group`] takes them.
 const SAMPLER_BINDINGS: [u32; 3] = [2, 5, 9];
-const TEXTURE_BINDINGS: [u32; 12] = [1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+const TEXTURE_BINDINGS: [u32; 13] = [1, 3, 4, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16];
 
 impl UiRenderer {
     pub fn new(
@@ -1527,6 +1565,7 @@ impl UiRenderer {
         let icons = LazyTexture::new(device, "ui server icons", ICON_SHEET);
         let capes = LazyTexture::new(device, "ui cape faces", CAPE_SHEET);
         let colored = LazyTexture::new(device, "ui coloured glyphs", (COLOR_SIZE, COLOR_SIZE));
+        let song_cover = LazyTexture::new(device, "ui song cover", SONG_COVER_SHEET);
         let glint = device.create_texture_with_data(
             queue,
             &wgpu::TextureDescriptor {
@@ -1608,6 +1647,7 @@ impl UiRenderer {
                 texture_entry(13),
                 texture_entry(14),
                 texture_entry(15),
+                texture_entry(16),
             ],
         });
         let bind_group = Self::make_bind_group(
@@ -1627,6 +1667,7 @@ impl UiRenderer {
                 &empty,
                 &empty,
                 &view,
+                &empty,
                 &empty,
             ],
         );
@@ -1719,6 +1760,7 @@ impl UiRenderer {
             icons,
             capes,
             colored,
+            song_cover,
             fine: empty.clone(),
             empty,
             glint,
@@ -1865,7 +1907,7 @@ impl UiRenderer {
         let view = |texture: &LazyTexture| texture.view().unwrap_or_else(|| self.empty.clone());
         let [gui, cells, large_icons] = self.gui.each_ref().map(view);
         let (icons, capes) = (view(&self.icons), view(&self.capes));
-        let colored = view(&self.colored);
+        let (colored, song_cover) = (view(&self.colored), view(&self.song_cover));
         self.bind_group = Self::make_bind_group(
             device,
             &self.layout,
@@ -1884,6 +1926,7 @@ impl UiRenderer {
                 &self.fine,
                 &self.atlas_view,
                 &colored,
+                &song_cover,
             ],
         );
     }
@@ -2018,6 +2061,22 @@ impl UiRenderer {
         true
     }
 
+    /// Without a cover it takes no memory.
+    pub fn set_song_cover(&self, queue: &GatedQueue, rgba: Option<&[u8]>) -> bool {
+        let Some(rgba) = rgba else {
+            self.song_cover.free();
+            return true;
+        };
+        if rgba.len() != (SONG_COVER * SONG_COVER * 4) as usize {
+            return false;
+        }
+        let (side, half) = (SONG_COVER, SONG_COVER / 2);
+        self.song_cover.write(queue, [0, 0, side, side], rgba);
+        let small = halved(rgba, side as usize);
+        self.song_cover.write(queue, [0, side, half, half], &small);
+        true
+    }
+
     pub fn set_icon(&self, queue: &GatedQueue, slot: u16, rgba: &[u8]) -> bool {
         let doubled;
         let rgba = if rgba.len() == (ICON_SIZE * ICON_SIZE * 4) as usize {
@@ -2077,11 +2136,12 @@ impl UiRenderer {
         ui.colored.send(queue, &self.colored);
         self.send_cells(queue, &mut ui.cell_uploads);
         let mut changed = false;
-        for texture in
-            self.gui
-                .iter_mut()
-                .chain([&mut self.icons, &mut self.capes, &mut self.colored])
-        {
+        for texture in self.gui.iter_mut().chain([
+            &mut self.icons,
+            &mut self.capes,
+            &mut self.colored,
+            &mut self.song_cover,
+        ]) {
             changed |= texture.take_changed();
         }
         if changed {
@@ -2194,6 +2254,30 @@ fn double_icon(rgba: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_song_cover_is_drawn_from_the_copy_that_fits_its_place() {
+        let part = |scale: f32| {
+            let mut ui = Ui::new();
+            ui.begin(1920, 1080, scale);
+            ui.song_cover(10.0, 10.0, 24.0, [1.0; 4], 3.0);
+            ui.quads[0].values().map(|value| value * 384.0)
+        };
+        assert_eq!(part(4.0), [1.5, 1.0, 382.5, 255.0]);
+        assert_eq!(part(2.0), [1.5, 257.0, 190.5, 383.0]);
+    }
+
+    #[test]
+    fn the_small_cover_is_the_average_of_the_large_one() {
+        let mut rgba = vec![0; 4 * 4 * 4];
+        for texel in [0, 1, 4, 5] {
+            rgba[texel * 4..][..4].copy_from_slice(&[255, 0, 9, 255]);
+        }
+        rgba[2 * 4] = 100;
+        let half = halved(&rgba, 4);
+        assert_eq!(half.len(), 2 * 2 * 4);
+        assert_eq!(half[..8], [255, 0, 9, 255, 25, 0, 0, 0]);
+    }
 
     #[test]
     fn a_nudged_icon_samples_clear_of_texel_edges_in_every_column() {

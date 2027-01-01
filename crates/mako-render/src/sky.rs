@@ -965,7 +965,6 @@ impl SkyRenderer {
             .clone()
     }
 
-    #[cfg(test)]
     pub fn custom_look(&self) -> Option<CustomSkyLook> {
         self.look
     }
