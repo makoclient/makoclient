@@ -1,6 +1,5 @@
 mod chat;
-mod commands;
-mod fill;
+pub(super) mod commands;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};

@@ -4,19 +4,20 @@
 
 use mako_world_v774::BlockRegistry;
 
-use super::{Parsed, Refusal, Words, full, string, wrong};
+use super::words::{Parsed, Refusal, Words, full, wrong};
+use crate::v774::commands::string;
 
 /// A property that was left out has its default where the block is placed, and any value where it is
 /// looked for.
 #[derive(Debug, Clone, PartialEq)]
-pub struct TypedBlock {
-    pub state: u32,
+pub(super) struct TypedBlock {
+    pub(super) state: u32,
     /// The properties that were not left out.
     given: Vec<String>,
 }
 
 impl TypedBlock {
-    pub fn is_like(&self, blocks: &BlockRegistry, state: u32) -> bool {
+    pub(super) fn is_like(&self, blocks: &BlockRegistry, state: u32) -> bool {
         blocks.block_name(state) == blocks.block_name(self.state)
             && self
                 .given
@@ -170,7 +171,7 @@ impl<'a> Words<'a> {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::super::refusal_lines;
+    use super::super::words::refusal_lines;
     use super::*;
 
     const BLOCKS: &[u8] = br#"{

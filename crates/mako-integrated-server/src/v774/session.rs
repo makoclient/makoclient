@@ -1561,7 +1561,7 @@ impl Session {
         out: &mut Output,
     ) -> Result<(), SessionError> {
         let spawn = world.spawn_point();
-        out.send(&super::commands::tree(self.config.commands))?;
+        out.send(&super::server::commands::tree(self.config.commands))?;
         // Permission level 4 or 0, as the real server tells it (`1.21.11-own-commands`).
         out.send(&EntityEvent {
             entity_id: self.entity_id,
@@ -3199,7 +3199,7 @@ mod tests {
                 command: "difficulty hard".into(),
             },
         );
-        // The server runs it and answers (`tests/v774_commands.rs`).
+        // The server runs it and answers (`tests/v774_commands`).
         assert_eq!(out.command.as_deref(), Some("difficulty hard"));
         // The Options page's Difficulty button sends the new level.
         let out = feed(
