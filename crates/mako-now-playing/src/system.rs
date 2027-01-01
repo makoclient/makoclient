@@ -15,7 +15,6 @@ pub(crate) use windows::Player;
 const MAX_TEXT: usize = 200;
 const LONGEST: f64 = 24.0 * 3600.0;
 
-/// What a player says about its song right now.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Seen {
     pub title: String,
@@ -23,7 +22,6 @@ pub struct Seen {
     pub place: Option<Place>,
 }
 
-/// How far a song is, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Place {
     pub seconds: f64,
@@ -64,7 +62,6 @@ impl Place {
     }
 }
 
-/// One line of at most `max` characters, without what the game would read as a colour code.
 pub(crate) fn clean(text: &str, max: usize) -> String {
     let mut out = String::new();
     let mut codes = text.chars();

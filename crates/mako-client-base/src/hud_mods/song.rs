@@ -13,7 +13,6 @@ const LEAST_TEXT: f32 = 75.0;
 const MOST_TEXT: f32 = 120.0;
 const BAR: f32 = 2.0;
 const NO_COVER: (u32, u32) = (0x6f5bd6, 0x2f2a63);
-/// Two notes with a beam, for songs without a cover: left, top, width, height and corner radius.
 const NOTES: [[f32; 5]; 5] = [
     [9.0, 6.0, 9.0, 2.0, 0.0],
     [9.0, 6.0, 1.0, 11.0, 0.0],
@@ -39,7 +38,6 @@ fn sample(words: bool) -> NowPlayingView<'static> {
     }
 }
 
-/// The song that plays: its cover, title, artist and how far it is, and below that its lyrics.
 pub(super) fn draw(config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> Option<()> {
     if !config.flag(NOW_PLAYING, "box") {
         return None;
@@ -102,7 +100,6 @@ fn picture(p: &mut Painter, known: bool) {
     }
 }
 
-/// A text that goes to its end and back again when its room is too narrow.
 fn sliding(p: &mut Painter, (x, y): (f32, f32), room: f32, text: &str, color: u32, seconds: f32) {
     p.grow(x + room, y + TEXT_H);
     let (x, y) = (p.origin.0 + x, p.origin.1 + y);
@@ -120,7 +117,6 @@ fn sliding(p: &mut Painter, (x, y): (f32, f32), room: f32, text: &str, color: u3
     ui.restore_clip(clip);
 }
 
-/// How far to the left such a text is, after some seconds.
 fn slide(over: f32, seconds: f32) -> f32 {
     const REST: f32 = 2.5;
     const SPEED: f32 = 16.0;
@@ -138,8 +134,6 @@ fn whole_pixels(length: f32, scale: f32) -> f32 {
     (length * scale).round() / scale
 }
 
-/// The next line stands below in grey, and moves up into the light when it is sung. Only then comes
-/// the one after it.
 fn words(p: &mut Painter, top: f32, words: &Words) {
     p.grow(WORDS_WIDTH, top + ROW + TEXT_H);
     let come = (words.age / COMING).clamp(0.0, 1.0);

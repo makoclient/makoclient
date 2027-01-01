@@ -1,8 +1,3 @@
-//! Words written across the sky, like the line of a song that is sung right now.
-//!
-//! They stand on an upright plane far away, so they look the same on every screen and stay where
-//! they were written while the player looks around. Everything nearer hides them. Clouds make room.
-
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
@@ -20,41 +15,27 @@ mod picture;
 use picture::{HEIGHT, MARGIN, WIDTH};
 pub use picture::{SmoothFont, WordsPicture};
 
-/// An em on the plane, which is one away from the eye.
-const SIZE: f32 = 0.105;
-/// Words that would be wider on the plane are drawn smaller to stay on the screen.
-const WIDEST: f32 = 1.8;
-/// How high above the horizon the words stand, in degrees: this much for a player who looks straight
-/// ahead, lower for one who looks down, and always a little above the middle of the screen.
-const LEVEL: f32 = 20.0;
-const LOWEST: f32 = 12.0;
-const ABOVE: f32 = 4.0;
-const HIGHEST: f32 = 62.0;
-/// Up to this height the plane is upright, above it leans towards the eye.
-const UPRIGHT: f32 = 24.0;
-/// The next words stand where the last ones did unless the player looks this much elsewhere.
-const NEAR: [f32; 2] = [18.0, 11.0];
-/// How long the words take to come up, the shortest ones and those of `LONG` em or more.
-const COMING: [f32; 2] = [0.45, 0.85];
-const LONG: f32 = 16.0;
-const GOING: f32 = 0.38;
-/// How far they drift up while they go.
-const DRIFT: f32 = 0.5;
-/// After so long out of sight the words come up again where the player looks.
-const LOST: f32 = 1.0;
-/// How much of the words heavy rain leaves.
-const IN_RAIN: f32 = 0.6;
+const EM_ON_PLANE: f32 = 0.105;
+const WIDEST_ON_PLANE: f32 = 1.8;
+const LEVEL_DEGREES: f32 = 20.0;
+const LOWEST_DEGREES: f32 = 12.0;
+const ABOVE_LOOK_DEGREES: f32 = 4.0;
+const HIGHEST_DEGREES: f32 = 62.0;
+const UPRIGHT_DEGREES: f32 = 24.0;
+const NEAR_DEGREES: [f32; 2] = [18.0, 11.0];
+const COMING_SECONDS: [f32; 2] = [0.45, 0.85];
+const LONG_EM: f32 = 16.0;
+const GOING_SECONDS: f32 = 0.38;
+const DRIFT_EM: f32 = 0.5;
+const LOST_SECONDS: f32 = 1.0;
+const LEFT_IN_RAIN: f32 = 0.6;
 
-/// What the sky shows from now on.
 pub struct SkyWords {
     pub line: Option<Arc<WordsPicture>>,
-    /// 1 is the normal size.
     pub size: f32,
-    /// Without a colour the words take one that suits the sky.
     pub color: Option<[f32; 3]>,
 }
 
-/// Where words stand, in radians: around like the camera's yaw and above the horizon.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Place {
     yaw: f32,
@@ -62,22 +43,24 @@ struct Place {
 }
 
 impl Place {
-    /// For a player who looks there.
     fn ahead(yaw: f32, pitch: f32) -> Self {
         let pitch = pitch.to_degrees();
-        let level = (pitch + LEVEL).clamp(LOWEST, LEVEL);
-        let up = level.max(pitch + ABOVE).min(HIGHEST).to_radians();
+        let level = (pitch + LEVEL_DEGREES).clamp(LOWEST_DEGREES, LEVEL_DEGREES);
+        let up = level
+            .max(pitch + ABOVE_LOOK_DEGREES)
+            .min(HIGHEST_DEGREES)
+            .to_radians();
         Self { yaw, up }
     }
 
     fn near(self, other: Self) -> bool {
         let around = (self.yaw - other.yaw + PI).rem_euclid(TAU) - PI;
-        let [aside, above] = NEAR.map(f32::to_radians);
+        let [aside, above] = NEAR_DEGREES.map(f32::to_radians);
         around.abs() < aside && (self.up - other.up).abs() < above
     }
 
     fn plane(self) -> Plane {
-        let lean = ((self.up - UPRIGHT.to_radians()) * 1.6).clamp(0.0, self.up);
+        let lean = ((self.up - UPRIGHT_DEGREES.to_radians()) * 1.6).clamp(0.0, self.up);
         let (sin, cos) = self.yaw.sin_cos();
         let ahead = Vec3::new(-sin * lean.cos(), lean.sin(), -cos * lean.cos());
         let right = Vec3::new(cos, 0.0, -sin);
@@ -97,7 +80,6 @@ struct Plane {
 }
 
 impl Plane {
-    /// The corners of a rectangle around the middle in clip space: below, then above, left first.
     fn corners(&self, view_proj: &Mat4, [left, below, right, above]: [f32; 4]) -> [[f32; 4]; 4] {
         [(left, below), (right, below), (left, above), (right, above)].map(|(x, y)| {
             let corner = self.middle + self.right * x + self.up * y;
@@ -106,7 +88,6 @@ impl Plane {
     }
 }
 
-/// Whether nothing between the corners can be on the screen.
 fn out_of_sight(corners: &[[f32; 4]; 4]) -> bool {
     let beyond = |side: fn(&[f32; 4]) -> bool| corners.iter().all(side);
     beyond(|[x, _, _, w]| *x > *w)
@@ -118,7 +99,6 @@ fn out_of_sight(corners: &[[f32; 4]; 4]) -> bool {
 struct Shown {
     picture: Arc<WordsPicture>,
     place: Place,
-    /// Seconds since they began to come up, since they began to go, and out of sight.
     age: f32,
     gone: Option<f32>,
     unseen: f32,
@@ -126,7 +106,7 @@ struct Shown {
 
 impl Shown {
     fn em(&self, size: f32) -> f32 {
-        (SIZE * size).min(WIDEST / self.picture.wide.max(1.0))
+        (EM_ON_PLANE * size).min(WIDEST_ON_PLANE / self.picture.wide.max(1.0))
     }
 
     fn corners(&self, view: &View, [x, below, above]: [f32; 3]) -> [[f32; 4]; 4] {
@@ -135,19 +115,16 @@ impl Shown {
         self.place.plane().corners(&view.proj, edges)
     }
 
-    /// 0 to 1.
     fn going(&self) -> f32 {
-        smooth(self.gone.unwrap_or(0.0) / GOING)
+        smooth(self.gone.unwrap_or(0.0) / GOING_SECONDS)
     }
 
-    /// How far the edge of the light that writes the words has come, 1 is the end of the last row.
     fn front(&self) -> f32 {
-        let length = (self.picture.wide * self.picture.rows as f32 / LONG).min(1.0);
-        let coming = COMING[0] + (COMING[1] - COMING[0]) * length;
+        let length = (self.picture.wide * self.picture.rows as f32 / LONG_EM).min(1.0);
+        let coming = COMING_SECONDS[0] + (COMING_SECONDS[1] - COMING_SECONDS[0]) * length;
         self.age / coming * 1.5 - 0.1
     }
 
-    /// Where the clouds make room.
     fn hole(&self, size: f32) -> Hole {
         let em = self.em(size);
         let Plane { middle, right, .. } = self.place.plane();
@@ -157,7 +134,7 @@ impl Shown {
         Hole {
             ahead: (middle / far).extend(half[0]).to_array(),
             right: right.extend(half[1]).to_array(),
-            open: smooth(self.age / COMING[1]) * (1.0 - self.going()),
+            open: smooth(self.age / COMING_SECONDS[1]) * (1.0 - self.going()),
         }
     }
 }
@@ -168,7 +145,6 @@ struct View {
     size: f32,
 }
 
-/// The words that are there and, for a moment, the ones before them.
 #[derive(Default)]
 struct Stage {
     shown: [Option<Shown>; 2],
@@ -177,7 +153,6 @@ struct Stage {
 }
 
 impl Stage {
-    /// Goes on by some seconds. Says which of the two has other words now.
     fn step(
         &mut self,
         line: Option<&Arc<WordsPicture>>,
@@ -189,7 +164,7 @@ impl Stage {
                 shown.age += passed;
                 shown.gone = shown.gone.map(|gone| gone + passed);
             }
-            slot.take_if(|shown| shown.gone.is_some_and(|gone| gone >= GOING));
+            slot.take_if(|shown| shown.gone.is_some_and(|gone| gone >= GOING_SECONDS));
         }
         let current = self.shown[self.current]
             .as_mut()
@@ -203,7 +178,7 @@ impl Stage {
                 } else {
                     0.0
                 };
-                if shown.unseen >= LOST {
+                if shown.unseen >= LOST_SECONDS {
                     shown.place = view.ahead;
                     shown.age = 0.0;
                     self.place = Some(view.ahead);
@@ -232,8 +207,6 @@ fn smooth(part: f32) -> f32 {
     part * part * (3.0 - 2.0 * part)
 }
 
-/// The colours of the letters from top to bottom, of the glow near them and further away, and of the
-/// shade behind them, with the strength of the shade and of the glow.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Palette {
     top: [f32; 3],
@@ -297,7 +270,6 @@ impl Palette {
         }
     }
 
-    /// What suits a sky.
     fn of(env: &Environment, look: Option<CustomSkyLook>) -> Self {
         match env.dimension {
             Dimension::Overworld => {}
@@ -317,7 +289,6 @@ impl Palette {
         custom.mix(plain, env.weather.rain.clamp(0.0, 1.0))
     }
 
-    /// The same light in one colour.
     fn colored(self, color: [f32; 3]) -> Self {
         let toward = |to: f32, part: f32| color.map(|c| c + (to - c) * part);
         Self {
@@ -336,18 +307,13 @@ impl Palette {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct Uniform {
     corners: [[f32; 4]; 4],
-    /// Left, below, right and above, in em from the middle of the words.
     edges: [f32; 4],
-    /// The rows, the width of the widest, texels per em and how strong it all is.
     words: [f32; 4],
-    /// How far they have come up and gone, and a slow wave through the glow.
     time: [f32; 4],
     top: [f32; 4],
     low: [f32; 4],
-    /// And the strength of the glow.
     near: [f32; 4],
     far: [f32; 4],
-    /// And the strength of the shade.
     deep: [f32; 4],
 }
 
@@ -356,7 +322,7 @@ fn uniform(shown: &Shown, view: &View, palette: &Palette, strength: f32, seconds
     let going = shown.going();
     let side = picture.wide / 2.0 + MARGIN;
     let height = picture.half_height() + MARGIN;
-    let rise = DRIFT * going;
+    let rise = DRIFT_EM * going;
     let with = |[r, g, b]: [f32; 3], last: f32| [r, g, b, last];
     Uniform {
         corners: shown.corners(view, [side, rise - height, rise + height]),
@@ -371,7 +337,6 @@ fn uniform(shown: &Shown, view: &View, palette: &Palette, strength: f32, seconds
     }
 }
 
-/// What one of the two sets of words is drawn with.
 struct Slot {
     uniform: wgpu::Buffer,
     texture: wgpu::Texture,
@@ -463,7 +428,6 @@ impl SkyWordsRenderer {
         self.words = words;
     }
 
-    /// `look` is where the player looks: the yaw and pitch of the camera.
     pub fn prepare(
         &mut self,
         sky_view_proj: &Mat4,
@@ -490,7 +454,7 @@ impl SkyWordsRenderer {
         let plain = Palette::of(env, custom);
         let palette = self.words.color.map_or(plain, |color| plain.colored(color));
         let hidden = env.bodies_hidden || !env.clouds;
-        let strength = 1.0 - (1.0 - IN_RAIN) * env.weather.rain.clamp(0.0, 1.0);
+        let strength = 1.0 - (1.0 - LEFT_IN_RAIN) * env.weather.rain.clamp(0.0, 1.0);
         for (index, slot) in self.slots.iter().enumerate() {
             let shown = self.stage.shown[index].as_ref().filter(|_| !hidden);
             self.drawn[index] = shown.is_some();
@@ -511,12 +475,10 @@ impl SkyWordsRenderer {
         self.holes
     }
 
-    /// Over all that is drawn already.
     pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.draw_with(|pipelines| &pipelines.always, pass);
     }
 
-    /// Only where the sky is to be seen.
     pub fn draw_behind(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.draw_with(|pipelines| &pipelines.behind, pass);
     }
@@ -685,7 +647,6 @@ mod tests {
         }
     }
 
-    /// Where the middle of the words is on the screen, from -1 to 1.
     fn middle(place: Place, view: &View) -> [f32; 2] {
         let [x, y, _, w] = place.plane().corners(&view.proj, [0.0; 4])[0];
         [x / w, y / w]
@@ -749,13 +710,13 @@ mod tests {
         assert!((shown.age - 2.0).abs() < 1e-3 && shown.front() > 1.45);
         assert_eq!(stage.step(Some(&second), &ahead, 0.1), Some(0));
         assert_eq!(stage.shown[1].as_ref().unwrap().going(), 0.0);
-        assert_eq!(stage.step(Some(&second), &ahead, GOING / 2.0), None);
+        assert_eq!(stage.step(Some(&second), &ahead, GOING_SECONDS / 2.0), None);
         let going = stage.shown[1].as_ref().unwrap().going();
         assert!((going - 0.5).abs() < 1e-3, "{going}");
-        assert_eq!(stage.step(Some(&second), &ahead, GOING), None);
+        assert_eq!(stage.step(Some(&second), &ahead, GOING_SECONDS), None);
         assert!(stage.shown[1].is_none());
         assert_eq!(stage.step(None, &ahead, 0.1), None);
-        assert_eq!(stage.step(None, &ahead, GOING), None);
+        assert_eq!(stage.step(None, &ahead, GOING_SECONDS), None);
         assert!(stage.shown.iter().all(Option::is_none));
         assert_eq!(stage.step(Some(&second), &ahead, 0.1), Some(1));
     }
@@ -781,13 +742,13 @@ mod tests {
         let (ahead, back) = (view(0.0, 0.0), view(180.0, 0.0));
         stage.step(Some(&line), &ahead, 0.1);
         stage.step(Some(&line), &ahead, 2.0);
-        assert_eq!(stage.step(Some(&line), &back, LOST / 2.0), None);
+        assert_eq!(stage.step(Some(&line), &back, LOST_SECONDS / 2.0), None);
         let shown = |stage: &Stage| {
             let shown = stage.shown[stage.current].as_ref().unwrap();
             (shown.place, shown.age)
         };
-        assert_eq!(shown(&stage), (ahead.ahead, 2.0 + LOST / 2.0));
-        assert_eq!(stage.step(Some(&line), &back, LOST / 2.0), None);
+        assert_eq!(shown(&stage), (ahead.ahead, 2.0 + LOST_SECONDS / 2.0));
+        assert_eq!(stage.step(Some(&line), &back, LOST_SECONDS / 2.0), None);
         assert_eq!(shown(&stage), (back.ahead, 0.0));
         stage.step(Some(&line), &back, 0.25);
         assert_eq!(shown(&stage), (back.ahead, 0.25));
@@ -809,9 +770,9 @@ mod tests {
         assert!(x.abs() < 1e-6 && z < 0.0);
         assert!((y - f32::to_radians(20.0).sin()).abs() < 1e-5, "{y}");
         let far = 1.0 / f32::to_radians(20.0).cos();
-        assert!((half - 5.0 * SIZE / far).abs() < 1e-5, "{half}");
+        assert!((half - 5.0 * EM_ON_PLANE / far).abs() < 1e-5, "{half}");
         assert_eq!((hole.open, hole.right[0]), (1.0, 1.0));
-        shown.gone = Some(GOING);
+        shown.gone = Some(GOING_SECONDS);
         assert_eq!(shown.hole(1.0).open, 0.0);
     }
 
@@ -871,11 +832,11 @@ mod tests {
             gone: None,
             unseen: 0.0,
         };
-        assert_eq!(shown(0.0).em(1.7), SIZE * 1.7);
-        assert_eq!(shown(11.0).em(1.5), SIZE * 1.5);
+        assert_eq!(shown(0.0).em(1.7), EM_ON_PLANE * 1.7);
+        assert_eq!(shown(11.0).em(1.5), EM_ON_PLANE * 1.5);
         for size in [1.0, 1.7] {
             let wide = shown(30.0).em(size) * 30.0;
-            assert!((wide - WIDEST).abs() < 1e-5, "{size}: {wide}");
+            assert!((wide - WIDEST_ON_PLANE).abs() < 1e-5, "{size}: {wide}");
         }
     }
 }

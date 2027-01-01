@@ -43,8 +43,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 pub struct BitmapFont {
     widths: [u8; 256],
     galactic: [u8; 256],
-    /// How solid the texels of the sheet are.
-    sheet: Option<Arc<[u8]>>,
+    sheet_alpha: Option<Arc<[u8]>>,
     loaded: bool,
     stretched: bool,
     unicode: Option<Arc<UnicodeFont>>,
@@ -127,7 +126,7 @@ impl BitmapFont {
             return Self {
                 widths,
                 galactic: widths,
-                sheet: None,
+                sheet_alpha: None,
                 loaded: false,
                 stretched: false,
                 unicode: None,
@@ -138,7 +137,7 @@ impl BitmapFont {
         Self {
             widths: glyph_widths(atlas_alpha(rgba, GUI_FONT)),
             galactic: glyph_widths(atlas_alpha(rgba, GUI_GALACTIC)),
-            sheet: sheet_of(atlas_alpha(rgba, GUI_FONT)),
+            sheet_alpha: sheet_of(atlas_alpha(rgba, GUI_FONT)),
             loaded: true,
             stretched: false,
             unicode: None,
@@ -162,7 +161,7 @@ impl BitmapFont {
         let sheet = mako_assets::fitted(sheet, [size; 2]);
         let alpha = |px: u32, py: u32| sheet.rgba[((py * size + px) * 4 + 3) as usize];
         font.widths = glyph_widths(alpha);
-        font.sheet = sheet_of(alpha);
+        font.sheet_alpha = sheet_of(alpha);
         font.loaded = true;
         font
     }
@@ -251,7 +250,6 @@ impl BitmapFont {
         glyph_advance(glyph, &self.widths, self.unicode.as_deref(), bold)
     }
 
-    /// The picture of `c` and how far the pen moves, for text that is not drawn by [`Ui`].
     pub fn letter(&self, c: char) -> GlyphInfo {
         let (advance, ink) = match self.wide_choice(c) {
             Some((_, advance, _)) if sprite_index(c).is_some() => (advance, None),
@@ -278,7 +276,7 @@ impl BitmapFont {
     }
 
     fn sheet_ink(&self, code: u8) -> Option<Ink> {
-        let sheet = self.sheet.as_ref()?;
+        let sheet = self.sheet_alpha.as_ref()?;
         let side = CELL as usize;
         let first = usize::from(code / 16) * side * SHEET_SIDE as usize;
         let left = usize::from(code % 16) * side;

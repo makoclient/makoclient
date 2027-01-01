@@ -10,51 +10,35 @@ use crate::book::wrap;
 use crate::font::BitmapFont;
 use crate::visual::{NowPlayingLook, SkyLyricsColor};
 
-/// How wide the box is when it shows lyrics.
 pub const WORDS_WIDTH: f32 = 144.0;
-/// The colour of a song without a cover.
 pub const ACCENT: u32 = 0xff8ad8;
-/// A line comes up a moment before it is sung, in seconds.
-const AHEAD: f64 = 0.1;
-/// In the sky a line makes room a little before the next one comes up.
-const ROOM: f64 = 0.25;
-/// What comes sooner than this after the last line leaves no time for that.
-const SHORT: f64 = 1.0;
-/// A longer line ends in a part that nobody sings.
-const LONGEST_LINE: f64 = 10.0;
-/// A clock that is set back by less stands still until the song is there again. No line comes twice.
-const SET_BACK: f64 = 1.0;
+const EARLY_SECONDS: f64 = 0.1;
+const SKY_GAP_SECONDS: f64 = 0.25;
+const NO_GAP_SECONDS: f64 = 1.0;
+const LONGEST_LINE_SECONDS: f64 = 10.0;
+const SET_BACK_SECONDS: f64 = 1.0;
 
-/// What the box shows of the song that plays.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NowPlayingView<'a> {
     pub title: &'a str,
     pub artist: &'a str,
-    /// The strongest colour of the cover, which the renderer has; none without a cover.
     pub cover: Option<u32>,
     pub progress: Option<f32>,
-    /// For how many seconds this song is shown.
     pub age: f32,
     pub words: Option<Words<'a>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Words<'a> {
-    /// What is sung, and below it the rest of that or the line that comes next.
     pub rows: [&'a str; 2],
     pub next_below: bool,
-    /// Seconds since the first row came.
     pub age: f32,
-    /// How much of a pause is over when nothing is sung.
     pub pause: Option<f32>,
 }
 
-/// The song that plays on the computer, with its cover and lyrics. The system and the lyrics service are
-/// asked on threads that only run while the mod shows something.
 #[derive(Default)]
 pub struct NowPlaying(Option<Running>);
 
-/// A helper that could not start stays away: it is not tried again every frame.
 #[derive(Default)]
 struct Running {
     watcher: Option<Option<Watcher>>,
@@ -65,7 +49,6 @@ struct Running {
 }
 
 impl NowPlaying {
-    /// Goes on by a frame. Without a look everything stops, also in the renderer.
     pub fn update(
         &mut self,
         look: Option<NowPlayingLook>,
@@ -163,7 +146,6 @@ impl Running {
     }
 }
 
-/// What is known about the song.
 #[derive(Default)]
 struct Track {
     song: Option<Arc<Song>>,
@@ -173,7 +155,6 @@ struct Track {
     clock: Option<Clock>,
     seconds: f64,
     accent: Option<u32>,
-    /// The song and the whole seconds of its length that the lyrics were asked for.
     asked: Option<(u64, u32)>,
     lyrics: Option<Arc<Lyrics>>,
 }
@@ -181,7 +162,6 @@ struct Track {
 impl Track {
     fn hear(&mut self, update: Update, now: Instant) {
         match update {
-            // The cover of the last song stays until it is known whether this one has another.
             Update::Song(song) => {
                 *self = Self {
                     song: Some(song),
@@ -203,13 +183,12 @@ impl Track {
         }
         if let Some(clock) = self.clock {
             let seconds = clock.seconds(now);
-            if !(0.0..SET_BACK).contains(&(self.seconds - seconds)) {
+            if !(0.0..SET_BACK_SECONDS).contains(&(self.seconds - seconds)) {
                 self.seconds = seconds;
             }
         }
     }
 
-    /// What the lyrics have to be asked for, once for each song and length.
     fn question(&mut self) -> Option<(Arc<Song>, f64)> {
         let song = self.song.as_ref()?;
         let length = self.clock?.length;
@@ -227,7 +206,6 @@ impl Track {
         }
     }
 
-    /// The lyrics and where they are, while the song plays.
     fn sung(&self) -> Option<(u64, Arc<Lyrics>, Moment)> {
         let song = self.song.as_ref().filter(|_| self.playing)?;
         let lyrics = self.lyrics.clone().filter(|_| self.clock.is_some())?;
@@ -236,11 +214,9 @@ impl Track {
     }
 }
 
-/// A line of the lyrics or a pause between two, with the time it takes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Moment {
     line: Option<usize>,
-    /// The next line that has a text.
     next: Option<usize>,
     from: f64,
     to: f64,
@@ -249,12 +225,12 @@ struct Moment {
 impl Moment {
     fn of(lyrics: &Lyrics, seconds: f64) -> Self {
         let lines = lyrics.lines();
-        let at = lyrics.at(seconds + AHEAD);
+        let at = lyrics.at(seconds + EARLY_SECONDS);
         let after = at.map_or(0, |at| at + 1);
         let next = (after..lines.len()).find(|&line| !lines[line].text.is_empty());
         let start = |line: Option<usize>| {
             let line = line.and_then(|line| lines.get(line));
-            line.map_or(f64::INFINITY, |line| line.start - AHEAD)
+            line.map_or(f64::INFINITY, |line| line.start - EARLY_SECONDS)
         };
         let pause = |from| Self {
             line: None,
@@ -269,7 +245,7 @@ impl Moment {
         if lines[at].text.is_empty() {
             return pause(from);
         }
-        let over = from + LONGEST_LINE;
+        let over = from + LONGEST_LINE_SECONDS;
         if seconds >= over {
             return pause(over);
         }
@@ -281,14 +257,13 @@ impl Moment {
         }
     }
 
-    /// How much of it is over.
     fn part(&self, seconds: f64) -> f64 {
         ((seconds - self.from) / (self.to - self.from)).clamp(0.0, 1.0)
     }
 
     fn line_in_the_sky(&self, seconds: f64) -> Option<usize> {
-        let room = if self.to - self.from > SHORT {
-            ROOM
+        let room = if self.to - self.from > NO_GAP_SECONDS {
+            SKY_GAP_SECONDS
         } else {
             0.0
         };
@@ -296,7 +271,6 @@ impl Moment {
     }
 }
 
-/// The texts of a moment, cut to the width of the box.
 struct Rows {
     of: (u64, Option<usize>, Option<usize>, u64),
     moment: Moment,
@@ -305,7 +279,6 @@ struct Rows {
 }
 
 impl Rows {
-    /// The same rows as `before` as long as the texts are the same.
     fn fit(
         before: Option<Self>,
         song: u64,
@@ -326,7 +299,6 @@ impl Rows {
         }
     }
 
-    /// Two rows at a time; a longer line is turned over like pages while it is sung.
     fn words(&self, seconds: f64) -> Option<Words<'_>> {
         let next = self.next.as_deref();
         let part = self.moment.part(seconds);
@@ -351,7 +323,6 @@ impl Rows {
     }
 }
 
-/// A line of a song in some letters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Key {
     song: u64,
@@ -366,7 +337,6 @@ struct Job {
     font: BitmapFont,
 }
 
-/// Draws lines for the sky on a thread of its own that ends with this.
 struct Writer {
     jobs: Sender<Job>,
     done: Receiver<(Key, Arc<WordsPicture>)>,
@@ -409,7 +379,6 @@ fn write(jobs: &Receiver<Job>, finished: &Sender<(Key, Arc<WordsPicture>)>) {
     }
 }
 
-/// The line that is sung and the one that comes next, as pictures for the sky.
 #[derive(Default)]
 struct Sky {
     writer: Option<Option<Writer>>,

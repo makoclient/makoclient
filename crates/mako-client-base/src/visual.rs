@@ -39,7 +39,6 @@ pub struct Visual {
     pub now_playing: Option<NowPlayingLook>,
 }
 
-/// Where the lyrics of the song that plays are shown. Without any place nobody is asked for them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NowPlayingLook {
     pub box_lyrics: bool,
@@ -48,10 +47,8 @@ pub struct NowPlayingLook {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SkyLyrics {
-    /// 1 is the normal size.
     pub size: f32,
     pub color: SkyLyricsColor,
-    /// In the letters of the game's font.
     pub pixels: bool,
 }
 
@@ -225,7 +222,6 @@ pub fn custom_sky(config: &ModConfig) -> CustomSkyLook {
     }
 }
 
-/// Nothing when neither the box nor the sky shows anything.
 fn now_playing(config: &ModConfig) -> Option<NowPlayingLook> {
     let (in_box, in_sky) = lyrics_places(config);
     let shows_box = config.flag(NOW_PLAYING, "box");
@@ -235,7 +231,6 @@ fn now_playing(config: &ModConfig) -> Option<NowPlayingLook> {
     })
 }
 
-/// Whether the lyrics go into the box and into the sky.
 pub fn lyrics_places(config: &ModConfig) -> (bool, bool) {
     let places = config.choice(NOW_PLAYING, "lyrics");
     (matches!(places, 1 | 3), matches!(places, 2 | 3))

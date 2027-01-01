@@ -35,7 +35,6 @@ impl Player {
         })
     }
 
-    /// Stays with one player as long as it plays.
     pub fn read(&mut self) -> Option<Seen> {
         let mut names = self.names().ok()?;
         if let Some(last) = &self.name {
@@ -146,7 +145,6 @@ fn text<'a>(value: &'a Value<'a>) -> Option<&'a str> {
     <&str>::try_from(bare(value)).ok()
 }
 
-/// Players do not agree on the type of a time.
 fn number(value: &Value<'_>) -> Option<f64> {
     match bare(value) {
         Value::I64(number) => Some(*number as f64),

@@ -24,18 +24,15 @@ const MAX_ANSWER: u64 = 2 * 1024 * 1024;
 const ANSWER_TIME: Duration = Duration::from_secs(20);
 const BETWEEN_REQUESTS: Duration = Duration::from_millis(400);
 
-/// A song that is skipped sooner than this is never asked for.
 const PATIENCE: Duration = Duration::from_millis(1500);
 const FIRST_RETRY: Duration = Duration::from_secs(30);
 const LAST_RETRY: Duration = Duration::from_secs(300);
 const LONGEST_RETRY: Duration = Duration::from_secs(3600);
 
 const REMEMBERED: usize = 24;
-/// Lyrics of a recording that is longer or shorter than the one playing are out of step with it.
 const SAME_LENGTH: f64 = 2.5;
 const LENGTHS: std::ops::RangeInclusive<f64> = 30.0..=1200.0;
 
-/// The answer for a song: no lyrics when the service has none that fit.
 #[derive(Debug, Clone)]
 pub struct Found {
     pub song: u64,
@@ -47,8 +44,6 @@ struct Wanted {
     length: f64,
 }
 
-/// Asks lrclib.net for timed lyrics on a thread of its own, one song at a time. The service is told
-/// the title and the artist and nothing else.
 pub struct Finder {
     wanted: Sender<Wanted>,
     found: Receiver<Found>,
@@ -73,7 +68,6 @@ impl Finder {
         }
     }
 
-    /// Only the newest song is looked for.
     pub fn ask(&self, song: Arc<Song>, length: f64) {
         let _ = self.wanted.send(Wanted { song, length });
     }
@@ -187,7 +181,6 @@ struct Record {
     synced_lyrics: Option<String>,
 }
 
-/// The lyrics of the recording whose length is nearest.
 fn fitting(records: Vec<Record>, length: f64) -> Option<Lyrics> {
     let mut near: Vec<(f64, String)> = records
         .into_iter()
@@ -199,7 +192,6 @@ fn fitting(records: Vec<Record>, length: f64) -> Option<Lyrics> {
     near.iter().find_map(|(_, lrc)| Lyrics::parse(lrc))
 }
 
-/// The last songs, so that one that comes again is not asked for again.
 #[derive(Default)]
 struct Known(VecDeque<(Arc<Song>, i64, Option<Arc<Lyrics>>)>);
 
@@ -300,7 +292,6 @@ fn wanted_pause(headers: &HeaderMap) -> Duration {
         .map_or(FIRST_RETRY * 2, Duration::from_secs)
 }
 
-/// Up to 30 % longer, so that clients that were sent away together do not come back together.
 fn with_jitter(pause: Duration, part: f64) -> Duration {
     pause.mul_f64(1.0 + 0.3 * part.clamp(0.0, 1.0))
 }

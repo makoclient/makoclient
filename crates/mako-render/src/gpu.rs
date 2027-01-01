@@ -280,7 +280,6 @@ pub struct Renderer {
     border: Option<BorderRenderer>,
     border_now: Option<BorderView>,
     flash_now: Option<(EndFlash, f32)>,
-    /// Words across the sky, while a mod may show some.
     sky_words: Option<SkyWordsRenderer>,
     cracks: Option<CrackRenderer>,
     crack_list: Vec<Crack>,
@@ -1871,8 +1870,7 @@ impl Renderer {
         self.sky.set_custom(look);
     }
 
-    /// The words across the sky from now on. Without any the renderer keeps nothing for them, so
-    /// set an empty line a while before the first words.
+    /// An empty line gets everything ready a while before the first words.
     pub fn set_sky_words(&mut self, words: Option<SkyWords>) {
         let Some(words) = words else {
             self.sky_words = None;
@@ -2157,7 +2155,6 @@ impl Renderer {
         self.ui_renderer.set_cape_face(&self.queue, slot, rgba)
     }
 
-    /// The cover of the song that plays, [`crate::ui::SONG_COVER`] pixels wide and high.
     pub fn set_song_cover(&self, rgba: Option<&[u8]>) -> bool {
         self.ui_renderer.set_song_cover(&self.queue, rgba)
     }

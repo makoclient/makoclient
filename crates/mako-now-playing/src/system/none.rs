@@ -1,6 +1,5 @@
 use super::Seen;
 
-/// This system has no open way to ask what plays.
 pub struct Player;
 
 impl Player {

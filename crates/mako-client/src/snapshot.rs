@@ -708,7 +708,6 @@ const HORIZON_REAL_SUFFIX: &str = "-rd64";
 const HORIZON_FAR: u32 = 1024;
 const HORIZON_SEED: i64 = 0;
 
-/// A song that plays, with its words in the sky.
 struct SongScene {
     time: f64,
     yaw: f32,
@@ -718,9 +717,9 @@ struct SongScene {
 }
 
 const SONG_PITCH: f32 = 0.16;
-/// Not from a real song.
-const SONG_WORDS: &str = "These words are written in the sky";
+const MADE_UP_WORDS: &str = "These words are written in the sky";
 const SONG_ACCENT: u32 = 0xff9a5c;
+const WORDS_COME_UP: Duration = Duration::from_millis(1200);
 
 fn song_scene(name: Option<&str>) -> Option<SongScene> {
     let noon = SongScene {
@@ -774,7 +773,6 @@ fn song_scene(name: Option<&str>) -> Option<SongScene> {
     Some(scene)
 }
 
-/// A sun over the sea.
 fn song_cover() -> Vec<u8> {
     let side = mako_render::ui::SONG_COVER;
     let at = |place: u32| (place as f32 + 0.5) / side as f32;
@@ -797,8 +795,8 @@ fn play_song(renderer: &mut Renderer, song: &SongScene, font: &BitmapFont) {
     renderer.set_song_cover(Some(&song_cover()));
     let smooth = SmoothFont::load().filter(|_| !song.pixels);
     let words = smooth
-        .and_then(|font| WordsPicture::smooth(SONG_WORDS, &font))
-        .unwrap_or_else(|| WordsPicture::pixels(SONG_WORDS, |c| font.letter(c)));
+        .and_then(|font| WordsPicture::smooth(MADE_UP_WORDS, &font))
+        .unwrap_or_else(|| WordsPicture::pixels(MADE_UP_WORDS, |c| font.letter(c)));
     renderer.set_sky_words(Some(SkyWords {
         line: Some(Arc::new(words)),
         size: 1.0,
@@ -5357,9 +5355,8 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         renderer.capture(&before)?;
     }
     if song.is_some() {
-        // The words have come up after this.
         renderer.capture(&camera)?;
-        std::thread::sleep(Duration::from_millis(1200));
+        std::thread::sleep(WORDS_COME_UP);
     }
     let image = renderer.capture(&camera)?;
     let png = mako_assets::encode_png(&image)?;

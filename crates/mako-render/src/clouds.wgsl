@@ -39,7 +39,6 @@ fn vs_main(v: VertexIn) -> VertexOut {
     return out;
 }
 
-/// How much of the cloud is left where it makes room for words in the sky.
 fn beside_words(rel: vec3<f32>) -> f32 {
     if clouds.open.x + clouds.open.y <= 0.0 {
         return 1.0;

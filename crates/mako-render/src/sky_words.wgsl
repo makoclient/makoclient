@@ -19,12 +19,10 @@ const SKY_DEPTH: f32 = 0.9999995;
 const ROW: f32 = 1.3;
 const CAP: f32 = 0.7;
 const REACH: f32 = 0.25;
-/// The letters below a row end this far above the next one's capitals.
 const BELOW: f32 = 0.295;
 
 struct Point {
     @builtin(position) clip: vec4<f32>,
-    /// Right of and above the middle of the words, in em.
     @location(0) at: vec2<f32>,
 };
 
@@ -36,7 +34,6 @@ fn vs_main(@builtin(vertex_index) index: u32) -> Point {
     return Point(vec4<f32>(corner.xy, corner.w * SKY_DEPTH, corner.w), vec2<f32>(x, y));
 }
 
-/// The distance to a letter and the glow at a place.
 fn look_up(x: f32, y: f32) -> vec2<f32> {
     let size = vec2<f32>(textureDimensions(picture));
     let uv = vec2<f32>(x, -y) * sky.words.z / size + 0.5;
@@ -48,13 +45,11 @@ fn fs_main(v: Point) -> @location(0) vec4<f32> {
     let pixel = max(0.5 * (fwidth(v.at.x) + fwidth(v.at.y)), 0.0001);
     let rows = sky.words.x;
     let top = 0.5 * (CAP + ROW * (rows - 1.0));
-    // A letter belongs to one row, and its glow flows over into the next one.
     let down_rows = (top + BELOW - v.at.y) / ROW;
     let between = down_rows - 0.5;
     let flowing = floor(between) + smoothstep(0.2, 0.8, fract(between));
     let row = clamp(vec2<f32>(floor(down_rows), flowing), vec2<f32>(0.0), vec2<f32>(rows - 1.0));
 
-    // The words are written from left to right by a light that runs along them.
     let along = clamp(v.at.x / max(sky.words.y, 0.001) + 0.5, -0.1, 1.1);
     let ahead = sky.time.x - (row + along) / rows;
     let there = smoothstep(vec2<f32>(0.0), vec2<f32>(0.45), ahead);
