@@ -345,8 +345,16 @@ fn scan(dir: Option<PathBuf>) -> Scan {
     let sources = mako_import::detect(&Env::from_process())
         .into_iter()
         .map(|install| {
-            let report =
+            let mut report =
                 (install.support == Support::Supported).then(|| mako_import::import(&install));
+            if let Some(report) = &mut report
+                && let Ok(game) = mako_assets::MinecraftDir::locate()
+            {
+                report.pack_dirs = mako_import::PackDirs {
+                    legacy: Some(game.resource_pack_dir()),
+                    modern: Some(game.resource_pack_dir()),
+                };
+            }
             let profile = report
                 .as_ref()
                 .and_then(|report| report.profile.clone())
@@ -894,6 +902,8 @@ impl Importer {
                     reason: Reason::NoMakoMod,
                 },
             ],
+            packs: Vec::new(),
+            pack_dirs: Default::default(),
         };
         let mut importer = Self::new(
             None,
@@ -1016,6 +1026,8 @@ mod tests {
             unmapped: Vec::new(),
             sounds: Vec::new(),
             servers: Vec::new(),
+            packs: Vec::new(),
+            pack_dirs: Default::default(),
         };
         let plan = mako_import::preview_live(
             &report,

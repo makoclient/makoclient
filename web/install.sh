@@ -57,7 +57,10 @@ fi
 
 say "Looking for the newest Mako Client release..."
 releases="$(get "https://api.github.com/repos/$repo/releases?per_page=20")" || fail "cannot reach GitHub."
-url="$(printf '%s\n' "$releases" | grep -o "\"browser_download_url\": *\"https://github.com/$repo/releases/download/[^\"]*$asset\"" | head -n1 | sed 's/.*"\(https[^"]*\)"/\1/')"
+# Files of a pre-release are still being tested, so the newest full release counts. "prerelease" stands before the files.
+url="$(printf '%s\n' "$releases" | grep -oE '"prerelease": *(true|false)|"browser_download_url": *"[^"]*"' |
+  awk '/^"prerelease"/ { full = /false/; next } full' |
+  grep -o "\"https://github.com/$repo/releases/download/[^\"]*$asset\"" | head -n1 | tr -d '"')"
 [ -n "$url" ] || fail "no $system build found. A new version may be building right now: try again in a few minutes. Releases: https://github.com/$repo/releases"
 sums_url="${url%/*}/$sums"
 file="${url##*/}"

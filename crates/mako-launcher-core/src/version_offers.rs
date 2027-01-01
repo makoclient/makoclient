@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use mako_assets::MinecraftDir;
 use mako_auth::MAKO_API;
 use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,9 @@ const MAX_PICTURE: u64 = 4 * 1024 * 1024;
 const FRESH: Duration = Duration::from_secs(5 * 60);
 /// After a request that brought no list.
 const AGAIN: Duration = Duration::from_secs(15);
+const GAME_PICTURE: &str = "assets/minecraft/textures/gui/title/background/panorama_0.png";
+const GAME_PICTURE_FOLDER: &str = "game";
+const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const USER_AGENT: &str = concat!("MakoLauncher/", env!("MAKO_RELEASE_VERSION"));
 
@@ -135,10 +139,50 @@ impl Offers {
     }
 
     pub fn view(&self) -> View {
-        self.view
+        let mut view = self
+            .view
             .lock()
             .map(|view| view.clone())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if let Some(file) = self.game_picture().filter(|file| file.is_file()) {
+            view.pictures
+                .entry(versions::line(versions::DEFAULT).to_owned())
+                .or_insert(file);
+        }
+        view
+    }
+
+    fn game_picture(&self) -> Option<PathBuf> {
+        let name = format!("{}.png", versions::line(versions::DEFAULT));
+        Some(self.dir.as_ref()?.join(GAME_PICTURE_FOLDER).join(name))
+    }
+
+    pub fn take_game_picture(&self, game: &MinecraftDir) {
+        if self.game_picture().is_none_or(|file| file.is_file()) {
+            return;
+        }
+        let Ok(bytes) = game
+            .version(versions::DEFAULT)
+            .and_then(|mut jar| jar.read(GAME_PICTURE))
+        else {
+            return;
+        };
+        if let Err(error) = self.keep_game_picture(&bytes) {
+            eprintln!("Cannot keep the game's picture: {error:#}");
+        }
+    }
+
+    fn keep_game_picture(&self, bytes: &[u8]) -> Result<()> {
+        let file = self.game_picture().context("There is no cache folder.")?;
+        if !bytes.starts_with(PNG_MAGIC) || bytes.len() as u64 > MAX_PICTURE {
+            bail!("The picture in the game files is not usable.");
+        }
+        let dir = file.parent().context("There is no cache folder.")?;
+        fs::create_dir_all(dir).context("Could not create the cache folder.")?;
+        let part = file.with_extension("part");
+        fs::write(&part, bytes)
+            .and_then(|()| fs::rename(&part, &file))
+            .context("Could not keep the game's picture.")
     }
 
     /// Asks our server, at most every five minutes, and after a request that failed at most every 15 seconds. Without
@@ -597,5 +641,20 @@ mod tests {
         );
         assert!(!dir.path().join("x.jpg").exists());
         assert_eq!(hash_of(&damaged.replace(".jpg", ".svg")), None);
+    }
+
+    #[test]
+    fn the_games_picture_fills_in_until_the_server_has_one() {
+        let temp = tempfile::tempdir().unwrap();
+        let offers = Offers::kept(Some(temp.path().join("versions")));
+        assert!(offers.view().picture("1.8").is_none());
+        assert!(offers.keep_game_picture(b"not a picture").is_err());
+        offers.keep_game_picture(PNG_MAGIC).unwrap();
+        assert!(offers.view().picture("1.8").is_some());
+        let server = PathBuf::from("server.jpg");
+        let mut view = View::default();
+        view.pictures.insert("1.8".into(), server.clone());
+        offers.show(view);
+        assert_eq!(offers.view().picture("1.8"), Some(server.as_path()));
     }
 }

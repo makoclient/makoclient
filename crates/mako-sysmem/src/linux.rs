@@ -18,6 +18,10 @@ pub fn process_memory() -> Option<u64> {
     resident.checked_mul(u64::try_from(page).ok()?)
 }
 
+pub fn private_memory() -> Option<u64> {
+    meminfo(&fs::read_to_string("/proc/self/status").ok()?, "RssAnon")
+}
+
 pub fn peak_memory() -> Option<u64> {
     meminfo(&fs::read_to_string("/proc/self/status").ok()?, "VmHWM")
 }

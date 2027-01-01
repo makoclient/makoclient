@@ -111,6 +111,31 @@ impl LabelQuads {
         self.layers.iter_mut().for_each(Vec::clear);
     }
 
+    pub(crate) fn records(&self) -> bool {
+        self.on
+    }
+
+    /// Takes the quads of `other`, keeping the room it has.
+    pub(crate) fn copy_from(&mut self, other: &Self) {
+        for (mine, theirs) in self.layers.iter_mut().zip(&other.layers) {
+            mine.clone_from(theirs);
+        }
+    }
+
+    /// Adds the quads of `flat`, whose corners are offsets along `right` and `up`, around `anchor`.
+    pub(crate) fn place(&mut self, flat: &Self, anchor: Vec3, (right, up): (Vec3, Vec3)) {
+        for (mine, theirs) in self.layers.iter_mut().zip(&flat.layers) {
+            mine.extend(theirs.iter().map(|quad| {
+                LabelQuad {
+                    corners: quad
+                        .corners
+                        .map(|[x, y, _]| (anchor + right * x + up * y).to_array()),
+                    ..*quad
+                }
+            }));
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.layers.iter().map(Vec::len).sum()
     }

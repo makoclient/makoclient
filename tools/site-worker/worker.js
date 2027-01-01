@@ -135,7 +135,8 @@ async function windowsInstaller() {
 const RELEASES = "https://api.github.com/repos/makoclient/makoclient/releases?per_page=20";
 const RELEASE_FILES = "https://github.com/makoclient/makoclient/releases/download/";
 
-// The newest GitHub release file whose name matches `pattern` (releases come newest first).
+// The file of the newest full GitHub release whose name matches `pattern` (releases come newest first). A pre-release
+// is still being tested: it is not for people who press Download.
 async function releaseFile(pattern) {
   try {
     const response = await fetch(RELEASES, {
@@ -145,6 +146,7 @@ async function releaseFile(pattern) {
     if (response.ok) {
       const releases = await response.json();
       for (const release of Array.isArray(releases) ? releases : []) {
+        if (release?.prerelease) continue;
         const asset = (release?.assets ?? []).find((a) => pattern.test(a?.name ?? ""));
         const target = typeof asset?.browser_download_url === "string" ? asset.browser_download_url : "";
         if (target.startsWith(RELEASE_FILES)) {

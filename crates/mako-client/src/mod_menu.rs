@@ -316,7 +316,7 @@ const SECTIONS: [(Section, &str, &str, Glyph); 7] = [
     (
         Section::General,
         "General",
-        "How the Mako menus look",
+        "Menu looks and screenshots",
         Glyph::Sliders,
     ),
     (
@@ -484,6 +484,7 @@ enum Row {
     PanelOpacity,
     ButtonStyle,
     Blur,
+    CopyScreenshots,
     Guides,
     Snap,
     ResetLayout,
@@ -515,6 +516,9 @@ impl Row {
                 "Vanilla draws the title screen buttons like Minecraft. Modern draws rounded dark buttons."
             }
             Self::Blur => "Softens the game behind open menus so the text is easier to read.",
+            Self::CopyScreenshots => {
+                "Puts every new screenshot on the clipboard, ready to paste. Off: click Copy in the chat line."
+            }
             Self::Guides => "Shows lines while you drag a HUD mod, to line it up.",
             Self::Snap => "HUD mods jump to the screen center, the edges and other mods.",
             Self::ResetLayout => "Moves every HUD mod back to where it started.",
@@ -614,6 +618,7 @@ impl Row {
             Self::PanelOpacity => ("Panel opacity", "0 % shows only the picture"),
             Self::ButtonStyle => ("Button style", "Title screen buttons"),
             Self::Blur => ("Blur behind menus", "Blur the game while a menu is open"),
+            Self::CopyScreenshots => ("Copy screenshots", "Every new one goes to the clipboard"),
             Self::Guides => ("Alignment guides", "Lines while you drag a HUD mod"),
             Self::Snap => ("Snap while dragging", "Snap to the screen and other mods"),
             Self::ResetLayout => ("Reset HUD layout", "Every HUD mod back to its place"),
@@ -672,13 +677,14 @@ impl Row {
     }
 }
 
-const GENERAL_ROWS: [Row; 6] = [
+const GENERAL_ROWS: [Row; 7] = [
     Row::Theme,
     Row::Wallpaper,
     Row::Accent,
     Row::PanelOpacity,
     Row::ButtonStyle,
     Row::Blur,
+    Row::CopyScreenshots,
 ];
 const APPEARANCE_ROWS: usize = 5;
 
@@ -735,7 +741,7 @@ fn section_rows(section: Section) -> &'static [Row] {
 /// What a limited menu shows of a section: the options 1.21.11's widgets, menu and editor read.
 fn limited_rows(section: Section) -> &'static [Row] {
     match section {
-        Section::General => &[Row::Accent, Row::Blur],
+        Section::General => &[Row::Accent, Row::Blur, Row::CopyScreenshots],
         Section::Performance => &[
             Row::Preset,
             Row::Slider(Slider::RenderDistance),
@@ -833,6 +839,7 @@ enum Hit {
     ClaimSend,
     Redeem,
     EditorBlur,
+    CopyScreenshots,
     EditorGuides,
     EditorSnap,
     ClearCrosshair,
@@ -902,6 +909,7 @@ fn help_target(hit: Hit) -> Option<Help> {
             Some(Help::Row(Row::Accent))
         }
         Hit::EditorBlur => Some(Help::Row(Row::Blur)),
+        Hit::CopyScreenshots => Some(Help::Row(Row::CopyScreenshots)),
         Hit::EditorGuides => Some(Help::Row(Row::Guides)),
         Hit::EditorSnap => Some(Help::Row(Row::Snap)),
         Hit::ResetLayout => Some(Help::Row(Row::ResetLayout)),
@@ -1007,6 +1015,7 @@ impl Hit {
                 | Self::PerfPreset(_)
                 | Self::EditorMods
                 | Self::EditorBlur
+                | Self::CopyScreenshots
                 | Self::EditorGuides
                 | Self::Theme(_)
                 | Self::EditorSnap
@@ -2629,7 +2638,7 @@ impl ModMenu {
     }
 
     /// Offers only the mods `has` names, their settings, the profiles, the HUD editor and the
-    /// general options these read: no store, locker, theme or import pages.
+    /// general options these read, plus the Cosmetics page: no store, theme or import pages.
     pub fn limit_to(&mut self, has: fn(&str) -> bool) {
         self.only = Some(has);
     }
@@ -3110,7 +3119,7 @@ impl ModMenu {
         let menu = view.menu_scale();
         let size = (view.width as f32 / menu, view.height as f32 / menu);
         let Some(&(button, _)) = editor_hub_buttons(size).iter().find(|(rect, hit)| {
-            (self.only.is_none() || *hit == Hit::EditorMods) && rect.contains(self.menu_point(view))
+            (self.only.is_none() || *hit != Hit::Shop) && rect.contains(self.menu_point(view))
         }) else {
             return false;
         };
@@ -3757,7 +3766,7 @@ impl ModMenu {
             Hit::Shop => self.show(Page::Store),
             Hit::Locker => self.open_locker(),
             Hit::TabLocker => {
-                self.locker_only = true;
+                self.locker_only |= self.store_from_title;
                 self.show(Page::Locker);
             }
             Hit::PeakstoneJump(catalog) => {
@@ -3945,6 +3954,10 @@ impl ModMenu {
             }
             Hit::WallpaperMode(mode) => {
                 mods.config.wallpaper = mode;
+                mods.save();
+            }
+            Hit::CopyScreenshots => {
+                mods.config.copy_screenshots = !mods.config.copy_screenshots;
                 mods.save();
             }
             Hit::LauncherTheme(on) => {
@@ -4394,7 +4407,7 @@ impl ModMenu {
             ),
             (
                 Hit::TabLocker,
-                "Locker",
+                "Cosmetics",
                 Glyph::Locker,
                 self.page == Page::Locker,
                 locker,
@@ -4414,14 +4427,15 @@ impl ModMenu {
                 1.0,
             ),
         ] {
-            if (self.only.is_some() && !matches!(hit, Hit::TabMods | Hit::TabSettings))
+            let back = hit == Hit::TabMods && self.page == Page::Locker && !self.locker_only;
+            if (self.only.is_some()
+                && !matches!(hit, Hit::TabMods | Hit::TabLocker | Hit::TabSettings))
                 || (self.themes_only && hit != Hit::TabSettings)
-                || (self.shop_frame() && !matches!(hit, Hit::TabLocker | Hit::TabStore))
-                || (!self.shop_frame() && hit == Hit::TabLocker)
+                || (self.shop_frame() && !back && !matches!(hit, Hit::TabLocker | Hit::TabStore))
             {
                 continue;
             }
-            let open = if self.themes_only || self.shop_frame() {
+            let open = if self.themes_only || self.shop_frame() || hit == Hit::TabLocker {
                 1.0
             } else if hit == Hit::TabStore {
                 if self.page == Page::Store { 1.0 } else { 0.0 }
@@ -4438,7 +4452,7 @@ impl ModMenu {
                 TAB_H,
             );
             let hovered = self.is_hovered(hit);
-            if open > 0.0 && (active || !self.shop_frame()) {
+            if open > 0.0 && (active || !self.shop_frame() && hit != Hit::TabLocker) {
                 let fill = alpha(self.palette.control, open);
                 ui.rect(rect.x, rect.y, rect.w, rect.h, fill, 5.0);
             }
@@ -4459,7 +4473,12 @@ impl ModMenu {
                 self.set_clip(ui, Some(rect));
                 let start = ui.vertex_count();
                 let top = rect.y + (TAB_H - ui.line_height(TAB.size)) / 2.0;
-                TAB.draw(ui, (rect.x + TAB_H - 2.0, top), label, rgb(TEXT));
+                let ink = if hit == Hit::TabLocker {
+                    color
+                } else {
+                    rgb(TEXT)
+                };
+                TAB.draw(ui, (rect.x + TAB_H - 2.0, top), label, ink);
                 ui.fade_since(start, open);
                 self.set_clip(ui, None);
             }
@@ -6129,6 +6148,11 @@ impl ModMenu {
                 });
                 self.segmented(ui, seg, &styles);
             }
+            Row::CopyScreenshots => {
+                let switch = Self::right_control(rect, SWITCH_W, SWITCH_H);
+                let on = mods.config.copy_screenshots;
+                self.toggle(ui, switch, Hit::CopyScreenshots, on);
+            }
             Row::Blur | Row::Guides | Row::Snap => {
                 let (hit, on) = match row {
                     Row::Blur => (Hit::EditorBlur, editor.blur),
@@ -6815,7 +6839,7 @@ impl ModMenu {
             (Hit::Shop, shop, draw_shop),
             (Hit::Locker, locker, cosmetics_icon),
         ];
-        let sides: &[_] = if self.only.is_some() { &[] } else { &sides };
+        let sides = &sides[usize::from(self.only.is_some())..];
         for &(hit, side, draw) in sides {
             let hovered = self.is_hovered(hit);
             if hovered {
@@ -6830,7 +6854,7 @@ impl ModMenu {
         let hint = if self.is_hovered(Hit::Shop) {
             "Store"
         } else if self.is_hovered(Hit::Locker) {
-            "Locker"
+            "Cosmetics"
         } else if self.elements.is_empty() {
             EMPTY
         } else {
@@ -7326,11 +7350,11 @@ mod tests {
         draw(&mut menu, &mods, &fixture);
         let has = |menu: &ModMenu, hit| menu.hits.iter().any(|&(_, h)| h == hit);
         assert!(has(&menu, Hit::EditorMods));
-        assert!(!has(&menu, Hit::Shop) && !has(&menu, Hit::Locker));
+        assert!(!has(&menu, Hit::Shop) && has(&menu, Hit::Locker));
         assert!(menu.elements.iter().any(|(id, ..)| *id == mako_mods::FPS));
         click(&mut menu, &mut mods, &fixture, Hit::EditorMods);
         draw(&mut menu, &mods, &fixture);
-        assert!(has(&menu, Hit::TabMods));
+        assert!(has(&menu, Hit::TabMods) && has(&menu, Hit::TabLocker));
         for hit in [Hit::TabStore, Hit::TabPeakstone] {
             assert!(!has(&menu, hit), "{hit:?}");
         }
@@ -7372,6 +7396,8 @@ mod tests {
                         assert!(slot < limited_rows(SECTIONS[i].0).len());
                     }
                     search::Target::Mod(i, _) => assert!(menu.offers(BUILTIN[i].id)),
+                    search::Target::Place(place) => assert_eq!(place, search::Place::Locker),
+                    search::Target::LockerTab(_) => {}
                     other => panic!("{other:?}"),
                 }
             }
@@ -9332,6 +9358,27 @@ mod tests {
     }
 
     #[test]
+    fn the_copy_screenshots_switch_turns_the_setting_on_and_off() {
+        let fixture = Fixture::new();
+        let mut mods = Mods::new(ModConfig::default(), None);
+        let mut menu = ModMenu::new();
+        menu.open(Page::Settings);
+        menu.set_options(&GameOptions::default());
+        draw(&mut menu, &mods, &fixture);
+        click(
+            &mut menu,
+            &mut mods,
+            &fixture,
+            section_hit(Section::General),
+        );
+        for on in [true, false] {
+            assert!(reveal(&mut menu, &mods, &fixture, Hit::CopyScreenshots));
+            click(&mut menu, &mut mods, &fixture, Hit::CopyScreenshots);
+            assert_eq!(mods.config.copy_screenshots, on);
+        }
+    }
+
+    #[test]
     fn performance_presets_apply_and_show_custom_after_a_change() {
         let fixture = Fixture::new();
         let mut mods = Mods::new(ModConfig::default(), None);
@@ -9396,17 +9443,19 @@ mod tests {
                 }
             }
         };
-        let (mods_tab, peakstone_tab, settings_tab) = (
+        let (mods_tab, peakstone_tab, cosmetics_tab, settings_tab) = (
             rect(&menu, Hit::TabMods),
             rect(&menu, Hit::TabPeakstone),
+            rect(&menu, Hit::TabLocker),
             rect(&menu, Hit::TabSettings),
         );
-        assert!(menu.hits.iter().all(|&(_, h)| h != Hit::TabLocker));
+        assert!(cosmetics_tab.w > 2.0 * TAB_H, "{}", cosmetics_tab.w);
         assert_eq!(settings_tab.w, TAB_H);
         assert_eq!(peakstone_tab.w, TAB_H);
         assert!(mods_tab.w > 2.0 * TAB_H, "{}", mods_tab.w);
         assert!((peakstone_tab.x - (mods_tab.x + mods_tab.w + 8.0)).abs() < 1.0);
-        assert!((settings_tab.x - (peakstone_tab.x + peakstone_tab.w + 8.0)).abs() < 1.0);
+        assert!((cosmetics_tab.x - (peakstone_tab.x + peakstone_tab.w + 8.0)).abs() < 1.0);
+        assert!((settings_tab.x - (cosmetics_tab.x + cosmetics_tab.w + 8.0)).abs() < 1.0);
         check_hits(&menu);
 
         click(&mut menu, &mut mods, &fixture, Hit::TabSettings);
@@ -9415,14 +9464,16 @@ mod tests {
         for _ in 0..12 {
             menu.advance(Some(TAB_SECONDS / 10.0));
             draw(&mut menu, &mods, &fixture);
-            let (m, p, s) = (
+            let (m, p, c, s) = (
                 rect(&menu, Hit::TabMods),
                 rect(&menu, Hit::TabPeakstone),
+                rect(&menu, Hit::TabLocker),
                 rect(&menu, Hit::TabSettings),
             );
             assert!(s.w >= settings_w && m.w <= mods_w, "{} {}", m.w, s.w);
             assert!((p.x - (m.x + m.w + 8.0)).abs() < 1.0);
-            assert!((s.x - (p.x + p.w + 8.0)).abs() < 1.0);
+            assert!((c.x - (p.x + p.w + 8.0)).abs() < 1.0);
+            assert!((s.x - (c.x + c.w + 8.0)).abs() < 1.0);
             check_hits(&menu);
             (settings_w, mods_w) = (s.w, m.w);
         }
@@ -9492,6 +9543,30 @@ mod tests {
         menu.show(Page::Store);
         assert!(!menu.key(KeyCode::Escape, None, false, &mut mods).closed);
         assert_eq!(menu.page, Page::Locker);
+    }
+
+    #[test]
+    fn the_cosmetics_tab_of_the_mod_menu_leads_back_to_the_mods() {
+        let fixture = Fixture::new();
+        let mut mods = Mods::new(ModConfig::default(), None);
+        for limited in [false, true] {
+            let mut menu = ModMenu::new();
+            if limited {
+                menu.limit_to(crate::v774_mod_menu::has);
+            }
+            menu.open(Page::Mods);
+            draw(&mut menu, &mods, &fixture);
+            let has = |menu: &ModMenu, hit| menu.hits.iter().any(|&(_, h)| h == hit);
+            click(&mut menu, &mut mods, &fixture, Hit::TabLocker);
+            assert_eq!(menu.page, Page::Locker);
+            assert!(menu.locker_preview().is_some());
+            assert_eq!(has(&menu, Hit::Redeem), !limited);
+            click(&mut menu, &mut mods, &fixture, Hit::TabMods);
+            assert_eq!(menu.page, Page::Mods);
+            click(&mut menu, &mut mods, &fixture, Hit::TabLocker);
+            assert!(!menu.key(KeyCode::Escape, None, false, &mut mods).closed);
+            assert_eq!(menu.page, Page::Mods);
+        }
     }
 
     #[test]

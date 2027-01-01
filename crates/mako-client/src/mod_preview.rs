@@ -302,6 +302,11 @@ impl LockerPreview {
         self.cape
     }
 
+    /// The feet, the height and the yaw, in GUI pixels and degrees.
+    pub fn placement(self) -> ((f32, f32), f32, f32) {
+        (self.anchor, self.scale * PLAYER_UNITS, self.yaw)
+    }
+
     pub fn draw(self, mesh: &mut EntityMesh, look: &Look, cape: Option<u16>, textured: bool) {
         let player = PlayerInstance {
             position: Vec3::ZERO,
@@ -352,6 +357,11 @@ impl FloatHat {
 
     pub fn item(&self) -> &str {
         &self.item
+    }
+
+    /// The centre, the height and the yaw, in GUI pixels and degrees.
+    pub fn placement(&self) -> ((f32, f32), f32, f32) {
+        (self.anchor, self.height, self.yaw)
     }
 
     pub fn draw(&self, mesh: &mut EntityMesh, worn: &mako_render::WornModel) {

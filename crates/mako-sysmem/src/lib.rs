@@ -41,6 +41,11 @@ pub fn process_memory() -> Option<u64> {
     os::process_memory()
 }
 
+/// The memory that only this process holds: the commit charge on Windows, anonymous pages in RAM on Linux.
+pub fn private_memory() -> Option<u64> {
+    os::private_memory()
+}
+
 /// The most this process has held in RAM at once. `None` on Windows.
 pub fn peak_memory() -> Option<u64> {
     os::peak_memory()

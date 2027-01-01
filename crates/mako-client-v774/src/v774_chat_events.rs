@@ -23,6 +23,8 @@ pub enum ClickEvent {
     CopyToClipboard(String),
     /// The client's own messages only (a saved screenshot); never read from a server.
     OpenFile(std::path::PathBuf),
+    /// The client's own messages only, like `OpenFile`.
+    CopyScreenshot(std::path::PathBuf),
     /// Tells the server that this was clicked, with what the server put there.
     Custom {
         id: String,
@@ -411,6 +413,26 @@ mod tests {
             ("click_event", compound(vec![("action", text("open_url"))])),
         ]);
         assert!(flatten(&missing, &lang())[0].events.is_none());
+    }
+
+    #[test]
+    fn a_server_cannot_open_or_copy_a_file() {
+        for action in ["open_file", "copy_screenshot", "screenshot"] {
+            for key in ["click_event", "clickEvent"] {
+                let component = compound(vec![
+                    ("text", text("x")),
+                    (
+                        key,
+                        compound(vec![
+                            ("action", text(action)),
+                            ("value", text("/etc/passwd")),
+                            ("path", text("/etc/passwd")),
+                        ]),
+                    ),
+                ]);
+                assert!(flatten(&component, &lang())[0].events.is_none(), "{action}");
+            }
+        }
     }
 
     #[test]

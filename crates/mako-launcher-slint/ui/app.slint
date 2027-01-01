@@ -117,7 +117,7 @@ export component AppWindow inherits Window {
         }
     }
     Timer {
-        interval: Intro.length * 1ms + 50ms;
+        interval: Intro.length / Intro.pace * 1ms + 50ms;
         running: Intro.rolling;
         triggered => {
             Intro.rolling = false;

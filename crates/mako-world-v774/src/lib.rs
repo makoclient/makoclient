@@ -499,7 +499,7 @@ impl World {
     /// Where an entity that does not move by itself is for the client: the server only names the
     /// block a frame, painting or knot hangs in.
     pub fn place_of(&self, entity: &entities::Entity) -> [f64; 3] {
-        self.entity_name(entity.id)
+        self.entity_kind_name(entity.kind)
             .and_then(|kind| hanging::Hanging::of(kind, &self.registries, entity))
             .map_or(entity.position, |hanging| hanging.place)
     }

@@ -11,9 +11,22 @@ $root = Split-Path $PSScriptRoot -Parent
 if (-not $Version) {
   $Version = (Get-Content (Join-Path $root "crates\mako-launcher\tauri.conf.json") -Raw | ConvertFrom-Json).version
 }
-$release = Join-Path $root ".local\release\$Channel\$Version"
+# Releases of the Slint launcher, from tools/package-launcher-slint.py. The Tauri releases up to 0.1.x were in
+# .local\release, so an old one can never be published from here by mistake.
+$releases = Join-Path $root ".local\release-slint"
+$release = Join-Path $releases "$Channel\$Version"
+$tested = Join-Path $releases "experimental\$Version"
+if ($Channel -eq "stable" -and (Test-Path (Join-Path $tested "latest.json"))) {
+  # Everybody gets the very files that Experimental has tried. Only the addresses in latest.json change.
+  if (Test-Path $release) { Remove-Item $release -Recurse -Force }
+  New-Item -ItemType Directory -Force (Split-Path $release) | Out-Null
+  Copy-Item $tested $release -Recurse
+  $manifest = Join-Path $release "latest.json"
+  $text = [IO.File]::ReadAllText($manifest).Replace("$BaseUrl/experimental/", "$BaseUrl/stable/")
+  [IO.File]::WriteAllText($manifest, $text)
+}
 if (-not (Test-Path (Join-Path $release "latest.json"))) {
-  throw "No release in $release. Build it first: tools\package-launcher-windows.ps1 -Release -Channel $Channel"
+  throw "No release in $release. Build it first: python tools\package-launcher-slint.py windows --release --channel $Channel"
 }
 if (Get-ChildItem $release -Recurse -File | Where-Object { $_.Name -match "(?i)(^|[-_. ])dev([-_. ]|$)" }) {
   throw "$release contains a Dev build. Dev builds are never published."
@@ -46,6 +59,39 @@ function Test-Older {
   return [bool]$candidatePre -and -not $thanPre
 }
 
+# The number of the key in a signature (base64 of a minisign file).
+function Get-KeyId {
+  param([string]$Signature)
+  $lines = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Signature)).Split("`n")
+  return [BitConverter]::ToString([Convert]::FromBase64String($lines[1].Trim()), 2, 8)
+}
+
+function Get-Live {
+  param([string]$Name)
+  try {
+    return Invoke-RestMethod "$BaseUrl/$Name/latest.json" -TimeoutSec 20
+  } catch {
+    # A deploy replaces the whole site. Going on without a channel that only did not answer would delete it.
+    if ([int]$_.Exception.Response.StatusCode -ne 404) { throw "Cannot read the live $Name channel, so nothing was published: $_" }
+    return $null
+  }
+}
+
+$new = Get-Content (Join-Path $release "latest.json") -Raw | ConvertFrom-Json
+if ($new.version -ne $Version) { throw "$release holds version $($new.version), not $Version." }
+$installer = $new.platforms.'windows-x86_64-nsis'
+if (-not $installer) { throw "latest.json in $release has no windows-x86_64-nsis entry." }
+foreach ($platform in $new.platforms.PSObject.Properties) {
+  $url = $platform.Value.url
+  if (-not $url.StartsWith("$BaseUrl/$Channel/$Version/", [StringComparison]::Ordinal)) { throw "Wrong address in latest.json: $url" }
+  if (-not (Test-Path (Join-Path $release $url.Substring($url.LastIndexOf("/") + 1)))) { throw "$url is not in $release." }
+}
+$stable = Get-Live "stable"
+$signed = $stable.platforms.'windows-x86_64-nsis'.signature
+if ($signed -and (Get-KeyId $signed) -ne (Get-KeyId $installer.signature)) {
+  throw "This release is signed with another key than the live one. No installed launcher would accept it."
+}
+
 & npx --yes wrangler@4 whoami *> $null
 if ($LASTEXITCODE -ne 0) { throw "Not logged in to Cloudflare. Run: npx wrangler login" }
 
@@ -55,9 +101,8 @@ New-Item -ItemType Directory -Force $site | Out-Null
 
 $liveVersions = @{}
 foreach ($other in @("stable", "experimental") | Where-Object { $_ -ne $Channel }) {
-  try {
-    $live = Invoke-RestMethod "$BaseUrl/$other/latest.json" -TimeoutSec 20
-  } catch {
+  $live = Get-Live $other
+  if (-not $live) {
     Write-Host "No live $other channel yet."
     continue
   }
@@ -93,8 +138,9 @@ foreach ($other in @("stable", "experimental") | Where-Object { $_ -ne $Channel 
 
 $target = Join-Path $site "$Channel\$Version"
 New-Item -ItemType Directory -Force $target | Out-Null
-Get-ChildItem $release -File | Where-Object { $_.Name -ne "latest.json" } | ForEach-Object {
-  if ($_.Length -gt 25MB) { throw "$($_.Name) is larger than the 25 MiB Cloudflare Pages limit." }
+# The zip is only for the GitHub release. It is larger than the host allows.
+Get-ChildItem $release -File | Where-Object { $_.Name -ne "latest.json" -and $_.Extension -ne ".zip" } | ForEach-Object {
+  if ($_.Length -gt 25MB) { throw "$($_.Name) is larger than 25 MiB, the most the update host takes per file." }
   Copy-Item $_.FullName $target
 }
 Copy-Item (Join-Path $release "latest.json") (Join-Path $site "$Channel\latest.json")

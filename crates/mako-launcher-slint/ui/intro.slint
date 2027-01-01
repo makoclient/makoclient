@@ -13,9 +13,11 @@ export global Intro {
     in-out property <bool> rolling;
     in-out property <duration> began;
     out property <float> length: 1800;
+    /// How fast the clock runs: the moments below are passed this many times faster than their milliseconds.
+    out property <float> pace: 4.5;
     out property <float> at: !self.playing ? self.length
         : self.held >= 0 ? self.held
-        : self.rolling ? min(self.length, (animation-tick() - self.began) / 1ms)
+        : self.rolling ? min(self.length, (animation-tick() - self.began) / 1ms * self.pace)
         : 0;
 
     /// The drop has become the button.

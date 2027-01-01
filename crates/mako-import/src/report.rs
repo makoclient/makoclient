@@ -3,20 +3,24 @@ use std::path::PathBuf;
 use mako_mods::{CrosshairPixels, Placement, SettingValue};
 use serde::Serialize;
 
+use crate::packs::{PackDirs, PackImport, Reads};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Client {
     Lunar,
     Dawn,
+    Feather,
     Badlion,
     Labymod,
     Vanilla,
 }
 
 impl Client {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Lunar,
         Self::Dawn,
+        Self::Feather,
         Self::Badlion,
         Self::Labymod,
         Self::Vanilla,
@@ -26,6 +30,7 @@ impl Client {
         match self {
             Self::Lunar => "Lunar Client",
             Self::Dawn => "Dawn",
+            Self::Feather => "Feather Client",
             Self::Badlion => "Badlion Client",
             Self::Labymod => "LabyMod",
             Self::Vanilla => "Minecraft",
@@ -36,6 +41,7 @@ impl Client {
         match self {
             Self::Lunar => "lunar",
             Self::Dawn => "dawn",
+            Self::Feather => "feather",
             Self::Badlion => "badlion",
             Self::Labymod => "labymod",
             Self::Vanilla => "vanilla",
@@ -61,6 +67,7 @@ pub struct Install {
     pub profile: Option<String>,
     pub minecraft_version: Option<String>,
     pub support: Support,
+    pub(crate) other_games: Vec<(PathBuf, Reads)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -112,6 +119,8 @@ pub struct ImportReport {
     pub sounds: Vec<(String, f32)>,
     pub servers: Vec<ServerImport>,
     pub unmapped: Vec<Unmapped>,
+    pub packs: Vec<PackImport>,
+    pub pack_dirs: PackDirs,
 }
 
 impl ImportReport {
@@ -125,6 +134,8 @@ impl ImportReport {
             sounds: Vec::new(),
             servers: Vec::new(),
             unmapped: Vec::new(),
+            packs: Vec::new(),
+            pack_dirs: PackDirs::default(),
         }
     }
 }

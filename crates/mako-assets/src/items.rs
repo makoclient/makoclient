@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use rayon::prelude::*;
@@ -15,6 +15,7 @@ use crate::{
 
 pub const ICON: u32 = 16;
 const MAX_ICON_SIZE: u32 = 128;
+const PACK_ICON_SIZE: u32 = 64;
 const CELL: u32 = ICON + 2;
 const MAX_PARENTS: usize = 16;
 const MAX_TEXTURE_LINKS: usize = 8;
@@ -139,29 +140,39 @@ impl IconPacker {
 
     fn place(&mut self, rgba: &mut [u8], image: &Image) -> Option<[f32; 3]> {
         let target = image.width.min(MAX_ICON_SIZE);
-        if target > ICON && rgba.len() >= (self.extra_bottom * self.size * 4) as usize {
-            let cell = target + 2;
-            if self.shelf_x + cell > self.size {
-                self.shelf_y += self.shelf_h;
-                self.shelf_x = 0;
-                self.shelf_h = 0;
-            }
-            if self.shelf_y + cell <= self.extra_bottom {
-                let (x0, y0) = (self.shelf_x, self.shelf_y);
-                self.shelf_x += cell;
-                self.shelf_h = self.shelf_h.max(cell);
-                blit_padded_sized(rgba, self.size, image, x0, y0, target);
-                return Some([(x0 + 1) as f32, (y0 + 1) as f32, target as f32]);
-            }
+        if target > ICON
+            && let Some(placed) = self.shelve(rgba, image, target)
+        {
+            return Some(placed);
         }
         if self.index >= self.cols * self.rows {
-            return None;
+            return self.shelve(rgba, image, ICON);
         }
         let x0 = (self.index % self.cols) * CELL;
         let y0 = self.top + (self.index / self.cols) * CELL;
         self.index += 1;
         blit_padded(rgba, self.size, image, x0, y0);
         Some([(x0 + 1) as f32, (y0 + 1) as f32, ICON as f32])
+    }
+
+    fn shelve(&mut self, rgba: &mut [u8], image: &Image, target: u32) -> Option<[f32; 3]> {
+        if rgba.len() < (self.extra_bottom * self.size * 4) as usize {
+            return None;
+        }
+        let cell = target + 2;
+        if self.shelf_x + cell > self.size {
+            self.shelf_y += self.shelf_h;
+            self.shelf_x = 0;
+            self.shelf_h = 0;
+        }
+        if self.shelf_y + cell > self.extra_bottom {
+            return None;
+        }
+        let (x0, y0) = (self.shelf_x, self.shelf_y);
+        self.shelf_x += cell;
+        self.shelf_h = self.shelf_h.max(cell);
+        blit_padded_sized(rgba, self.size, image, x0, y0, target);
+        Some([(x0 + 1) as f32, (y0 + 1) as f32, target as f32])
     }
 }
 
@@ -299,6 +310,28 @@ pub(crate) fn place_icons_with_blocks(
             icons.insert(frame_key(stem, frame), placed);
         }
     }
+
+    for texture in jar.pack_item_textures() {
+        if icons.contains_key(&texture) {
+            continue;
+        }
+        let (namespace, path) = split_id(&texture);
+        let path = format!("assets/{namespace}/textures/{path}.png");
+        let image = match jar.usable_image(&path, |image| {
+            icon_strip(image).map(|image| trim_icon(image, false))
+        }) {
+            Ok(image) => shrink(image, PACK_ICON_SIZE),
+            Err(error) => {
+                log::warn!("skipping icon {path}: {error}");
+                continue;
+            }
+        };
+        let Some(placed) = packer.place(rgba, &image) else {
+            log::warn!("gui atlas full, skipping icon {texture}");
+            continue;
+        };
+        icons.insert(texture, placed);
+    }
     Ok(icons)
 }
 
@@ -336,6 +369,27 @@ fn trim_icon(image: Image, animated: bool) -> Image {
     Image {
         width: side as u32,
         height: (side * frames) as u32,
+        rgba,
+    }
+}
+
+fn shrink(image: Image, side: u32) -> Image {
+    if image.width <= side {
+        return image;
+    }
+    let width = image.width as usize;
+    let side = side as usize;
+    let mut rgba = Vec::with_capacity(side * side * 4);
+    for y in 0..side {
+        let row = (y * width / side) * width;
+        for x in 0..side {
+            let at = (row + x * width / side) * 4;
+            rgba.extend_from_slice(&image.rgba[at..at + 4]);
+        }
+    }
+    Image {
+        width: side as u32,
+        height: side as u32,
         rgba,
     }
 }
@@ -407,6 +461,78 @@ impl VersionJar {
         ItemModels { models, held }
     }
 
+    fn item_chain(
+        &mut self,
+        name: &str,
+        json_cache: &mut FxHashMap<String, Arc<Value>>,
+    ) -> Result<(Vec<Arc<Value>>, ModelRoot)> {
+        let mut chain = vec![self.model_json_cached(&format!("item/{name}"), json_cache)?];
+        while chain.len() < MAX_PARENTS {
+            let Some(parent) = chain
+                .last()
+                .and_then(|m| m.get("parent"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+            else {
+                break;
+            };
+            let parent = without_namespace(&parent);
+            match parent {
+                "builtin/generated" | "builtin/compass" | "builtin/clock" => {
+                    return Ok((chain, ModelRoot::Generated));
+                }
+                "builtin/entity" => return Ok((chain, ModelRoot::Entity)),
+                path => chain.push(self.model_json_cached(path, json_cache)?),
+            }
+        }
+        Ok((chain, ModelRoot::Elements))
+    }
+
+    fn pack_item_textures(&mut self) -> BTreeSet<String> {
+        let mut wanted = BTreeSet::new();
+        if self.packs.is_empty() {
+            return wanted;
+        }
+        let names = self.names_matching(|n| n.starts_with(ITEM_MODELS) && n.ends_with(".json"));
+        let mut cache = FxHashMap::default();
+        for path in &names {
+            let Some(name) = path
+                .strip_prefix(ITEM_MODELS)
+                .and_then(|n| n.strip_suffix(".json"))
+            else {
+                continue;
+            };
+            if name.contains('/') || self.read_base(path).is_err() {
+                continue;
+            }
+            let Ok((chain, root)) = self.item_chain(name, &mut cache) else {
+                continue;
+            };
+            let textures = item_textures(&chain);
+            match root {
+                ModelRoot::Entity => {}
+                ModelRoot::Generated => wanted.extend(
+                    (0..5)
+                        .map_while(|i| resolve(&textures, &format!("layer{i}")))
+                        .map(str::to_string),
+                ),
+                ModelRoot::Elements => wanted.extend(
+                    chain
+                        .iter()
+                        .find_map(|m| m.get("elements").and_then(Value::as_array))
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|e| e.get("faces")?.as_object())
+                        .flat_map(|faces| faces.values())
+                        .filter_map(|face| face.get("texture")?.as_str())
+                        .filter_map(|t| resolve(&textures, t))
+                        .map(str::to_string),
+                ),
+            }
+        }
+        wanted
+    }
+
     fn model_json_cached(
         &mut self,
         path: &str,
@@ -415,7 +541,8 @@ impl VersionJar {
         if let Some(cached) = cache.get(path) {
             return Ok(Arc::clone(cached));
         }
-        let bytes = self.read(&format!("assets/minecraft/models/{path}.json"))?;
+        let (namespace, file) = split_id(path);
+        let bytes = self.read(&format!("assets/{namespace}/models/{file}.json"))?;
         let parsed: Arc<Value> = Arc::new(
             serde_json::from_slice(&bytes)
                 .map_err(|e| crate::Error::UnsupportedImage(format!("{path}: {e}")))?,
@@ -432,32 +559,16 @@ impl VersionJar {
         atlas_size: u32,
         json_cache: &mut FxHashMap<String, Arc<Value>>,
     ) -> Result<Option<(ItemModel, HeldModel)>> {
-        let mut chain = vec![self.model_json_cached(&format!("item/{name}"), json_cache)?];
-        let mut generated = false;
-        while chain.len() < MAX_PARENTS {
-            let Some(parent) = chain
-                .last()
-                .and_then(|m| m.get("parent"))
-                .and_then(Value::as_str)
-                .map(str::to_string)
-            else {
-                break;
-            };
-            match parent.as_str() {
-                "builtin/generated" | "builtin/compass" | "builtin/clock" => {
-                    generated = true;
-                    break;
-                }
-                "builtin/entity" => return Ok(None),
-                path => chain.push(self.model_json_cached(path, json_cache)?),
-            }
+        let (chain, root) = self.item_chain(name, json_cache)?;
+        if root == ModelRoot::Entity {
+            return Ok(None);
         }
-        let textures = merged_textures(&chain);
+        let textures = item_textures(&chain);
         let display = |key: &str| {
             ItemDisplay::from_json(chain.iter().find_map(|m| m.get("display")?.get(key)))
         };
         let (third_person, first_person) = (display("thirdperson"), display("firstperson"));
-        if generated {
+        if root == ModelRoot::Generated {
             let layers: Vec<Layer> = (0..5u8)
                 .map_while(|i| {
                     let texture = resolve(&textures, &format!("layer{i}"))?;
@@ -520,6 +631,25 @@ impl VersionJar {
         };
         Ok(Some((ItemModel::Block(quads), held)))
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ModelRoot {
+    Generated,
+    Entity,
+    Elements,
+}
+
+fn split_id(id: &str) -> (&str, &str) {
+    id.split_once(':').unwrap_or(("minecraft", id))
+}
+
+fn item_textures(chain: &[Arc<Value>]) -> HashMap<String, String> {
+    let mut textures = merged_textures(chain);
+    for value in textures.values_mut() {
+        *value = without_namespace(value).to_string();
+    }
+    textures
 }
 
 fn merged_textures(chain: &[Arc<Value>]) -> HashMap<String, String> {
@@ -3323,6 +3453,26 @@ mod tests {
         assert_eq!(bake(&map, "missing"), None);
         assert_eq!(bake(&map, "../chest"), None);
         assert_eq!(bake(&map, ""), None);
+    }
+
+    #[test]
+    fn icons_spill_into_extra_band_when_the_grid_is_full() {
+        let width = 1024;
+        let height = GUI_ICONS_EXTRA_TOP + GUI_ICONS_EXTRA_HEIGHT;
+        let mut atlas = vec![0u8; (width * height * 4) as usize];
+        let mut packer = IconPacker::new(width, width - CELL);
+        let small = Image {
+            width: 16,
+            height: 16,
+            rgba: vec![255; 16 * 16 * 4],
+        };
+
+        for _ in 0..width / CELL {
+            packer.place(&mut atlas, &small).unwrap();
+        }
+        let spilled = packer.place(&mut atlas, &small).unwrap();
+
+        assert_eq!(spilled, [1.0, (GUI_ICONS_EXTRA_TOP + 1) as f32, 16.0]);
     }
 
     #[test]

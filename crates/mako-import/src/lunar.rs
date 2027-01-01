@@ -10,6 +10,7 @@ use crate::hud::Screen;
 use crate::keys;
 use crate::mods::{Column, RawMod, map_mods, number_of};
 use crate::options::{self, KeyMode};
+use crate::packs::{self, Reads};
 use crate::reader::{Scan, valid_name};
 use crate::report::{
     ImportReport, Install, ModChange, Reason, Unmapped, change_for, enable_all, note, set_setting,
@@ -31,6 +32,7 @@ const PROFILE_KEYS: &[(&str, &str, &str)] = &[
 const OPTION_FILES: &[&str] = &["options.txt", "optionsLC.txt"];
 const MAX_CONTROL_NAME_CHARS: usize = 64;
 const MAX_GUI_SCALE: u8 = 3;
+const MAX_PROFILES: usize = 64;
 const CUSTOM_CROSSHAIR_MODE: &str = "crosshairModeCustom";
 
 struct Source {
@@ -58,7 +60,8 @@ pub(crate) fn import(install: &Install, report: &mut ImportReport) {
     report.profile = profile;
 
     let configured = game_directory(&mut scan, root);
-    let sources = sources(install, configured);
+    let mut sources = sources(install, configured);
+    let modern = modern_profiles(root);
     let mut pairs = Vec::new();
     if let Some(source) = sources.iter().find(|source| has_options(&source.dir)) {
         if let Some(text) = scan.text(
@@ -74,11 +77,37 @@ pub(crate) fn import(install: &Install, report: &mut ImportReport) {
             pairs.extend(options::json_pairs(&map));
         }
     }
+    let mut others = Vec::new();
+    for (dir, _) in &modern {
+        if let Some(text) = scan.text(&dir.join("options.txt"), "profiles/options.txt") {
+            others.push(options::parse_pairs(&text));
+        }
+    }
+    if pairs.is_empty()
+        && let Some(newest) = others.first()
+    {
+        pairs = newest.clone();
+    }
     let mode = options::key_mode(&pairs);
     let mapped = options::map_options(&pairs, mode);
     report.option_lines = mapped.lines;
     report.sounds = mapped.sounds;
     scan.unmapped.extend(mapped.unmapped);
+    options::add_enabled_packs(&mut report.option_lines, &others);
+    for source in &sources {
+        let reads = match source.label {
+            "profiles/1.8" => Reads::Legacy,
+            _ => Reads::Both,
+        };
+        packs::scan(&source.dir, reads, &mut report.packs, &mut scan.unmapped);
+    }
+    for (dir, reads) in &modern {
+        packs::scan(dir, *reads, &mut report.packs, &mut scan.unmapped);
+    }
+    sources.extend(modern.into_iter().map(|(dir, _)| Source {
+        dir,
+        label: "newer profile",
+    }));
 
     let mut profile_keys = Vec::new();
     if let Some(mods) = &mods_json {
@@ -159,6 +188,28 @@ fn sources(install: &Install, configured: Option<PathBuf>) -> Vec<Source> {
         })
         .collect();
     found.extend(rest);
+    found
+}
+
+fn modern_profiles(root: &Path) -> Vec<(PathBuf, Reads)> {
+    let Ok(entries) = std::fs::read_dir(root.join("profiles")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<(PathBuf, Reads)> = entries
+        .flatten()
+        .take(MAX_PROFILES)
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str().filter(|name| valid_name(name))?;
+            let reads = Reads::of_version(Some(name));
+            (reads == Reads::Modern).then(|| (entry.path(), reads))
+        })
+        .collect();
+    found.sort_by(|a, b| {
+        modified(&b.0)
+            .cmp(&modified(&a.0))
+            .then_with(|| b.0.cmp(&a.0))
+    });
     found
 }
 

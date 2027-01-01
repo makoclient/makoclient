@@ -60,16 +60,20 @@ const _: () = assert!(GLINT_TOP + GLINT_SIZE <= MAP_TOP);
 const _: () = assert!(SIDE_LEFT + GUI_ATLAS_SIZE <= SHEET_WIDTH);
 const _: () = assert!(MOB_AREA_WIDTH <= SIDE_LEFT);
 const _: () = assert!(SHEET_HEIGHT <= 8192);
-pub const HD_CAPES: u16 = 3;
+pub const HD_CAPES: u16 = 13;
 const FLOATING_MODEL_TILT: f32 = 24.0;
 
 pub const HD_CAPE_SCALE: u32 = 15;
-pub const HD_CAPE_WIDTH: u32 = 22 * HD_CAPE_SCALE;
-pub const HD_CAPE_HEIGHT: u32 = 17 * HD_CAPE_SCALE;
 pub const HD_CAPE_FRONT: (u32, u32) = (10 * HD_CAPE_SCALE, 16 * HD_CAPE_SCALE);
-const HD_CAPE_ROWS: u32 = HD_CAPE_HEIGHT.div_ceil(SKIN_SIZE);
+const HD_CAPE_ROWS: u32 = HD_CAPE_FRONT.1.div_ceil(SKIN_SIZE);
 const HD_CAPE_TOP: u32 = SKIN_AREA_HEIGHT - HD_CAPE_ROWS * SKIN_SIZE;
-const _: () = assert!(HD_CAPES as u32 * HD_CAPE_WIDTH <= SHEET_WIDTH);
+const CAPE_LAYOUT: (u32, u32) = (22, 17);
+const CAPE_LAYOUT_COLUMNS: u32 = 4;
+const CAPE_LAYOUT_LEFT: u32 = HD_CAPES as u32 * HD_CAPE_FRONT.0;
+const CAPE_FRONT_UV: [f32; 4] = [1.0, 1.0, 11.0, 17.0];
+const _: () = assert!(
+    (HD_CAPES as u32).div_ceil(CAPE_LAYOUT_COLUMNS) * CAPE_LAYOUT.1 <= HD_CAPE_ROWS * SKIN_SIZE
+);
 pub const COSMETIC_TEXTURE_SIZE: u32 = SKIN_SIZE;
 const COSMETIC_ROWS: u32 = 2;
 pub const COSMETIC_TEXTURES: u16 = (COLUMNS * COSMETIC_ROWS) as u16;
@@ -91,8 +95,16 @@ fn hd_cape_index(slot: u16) -> Option<u16> {
     (slot > u16::MAX - HD_CAPES).then_some(u16::MAX - slot)
 }
 
-fn hd_cape_origin(index: u16) -> (u32, u32) {
-    (u32::from(index) * HD_CAPE_WIDTH, HD_CAPE_TOP)
+pub(crate) fn hd_front_origin(index: u16) -> (u32, u32) {
+    (u32::from(index) * HD_CAPE_FRONT.0, HD_CAPE_TOP)
+}
+
+fn hd_layout_origin(index: u16) -> (u32, u32) {
+    let index = u32::from(index);
+    (
+        CAPE_LAYOUT_LEFT + index % CAPE_LAYOUT_COLUMNS * CAPE_LAYOUT.0,
+        HD_CAPE_TOP + index / CAPE_LAYOUT_COLUMNS * CAPE_LAYOUT.1,
+    )
 }
 pub const MAP_SLOTS: u16 = 216;
 pub const MAP_PIXELS: u32 = 128;
@@ -631,7 +643,7 @@ pub struct EntityMesh {
     /// Labels drawn from records, before the vertices of their layers.
     labels: LabelQuads,
     heart_icons: HeartIcons,
-    hd_capes: u8,
+    hd_capes: u16,
     still_capes: bool,
     worn: Vec<WornModel>,
     /// 3D skin layers per skin slot, classic and slim (`skin_mesh`).
@@ -1658,13 +1670,12 @@ impl EntityMesh {
         }
         if let Some(cape) = player.cape {
             let rows = cape_rows(cape_root, &cape.shape, player.pose.sneaking);
-            let (origin, scale) = if let Some(index) = hd_cape_index(cape.slot) {
+            let hd = hd_cape_index(cape.slot);
+            if let Some(index) = hd {
                 self.hd_capes |= 1 << index;
-                (hd_cape_origin(index), HD_CAPE_SCALE as f32)
-            } else {
-                (slot_origin(cape.slot), 1.0)
-            };
-            self.cape_cloth(&rows, light, (origin, scale));
+            }
+            let origin = hd.map_or_else(|| slot_origin(cape.slot), hd_layout_origin);
+            self.cape_cloth(&rows, light, origin, hd.map(hd_front_origin));
         }
         let armour_hurt = if self.armour_hurt { hurt } else { 0.0 };
         let mut armour = player.armour;
@@ -2047,11 +2058,20 @@ impl EntityMesh {
         &mut self,
         rows: &[Mat4; CAPE_SEGMENTS + 1],
         light: Mat3,
-        (origin, scale): ((u32, u32), f32),
+        layout: (u32, u32),
+        hd_front: Option<(u32, u32)>,
     ) {
         let segments = CAPE_SEGMENTS as f32;
         for face in box_faces(&CAPE_BOX) {
-            let [u0, v0, u1, v1] = face.uv.map(|c| c * scale);
+            let (origin, [u0, v0, u1, v1]) = match hd_front {
+                Some(front) if face.uv == CAPE_FRONT_UV => {
+                    let [left, top, right, bottom] = CAPE_FRONT_UV;
+                    let scale = HD_CAPE_SCALE as f32;
+                    let size = [(right - left) * scale, (bottom - top) * scale];
+                    (front, [0.0, 0.0, size[0], size[1]])
+                }
+                _ => (layout, face.uv),
+            };
             let [c0, c1, c2, c3] = face.corners;
             let flat = face.normal.y != 0.0;
             let strips = if flat { 1 } else { CAPE_SEGMENTS };
@@ -2198,6 +2218,21 @@ impl EntityMesh {
             (sneaking, badge),
             LabelStyle::default(),
         );
+    }
+
+    /// Whether this mesh keeps its labels as records, which a [`LabelStamp`] needs.
+    pub fn takes_stamps(&self) -> bool {
+        self.labels.records()
+    }
+
+    /// Adds a recorded label around `anchor`, facing along `axes`. `false` if it has to be drawn
+    /// again instead.
+    pub fn stamp_label(&mut self, stamp: &LabelStamp, anchor: Vec3, axes: (Vec3, Vec3)) -> bool {
+        if !self.takes_stamps() || !anchor.is_finite() {
+            return false;
+        }
+        self.labels.place(&stamp.quads, anchor, axes);
+        true
     }
 
     pub fn label_styled(
@@ -2692,6 +2727,27 @@ const WORLD_OUTLINE: [(f32, f32); 8] = [
     (1.0, 1.0),
 ];
 
+/// A label laid out once, to be placed in later frames without laying it out again.
+#[derive(Debug, Default)]
+pub struct LabelStamp {
+    quads: LabelQuads,
+}
+
+impl LabelStamp {
+    /// Keeps what `draw` puts on `scratch`, a mesh that takes stamps, for a label at the anchor and
+    /// along the axes it is given. `false` if some of it cannot be kept.
+    pub fn record(
+        &mut self,
+        scratch: &mut EntityMesh,
+        draw: impl FnOnce(&mut EntityMesh, Vec3, (Vec3, Vec3)),
+    ) -> bool {
+        scratch.clear();
+        draw(scratch, Vec3::ZERO, (Vec3::X, Vec3::Y));
+        self.quads.copy_from(&scratch.labels);
+        scratch.takes_stamps() && scratch.batches.iter().all(Batch::is_empty)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LabelStyle {
     pub background: bool,
@@ -3018,7 +3074,8 @@ const PACK_PIPELINES: usize = 2;
 /// Where shader packs find white in the sheet, for quads without a texture. No skin or cape is there.
 const WHITE_ORIGIN: (u32, u32) = (SHEET_WIDTH - WHITE_SIZE, HD_CAPE_TOP);
 const WHITE_SIZE: u32 = 4;
-const _: () = assert!(HD_CAPES as u32 * HD_CAPE_WIDTH <= SHEET_WIDTH - WHITE_SIZE);
+const _: () =
+    assert!(CAPE_LAYOUT_LEFT + CAPE_LAYOUT_COLUMNS * CAPE_LAYOUT.0 <= SHEET_WIDTH - WHITE_SIZE);
 
 /// What a shader pack gets of `base`, a color lit with `own`, the mesh lamp, when `lamp` is the whole light of the
 /// quad: the light of a place baked into `base` comes out, a tint or dye stays.
@@ -3778,14 +3835,20 @@ impl EntityRenderer {
         true
     }
 
-    pub fn set_hd_cape(&self, queue: &GatedQueue, index: u16, image: &Image) -> bool {
-        let fits = index < HD_CAPES
-            && image.width == HD_CAPE_WIDTH
-            && image.height == HD_CAPE_HEIGHT
-            && image.rgba.len() == (image.width * image.height * 4) as usize;
+    pub fn set_hd_cape(&self, queue: &GatedQueue, index: u16, cape: &Image, front: &[u8]) -> bool {
+        let (width, height) = CAPE_LAYOUT;
+        let fits = cape.width >= width
+            && cape.height >= height
+            && cape.rgba.len() == cape.width as usize * cape.height as usize * 4
+            && self.set_hd_cape_front(queue, index, front);
         if fits {
-            let layout = Region::image(image.width, image.height);
-            self.write_region(queue, &image.rgba, hd_cape_origin(index), layout);
+            let layout = Region {
+                offset: 0,
+                stride: cape.width * 4,
+                width,
+                height,
+            };
+            self.write_region(queue, &cape.rgba, hd_layout_origin(index), layout);
         }
         fits
     }
@@ -3807,9 +3870,7 @@ impl EntityRenderer {
         let (w, h) = HD_CAPE_FRONT;
         let fits = index < HD_CAPES && face.len() == (w * h * 4) as usize;
         if fits {
-            let (x, y) = hd_cape_origin(index);
-            let origin = (x + HD_CAPE_SCALE, y + HD_CAPE_SCALE);
-            self.write_region(queue, face, origin, Region::image(w, h));
+            self.write_region(queue, face, hd_front_origin(index), Region::image(w, h));
         }
         fits
     }
@@ -5074,7 +5135,7 @@ mod tests {
             assert!(y + SKIN_SIZE <= HD_CAPE_TOP, "slot {slot} at {x},{y}");
             assert!(hd_cape_index(slot).is_none());
         }
-        const { assert!(HD_CAPE_TOP + HD_CAPE_HEIGHT <= SKIN_AREA_HEIGHT) };
+        const { assert!(HD_CAPE_TOP + HD_CAPE_FRONT.1 <= SKIN_AREA_HEIGHT) };
         for index in 0..HD_CAPES {
             assert_eq!(hd_cape_index(hd_cape_slot(index)), Some(index));
         }
@@ -5095,13 +5156,15 @@ mod tests {
         });
         assert!(mesh.uses_hd_cape(1) && !mesh.uses_hd_cape(0));
         let cape = &mesh.batches[0].vertices[6 * 24..];
-        assert!(in_cell(
-            cape,
-            hd_cape_origin(1),
-            HD_CAPE_WIDTH as f32,
-            HD_CAPE_HEIGHT as f32
-        ));
-        assert!(!in_cell(cape, hd_cape_origin(1), 22.0, 17.0));
+        let (front, sides): (Vec<_>, Vec<_>) = cape
+            .chunks(4)
+            .partition(|quad| in_cell(quad, hd_front_origin(1), 150.0, 240.0));
+        assert_eq!(front.len(), CAPE_SEGMENTS);
+        assert!(
+            sides
+                .iter()
+                .all(|quad| in_cell(quad, hd_layout_origin(1), 22.0, 17.0))
+        );
         mesh.clear();
         assert!(!mesh.uses_hd_cape(1));
     }
@@ -6760,5 +6823,44 @@ mod tests {
             0
         );
         assert!(geometry.is_empty());
+    }
+
+    #[test]
+    fn a_stamped_label_has_the_vertices_of_a_drawn_one() {
+        let axes = (Vec3::new(0.6, 0.0, -0.8), Vec3::new(0.0, 1.0, 0.0));
+        let anchor = Vec3::new(12.5, -3.25, 40.0);
+        let style = LabelStyle {
+            shadow: true,
+            scale: 2.0,
+            ..LabelStyle::default()
+        };
+        for sneaking in [false, true] {
+            let draw = |mesh: &mut EntityMesh, anchor, axes| {
+                let glyphs = [(b'a', 0.0, [1.0; 4], false), (b'b', 6.0, [0.5; 4], true)];
+                mesh.label_styled(
+                    anchor,
+                    axes,
+                    12.0,
+                    (glyphs.into_iter(), std::iter::empty()),
+                    (sneaking, false),
+                    style,
+                );
+            };
+            let mut drawn = EntityMesh::with_box_instances();
+            draw(&mut drawn, anchor, axes);
+            let mut stamp = LabelStamp::default();
+            assert!(stamp.record(&mut EntityMesh::with_box_instances(), draw));
+            let mut stamped = EntityMesh::with_box_instances();
+            assert!(stamped.stamp_label(&stamp, anchor, axes));
+            for layer in LABEL_LAYERS {
+                let [a, b] = [&drawn, &stamped].map(|mesh| mesh.flattened(layer as usize));
+                assert_eq!(a.len(), b.len());
+                for (a, b) in a.iter().zip(&b) {
+                    assert!(Vec3::from(a.pos).abs_diff_eq(Vec3::from(b.pos), 1e-4));
+                    assert_eq!((a.uv, a.color, a.extra), (b.uv, b.color, b.extra));
+                }
+            }
+        }
+        assert!(!EntityMesh::default().stamp_label(&LabelStamp::default(), anchor, axes));
     }
 }

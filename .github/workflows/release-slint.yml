@@ -1,10 +1,13 @@
 name: Slint launcher release
 
-# Manual only. Builds the Slint launcher (plan row 13 in docs/plans/2026-12-08-slint-launcher.md) as the AppImage
-# and the Windows installer and zip under the names the 0.1.x updater expects. The current releases
-# (release-linux.yml, release-windows-arm.yml, the founder's Windows build) are not touched until the founder
-# switches over; see "Slint launcher: packaging" in docs/launcher.md.
+# The release build since 0.2.0. Runs for every published release (pre-releases too) and by hand. Builds the Slint
+# launcher as the signed AppImages and the Windows installers and zips under the names the 0.1.x updater expects, and
+# attaches the AppImages and the ARM64 files to the release. See "Slint launcher: packaging" in docs/launcher.md.
+# The x64 files players get come from the founder's PC (tools/publish-updates.ps1), because only they can update
+# themselves. The ones built here stay workflow artifacts.
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -32,7 +35,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: slint-release-${{ inputs.tag || github.run_id }}
+  group: slint-release-${{ inputs.tag || github.event.release.tag_name || github.run_id }}
   cancel-in-progress: false
 
 env:
@@ -40,7 +43,7 @@ env:
 
 jobs:
   appimage:
-    if: inputs.linux
+    if: github.event_name == 'release' || inputs.linux
     strategy:
       fail-fast: false
       matrix:
@@ -55,14 +58,14 @@ jobs:
     timeout-minutes: 120
     environment: linux-release
     env:
-      TAG: ${{ inputs.tag }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
       REPO: ${{ github.repository }}
       FAST_V3: ${{ matrix.arch == 'x86_64' && (inputs.v3 || vars.MAKO_RELEASE_V3 == 'true') }}
       FAST_PGO: ${{ matrix.arch == 'x86_64' && (inputs.pgo || vars.MAKO_RELEASE_PGO == 'true') }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.release.tag_name || github.ref }}
           persist-credentials: false
       - name: System libraries
         run: |
@@ -142,7 +145,7 @@ jobs:
           gh release upload "$TAG" "$dir"/latest-linux-*.json --clobber
 
   windows:
-    if: inputs.windows
+    if: github.event_name == 'release' || inputs.windows
     strategy:
       fail-fast: false
       matrix:
@@ -154,13 +157,13 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     env:
-      TAG: ${{ inputs.tag }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
       FAST_V3: ${{ matrix.arch == 'x64' && (inputs.v3 || vars.MAKO_RELEASE_V3 == 'true') }}
       FAST_PGO: ${{ matrix.arch == 'x64' && (inputs.pgo || vars.MAKO_RELEASE_PGO == 'true') }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.ref }}
+          ref: ${{ github.event.release.tag_name || github.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       # Files that players download are built without a cache that other workflow runs can write.
@@ -211,7 +214,7 @@ jobs:
             .local/launcher-slint/SHA256SUMS-windows-*
           retention-days: 14
       - name: Attach to the release
-        if: env.TAG != ''
+        if: env.TAG != '' && matrix.arch == 'arm64'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

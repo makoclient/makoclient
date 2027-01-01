@@ -52,7 +52,7 @@ Marketing: "We never see your password or your token."
 
 ## Updates
 
-- Every update is **signed** (the Tauri updater uses minisign / Ed25519 signatures). The public key is compiled into the launcher; the update is checked against it before it is kept.
+- Every update is **signed** (minisign / Ed25519 signatures, the same for the Tauri launcher and the Slint one). The public key is compiled into the launcher; the update is checked against it before it is kept.
 - The Windows private key stays offline: in a password manager, never in the repo, on a server or in CI. Losing it means players must reinstall by hand. Linux updates have a separate key (since 2026-12-02) that lives only as a GitHub Actions secret in the `linux-release` environment, usable only by `v*` tags, so CI can sign the AppImages; it cannot sign a Windows update, and a takeover of the GitHub account could sign a Linux update, so the account needs 2FA. Details: [launcher.md](launcher.md#linux-self-update-2026-12-02). Setup and rollback: [launcher.md](launcher.md#updates-2026-11-10).
 - HTTPS only. A plain `http` endpoint is refused by the launcher and by the plugin in release builds. Only a local test build (config override that is never shipped) allows it.
 - The client rejects updates without a valid signature. The signature also names the version it was made for (`requireSignedVersion`), so a tampered `latest.json` cannot pair a new version number with an older signed build. Older or equal versions are never installed.

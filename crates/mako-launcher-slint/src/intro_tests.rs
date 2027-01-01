@@ -133,17 +133,22 @@ pub fn different(one: &[Rgb8Pixel], other: &[Rgb8Pixel]) -> usize {
 }
 
 #[test]
-fn the_start_animation_ends_within_two_seconds() {
+fn the_start_animation_lets_the_launcher_be_used_within_0_4_seconds() {
     let show = Show::open("signed-in");
     show.intro().set_playing(true);
     show.picture();
     let mut took = 0;
+    while !show.intro().get_open() {
+        show.pass(16);
+        took += 16;
+        assert!(took <= 400, "still closed after {took} ms");
+    }
+    assert!(took >= 250, "open after {took} ms, before anyone saw it");
     while show.intro().get_playing() {
         show.pass(16);
         took += 16;
-        assert!(took <= 2000, "still playing after two seconds");
+        assert!(took <= 600, "still playing after {took} ms");
     }
-    assert!(took >= 1000, "over after {took} ms, before anyone saw it");
 }
 
 #[test]
@@ -170,7 +175,7 @@ fn a_click_skips_it() {
     let show = Show::open("signed-in");
     show.intro().set_playing(true);
     show.picture();
-    show.pass(320);
+    show.pass(200);
     show.picture();
     let position = LogicalPosition::new(300.0, 300.0);
     let button = PointerEventButton::Left;

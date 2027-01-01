@@ -1,13 +1,16 @@
 # Slint launcher release checklist (0.2.0 and 0.2.1)
 
-The steps to run on real hardware before the Slint launcher replaces the Tauri one. None of them can run in CI or headless: they need the signing keys, a real Windows PC, a real Linux desktop and an installed 0.1.x launcher. Background: [launcher.md](launcher.md) ("Slint launcher: packaging", "Delta updates") and [the plan](plans/2026-12-08-slint-launcher.md) ("Handover from 0.1.x").
+The steps to run on real hardware when the Slint launcher replaces the Tauri one. They need the signing keys, a real Windows PC, a real Linux desktop and an installed 0.1.x launcher. Background: [launcher.md](launcher.md) ("Slint launcher: packaging", "Delta updates") and [the plan](plans/2026-12-08-slint-launcher.md) ("Handover from 0.1.x").
 
-Tick each box. If a step fails, stop and write down what you saw. Do not publish to Stable.
+Mako is in beta and the release itself is the test ([decisions.md](decisions.md), 2026-12-30). So only the steps marked **must** come before Stable: they decide whether installed launchers can still be reached afterwards. Everything else can follow with the players.
+
+Tick each box. If a **must** step fails, stop and write down what you saw. Do not publish to Stable.
 
 ## 0. Before you start
 
 - [ ] `main` is green and includes every Slint PR you want in 0.2.0.
-- [ ] Version: set `"version": "0.2.0"` in `crates/mako-launcher/tauri.conf.json`. The Slint build reads its version from there, and the release workflow refuses a tag that does not match it.
+- [ ] The website (`tools/site-worker`, `web/install.sh`) is deployed from this `main`. The older one offers files of a pre-release for download.
+- [ ] Version: `"version"` in `crates/mako-launcher/tauri.conf.json` is `0.2.0`. The Slint build reads its version from there, and the release workflow refuses a tag that does not match it.
 - [ ] One Windows 10 or 11 PC with **0.1.x installed through the normal installer** (not the zip, not a dev build). Write down the exact version under Settings → About.
 - [ ] One Linux desktop (any distro with FUSE) with **0.1.x installed by `install.sh`**, so the launcher is `~/.local/share/mako-client/MakoClient.AppImage`.
 - [ ] Sign in on both and play once, so there are a saved account, preferences, a theme and a `client.log` to carry over.
@@ -17,47 +20,35 @@ Tick each box. If a step fails, stop and write down what you saw. Do not publish
 
 ### Windows (founder's PC, Windows key)
 
-- [ ] Set the build-time update settings. Without them the Slint launcher has no self-update: `MAKO_UPDATE_ENDPOINT` (the same `https://updates.makoclient.com/{{channel}}/latest.json?...` value the Tauri release uses) and `MAKO_UPDATE_PUBKEY` (the public key of the Windows key). `MAKO_UPDATE_ALLOW_INSECURE` must be **unset**.
-- [ ] Put the Windows private key in `TAURI_SIGNING_PRIVATE_KEY` (and its password, if it has one) in that shell only.
-- [ ] Run `python tools/package-launcher-slint.py windows --release --channel experimental`.
-- [ ] Look at the output in `.local/release-slint/experimental/0.2.0/`. It must hold `MakoClient-0.2.0-windows-x64-setup.exe` and its `.sig`, the zip, `SHA256SUMS-windows`, `files-windows-x86_64.json` with its `.sig`, the `file-<sha256>` copies, and `latest.json`.
-- [ ] **25 MiB delta limit.** Check the sizes of `mako-launcher.exe` and `mako-client.exe` in the zip. Each must be under 25 MiB (26,214,400 bytes). If one is larger, the tool prints "A program file is larger than 25 MiB; this release has no delta update." and writes no `files-*.json`. Then the 0.1.x launchers take the full installer instead (step 3 only, step 2 cannot run). Write down both sizes.
-- [ ] Open `latest.json`. `version` is `0.2.0`. Both `windows-x86_64` and `windows-x86_64-nsis` exist. The NSIS entry has a `files` object with `url` and `signature`. Every URL is https.
+- [ ] Nothing to set on the founder's PC: the tool takes the key pair from `~/.mako` and the endpoint `https://updates.makoclient.com/{channel}/latest.json?...` by itself. `MAKO_UPDATE_ENDPOINT`, `MAKO_UPDATE_PUBKEY` and `TAURI_SIGNING_PRIVATE_KEY` (text or file) win when they are set. `{channel}` has single braces, unlike `{{target}}`, `{{arch}}` and `{{current_version}}`. The tool stops when a setting is missing, when the finished launcher does not hold it, or when the signature has another key or no version.
+- [ ] If the key has a password, put it in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` in that shell only.
+- [ ] **Must.** Run `python tools/package-launcher-slint.py windows --release --channel experimental`. Build once: Stable later gets the same files.
+- [ ] Look at the output in `.local/release-slint/experimental/0.2.0/`. It must hold `MakoClient-0.2.0-windows-x64-setup.exe` and its `.sig`, the zip, `SHA256SUMS-windows` and `latest.json`.
+- [ ] **25 MiB limit of the update host.** The setup must be smaller (26,214,400 bytes; the tool stops otherwise): measured 22,680,809 bytes on 2026-12-30. `mako-client.exe` is larger (36.3 MB), so there is no delta list (`files-*.json`) and every launcher downloads the setup. That is not new: 0.1.35 had none either.
+- [ ] Open `latest.json`. `version` is `0.2.0`. Both `windows-x86_64` and `windows-x86_64-nsis` exist. Every URL is https.
 - [ ] Right-click the setup → Properties → Details: product "Mako Launcher", version 0.2.0, Mako icon.
 
 ### Linux (CI, Linux key)
 
-- [ ] Push the tag `v0.2.0` and create the GitHub release as a **pre-release**, so it does not become the Linux feed yet.
-- [ ] Run `release-slint.yml` with `--ref v0.2.0` (the `linux-release` environment refuses branches).
+- [ ] Push the tag `v0.2.0` and create the GitHub release as a **pre-release**, so it does not become the Linux feed yet. This starts `release-slint.yml` by itself (by hand: `--ref v0.2.0`, because the `linux-release` environment refuses branches).
+- [ ] The old workflows `release-linux.yml` and `release-windows-arm.yml` do not start. They build the Tauri launcher under the same file names.
 - [ ] The release gets `MakoClient-0.2.0-linux-x86_64.AppImage`, `.sig`, checksums, `latest-linux-x86_64.json`, and the aarch64 files.
 - [ ] Open `latest-linux-x86_64.json`: version 0.2.0, the URL points at this release, the signature is not empty.
 
 ## 2. Windows: 0.1.x → 0.2.0 by delta update
 
-The installed 0.1.x launcher tries the delta first.
-
-- [ ] Publish 0.2.0 to **Experimental** with `tools\publish-updates.ps1` (all files first, `latest.json` last; the script does this).
-- [ ] On the test PC, in the 0.1.x launcher, switch Settings → Updates → channel to Experimental and press Check for updates.
-- [ ] Watch the footer pill: "Update 0.2.0 available" → "Downloading 0.2.0… NN%" → "Update 0.2.0 ready". The download size should be about the size of the changed exe files, not the whole installer.
-- [ ] Press Restart to update. The old window closes. **Within about 10 seconds** the new launcher opens. It is the Slint one: no web view, the same top bar, and Settings → About says 0.2.0.
-- [ ] Check that the data came over: same account signed in, same preferences (channel, theme, Launcher while playing), the import dialog does not come back if it was dismissed before.
-- [ ] In `%LOCALAPPDATA%\Mako Launcher\`: no `.mako-update\journal.json` and no `backup\` left after the window showed.
-- [ ] Close and start it again from the Start menu shortcut, then from the desktop shortcut. Both open 0.2.0.
-- [ ] Windows "Installed apps" still shows the **old** version. That is expected after a delta (the installer did not run).
-
-### Delta rollback (do this once)
-
-- [ ] Restore the 0.1.x install (reinstall the 0.1.x setup). Update to 0.2.0 by delta again, but this time kill `mako-launcher.exe` in Task Manager **before** its window appears (right after you press Restart to update).
-- [ ] Start the launcher again. It must roll back to 0.1.x and open. `.mako-update\failed-version` names 0.2.0.
-- [ ] Automatic checks show 0.2.0 as available but do not download it. Check for updates installs it with the full installer (step 3's path).
+Does not apply to 0.2.0: `mako-client.exe` is over the limit in step 1, so there is no list. If a later release has one again, the update must work the same way with a download the size of the changed files, `.mako-update\journal.json` and `backup\` must be gone after the window showed, and a new launcher that is killed before its window appears must be rolled back on the next start.
 
 ## 3. Windows: 0.1.x → 0.2.0 by full installer
 
-- [ ] Reinstall the 0.1.x setup. To force the full path, rename `files-windows-x86_64.json` on the update host for this test only, or test on a release built over the 25 MiB limit.
-- [ ] Check for updates → download → Restart to update. A small NSIS progress window shows (no questions, no Next buttons), closes itself, and the Slint launcher starts.
+- [ ] Publish 0.2.0 to **Experimental** with `tools\publish-updates.ps1 -Channel experimental` (all files first, `latest.json` last; the script does this).
+- [ ] **Must.** On the test PC, in the 0.1.x launcher, switch Settings → Updates → channel to Experimental and press Check for updates. Watch the footer pill: "Update 0.2.0 available" → "Downloading 0.2.0… NN%" → "Update 0.2.0 ready".
+- [ ] **Must.** Press Restart to update. A small NSIS progress window shows (no questions, no Next buttons), closes itself, and the new launcher opens. Settings → About says 0.2.0.
+- [ ] **Must.** The data came over: same account signed in, same preferences (channel, theme, Launcher while playing), the import dialog does not come back if it was dismissed before.
+- [ ] **Must.** Press Check for updates in 0.2.0. It must answer that this is the newest version, not that it cannot check.
+- [ ] Close it and start it again from the Start menu shortcut, then from the desktop shortcut. Both open 0.2.0. `WebView2Loader.dll` is gone from `%LOCALAPPDATA%\Mako Launcher\`.
 - [ ] If the game was running: the installer asks to retry while the game holds a file. Close the game, press Retry, and it finishes.
 - [ ] "Installed apps" now shows **Mako Launcher 0.2.0**, publisher "Mako Client", the Mako icon.
-- [ ] Same data checks as in step 2.
 
 ## 4. Windows: NSIS install, shortcuts and uninstall
 
@@ -117,8 +108,8 @@ This proves the new updater code, which no 0.1.x test covers.
 - [ ] The Windows `.sig` files were made with the **same** key 0.1.x ships the public key of (step 2 and 3 passing proves this).
 - [ ] The Linux AppImage verified with `tools/linux-update.key.pub` (step 5 passing proves this).
 - [ ] No private key, password or `.key` file is left in the repo folder, `.local/`, the shell history or the release folder. `git status` is clean.
-- [ ] After a week on Experimental with no rollback, publish to Stable with `tools\publish-updates.ps1 -Channel stable`, then bump `softwareVersion` on the site.
+- [ ] Publish to Stable with `tools\publish-updates.ps1 -Channel stable`. The script takes the files of Experimental, so everybody gets the build that was tried. Then bump `softwareVersion` on the site.
 
 ## If something goes wrong
 
-Do not reuse a version number. Publish the last good build again under a higher number (for example the Tauri 0.1.x source as 0.2.2); both updaters accept it ("Rollback" in launcher.md). To stop a rollout quickly, put the previous `latest.json` back on the channel.
+Do not reuse a version number. Publish the last good build again under a higher number (for example the Tauri source as 0.2.2); both updaters accept it ("Rollback" in launcher.md). For the Tauri launcher use a checkout of tag `v0.1.35` with the raised version and the scripts in there: `publish-updates.ps1` of this branch only takes Slint releases. To stop a rollout quickly, put the previous `latest.json` back on the channel.

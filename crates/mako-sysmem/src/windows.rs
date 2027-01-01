@@ -32,6 +32,14 @@ use crate::cores::HardwareThread;
 use crate::trim::is_short;
 
 pub fn process_memory() -> Option<u64> {
+    memory_counters().map(|counters| counters.WorkingSetSize as u64)
+}
+
+pub fn private_memory() -> Option<u64> {
+    memory_counters().map(|counters| counters.PagefileUsage as u64)
+}
+
+fn memory_counters() -> Option<PROCESS_MEMORY_COUNTERS> {
     let size = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
     let mut counters = PROCESS_MEMORY_COUNTERS {
         cb: size,
@@ -48,7 +56,7 @@ pub fn process_memory() -> Option<u64> {
     // SAFETY: the pseudo handle from GetCurrentProcess is always valid, `counters` is a live
     // struct whose `cb` field holds its exact size, and the call only writes into it.
     let ok = unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut counters, size) };
-    (ok != 0).then_some(counters.WorkingSetSize as u64)
+    (ok != 0).then_some(counters)
 }
 
 /// Windows counts it too (`PeakWorkingSetSize`), but no report has ever had it there.

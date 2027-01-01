@@ -211,11 +211,14 @@ impl ItemIcons {
     }
 
     fn needle_icon(&self, item: u16, base: [f32; 3]) -> [f32; 3] {
-        let (frames, turns) = match item {
-            ITEM_COMPASS => (&self.compass, &self.turns.compass),
-            ITEM_CLOCK => (&self.clock, &self.turns.clock),
+        let (frames, turns, still) = match item {
+            ITEM_COMPASS => (&self.compass, &self.turns.compass, "items/compass"),
+            ITEM_CLOCK => (&self.clock, &self.turns.clock, "items/clock"),
             _ => return base,
         };
+        if self.icons.get(still) != Some(&base) {
+            return base;
+        }
         let turn = f32::from_bits(turns.load(Ordering::Relaxed));
         frames
             .get(needles::frame(turn, frames.len()))
@@ -467,6 +470,18 @@ mod tests {
         assert!((green[0] - 100.0 / 255.0 * 1.31).abs() < 1e-6, "{green:?}");
         assert_eq!(green[1], 1.0);
         assert_eq!(shaded(WHITE, 1.31), [1.0; 4]);
+    }
+
+    #[test]
+    fn only_the_games_needle_picture_turns() {
+        let (still, other, frame) = ([1.0, 1.0, 16.0], [19.0, 1.0, 16.0], [37.0, 1.0, 16.0]);
+        let icons = ItemIcons {
+            compass: vec![frame],
+            icons: [("items/compass".to_string(), still)].into(),
+            ..ItemIcons::default()
+        };
+        assert_eq!(icons.needle_icon(ITEM_COMPASS, still), frame);
+        assert_eq!(icons.needle_icon(ITEM_COMPASS, other), other);
     }
 
     #[test]

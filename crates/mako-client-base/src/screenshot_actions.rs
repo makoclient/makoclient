@@ -30,7 +30,7 @@ pub enum Action {
 impl Action {
     const ALL: [Action; 4] = [Action::Open, Action::Copy, Action::Upload, Action::Delete];
 
-    fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Action::Open => "Open",
             Action::Copy => "Copy",
@@ -39,7 +39,7 @@ impl Action {
         }
     }
 
-    fn color(self) -> u32 {
+    pub fn color(self) -> u32 {
         match self {
             Action::Open => 0x55ff55,
             Action::Copy => 0x55ffff,
@@ -48,7 +48,7 @@ impl Action {
         }
     }
 
-    fn hover(self) -> &'static str {
+    pub fn hover(self) -> &'static str {
         match self {
             Action::Open => "Open the screenshot in your image viewer",
             Action::Copy => "Copy the image to the clipboard",

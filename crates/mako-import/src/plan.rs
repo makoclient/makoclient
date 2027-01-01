@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use mako_mods::{CrosshairPixels, ModConfig, Placement, SettingKind, SettingValue, format_color};
 use serde::Serialize;
 
@@ -143,12 +145,16 @@ pub(crate) enum Action {
         volume: f32,
     },
     Server(ServerImport),
+    Pack {
+        from: PathBuf,
+        to: Vec<PathBuf>,
+    },
 }
 
 impl Action {
     pub(crate) fn apply(&self, config: &mut ModConfig) {
         match self {
-            Self::Option { .. } | Self::Sound { .. } | Self::Server(_) => {}
+            Self::Option { .. } | Self::Sound { .. } | Self::Server(_) | Self::Pack { .. } => {}
             Self::Enable { id, on } => config.set_enabled(id, *on),
             Self::Setting { id, key, value } => {
                 config.set_value(id, key, *value);
@@ -400,6 +406,34 @@ fn saved_items(report: &ImportReport, saved: &SavedFiles, items: &mut Vec<PlanIt
     }
 }
 
+fn pack_items(report: &ImportReport, items: &mut Vec<PlanItem>) {
+    for pack in &report.packs {
+        let targets = report.pack_dirs.targets(pack);
+        if targets.is_empty() {
+            continue;
+        }
+        let to: Vec<PathBuf> = targets.into_iter().filter(|path| !path.exists()).collect();
+        let text = |shown: &str| ItemValue::Text {
+            text: pack.name.clone(),
+            shown: shown.to_string(),
+        };
+        items.push(PlanItem {
+            id: format!("pack:{}", pack.name),
+            group: Group::Packs,
+            label: pack.name.clone(),
+            current: to.is_empty().then(|| text("Installed")),
+            imported: text("Copy"),
+            selected: true,
+            unchanged: to.is_empty(),
+            best_effort: false,
+            action: Action::Pack {
+                from: pack.from.clone(),
+                to,
+            },
+        });
+    }
+}
+
 fn server_value(address: &str) -> ItemValue {
     ItemValue::Text {
         text: address.to_string(),
@@ -510,6 +544,7 @@ pub(crate) fn build(
     let mut items = Vec::new();
     option_items(report, options, &mut items);
     saved_items(report, saved, &mut items);
+    pack_items(report, &mut items);
     mod_items(report, config, &mut items);
     let groups = Group::ALL
         .into_iter()

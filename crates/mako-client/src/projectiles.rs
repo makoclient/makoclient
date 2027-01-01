@@ -34,18 +34,23 @@ fn blocks(entity: &Entity) -> [f64; 3] {
     [x, y, z]
 }
 
-fn nearest_player(world: &World, own: Option<[f64; 3]>, from: [f64; 3]) -> Option<[f64; 3]> {
-    let distance = |at: [f64; 3]| (0..3).map(|i| (at[i] - from[i]).powi(2)).sum::<f64>();
-    let others = world
-        .entities
+fn list_players(entities: &Entities, own: Option<[f64; 3]>, out: &mut Vec<[f64; 3]>) {
+    out.clear();
+    out.extend(own);
+    let others = entities
         .iter()
-        .filter(|(_, entity)| matches!(entity.kind, EntityKind::Player { .. }))
-        .map(|(_, entity)| {
-            let [x, y, z] = blocks(entity);
-            [x, y + PLAYER_HALF_EYE, z]
-        });
-    own.into_iter()
-        .chain(others)
+        .filter(|(_, entity)| matches!(entity.kind, EntityKind::Player { .. }));
+    out.extend(others.map(|(_, entity)| {
+        let [x, y, z] = blocks(entity);
+        [x, y + PLAYER_HALF_EYE, z]
+    }));
+}
+
+fn nearest_player(players: &[[f64; 3]], from: [f64; 3]) -> Option<[f64; 3]> {
+    let distance = |at: [f64; 3]| (0..3).map(|i| (at[i] - from[i]).powi(2)).sum::<f64>();
+    players
+        .iter()
+        .copied()
         .min_by(|a, b| distance(*a).total_cmp(&distance(*b)))
 }
 
@@ -222,6 +227,8 @@ pub struct Projectiles {
     drops: HashMap<i32, TrackedDrop>,
     scratch: Vec<Aabb>,
     boxes: Vec<HitBox>,
+    /// Whom the orbs may fly to in this tick.
+    players: Vec<[f64; 3]>,
     impacts: Vec<(u8, [f64; 3])>,
     trails: Vec<([f64; 3], [f64; 3])>,
 }
@@ -320,11 +327,15 @@ impl Projectiles {
                         .push((tracked.projectile.position(), tracked.projectile.motion()));
                 }
             }
+            self.players.clear();
+            if self.drops.values().any(|tracked| tracked.item.is_orb()) {
+                list_players(&world.entities, own, &mut self.players);
+            }
             for tracked in self.drops.values_mut() {
                 let pull = tracked
                     .item
                     .is_orb()
-                    .then(|| nearest_player(world, own, tracked.item.position()))
+                    .then(|| nearest_player(&self.players, tracked.item.position()))
                     .flatten();
                 tracked.item.tick_pulled(world, &mut self.scratch, pull);
             }

@@ -11,6 +11,10 @@ pub fn process_memory() -> Option<u64> {
     usage().map(|usage| usage.ri_phys_footprint)
 }
 
+pub fn private_memory() -> Option<u64> {
+    process_memory()
+}
+
 pub fn peak_memory() -> Option<u64> {
     usage().map(|usage| usage.ri_lifetime_max_phys_footprint)
 }

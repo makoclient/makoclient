@@ -93,9 +93,9 @@ const PLACES: [(Place, &str, &str, &str); 11] = [
     ),
     (
         Place::Locker,
-        "Locker",
+        "Cosmetics",
         "Your capes and hats",
-        "cosmetics wardrobe skin equip",
+        "locker wardrobe skin equip",
     ),
     (
         Place::Store(StoreView::Home),
@@ -397,11 +397,11 @@ impl ModMenu {
         let mut index = std::mem::take(&mut self.search.index);
         index.0.clear();
         let everything = self.only.is_none();
-        if everything {
-            if self.peakstone.reach.is_none() {
-                self.open_peakstone();
-            }
-            for (place, name, hint, keywords) in PLACES {
+        if everything && self.peakstone.reach.is_none() {
+            self.open_peakstone();
+        }
+        for (place, name, hint, keywords) in PLACES {
+            if everything || place == Place::Locker {
                 index.add(Target::Place(place), name, "Page", (hint, ""), keywords);
             }
         }
@@ -420,6 +420,7 @@ impl ModMenu {
             );
         }
         self.index_settings(&mut index);
+        self.index_locker(&mut index);
         if everything {
             self.index_cosmetics(&mut index);
             for (at, status) in self.peakstone.installed.iter().enumerate() {
@@ -536,8 +537,11 @@ impl ModMenu {
                 "cosmetics",
             );
         }
+    }
+
+    fn index_locker(&self, index: &mut Index) {
         for (at, (name, _)) in locker::TABS.into_iter().enumerate() {
-            index.add(Target::LockerTab(at), name, "Locker", ("", ""), "cosmetics");
+            index.add(Target::LockerTab(at), name, "Cosmetics", ("", ""), "locker");
         }
     }
 
@@ -565,6 +569,7 @@ impl ModMenu {
                 match *self.rows_of(SECTIONS[section].0).get(slot)? {
                     Row::Flag(flag) => (Hit::Flag(flag), flag.get(&self.game)),
                     Row::Blur => (Hit::EditorBlur, editor.blur),
+                    Row::CopyScreenshots => (Hit::CopyScreenshots, mods.config.copy_screenshots),
                     Row::Guides => (Hit::EditorGuides, editor.guides),
                     Row::Snap => (Hit::EditorSnap, editor.snap),
                     Row::LauncherTheme => {

@@ -113,6 +113,14 @@ const PACK: [u8; 3] = [200, 100, 50];
 
 /// A game with every picture the client cannot start without, and a pack on top of it.
 fn game_with_pack(temp: &crate::tests::TempDir, files: &[(&str, Vec<u8>)]) -> VersionJar {
+    game_and_pack(temp, &[], files)
+}
+
+fn game_and_pack(
+    temp: &crate::tests::TempDir,
+    own: &[(&str, Vec<u8>)],
+    files: &[(&str, Vec<u8>)],
+) -> VersionJar {
     let mut entries: Vec<(&str, Vec<u8>)> = GUI_SHEETS
         .iter()
         .map(|sheet| (sheet.path, picture(sheet.size, sheet.size, GAME)))
@@ -126,6 +134,7 @@ fn game_with_pack(temp: &crate::tests::TempDir, files: &[(&str, Vec<u8>)]) -> Ve
     ] {
         entries.push((path, picture(edge, edge, GAME)));
     }
+    entries.extend_from_slice(own);
     crate::tests::write_jar(&temp.0, "test", &entries);
 
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
@@ -345,4 +354,88 @@ fn damaged_pictures_never_panic() {
         let _ = crate::player_skin(&bytes);
         let _ = crate::player_cape(&bytes);
     }
+}
+
+#[test]
+fn item_models_of_a_newer_pack_draw_its_pictures() {
+    let temp = crate::tests::TempDir::new();
+    let json = |text: &str| text.as_bytes().to_vec();
+    let game = |layer: &str| {
+        json(&format!(
+            r#"{{"parent":"builtin/generated","textures":{{"layer0":"{layer}"}}}}"#
+        ))
+    };
+    let own = [
+        (
+            "assets/minecraft/models/item/apple.json",
+            game("items/apple"),
+        ),
+        (
+            "assets/minecraft/models/item/stick.json",
+            game("items/stick"),
+        ),
+        (
+            "assets/minecraft/models/item/glass.json",
+            game("blocks/glass"),
+        ),
+        (
+            "assets/minecraft/models/block/cube_all.json",
+            json(
+                r##"{"elements":[{"from":[0,0,0],"to":[16,16,16],"faces":{"up":{"texture":"#all"},"down":{"texture":"#all"},"north":{"texture":"#all"},"south":{"texture":"#all"},"east":{"texture":"#all"},"west":{"texture":"#all"}}}]}"##,
+            ),
+        ),
+    ];
+    let files = [
+        (
+            "assets/minecraft/models/item/apple.json",
+            json(
+                r#"{"parent":"minecraft:item/generated","textures":{"layer0":"minecraft:item/apple"}}"#,
+            ),
+        ),
+        (
+            "assets/minecraft/models/item/generated.json",
+            json(r#"{"parent":"builtin/generated"}"#),
+        ),
+        (
+            "assets/minecraft/models/item/stick.json",
+            json(r#"{"parent":"shop:item/base","textures":{"layer0":"shop:item/stick"}}"#),
+        ),
+        (
+            "assets/shop/models/item/base.json",
+            json(r#"{"parent":"minecraft:builtin/generated"}"#),
+        ),
+        (
+            "assets/minecraft/models/item/glass.json",
+            json(r#"{"parent":"minecraft:block/cube_all","textures":{"all":"block/glass"}}"#),
+        ),
+        (
+            "assets/minecraft/textures/item/apple.png",
+            picture(256, 256, PACK),
+        ),
+        ("assets/shop/textures/item/stick.png", picture(16, 16, PACK)),
+        (
+            "assets/minecraft/textures/block/glass.png",
+            picture(16, 16, PACK),
+        ),
+    ];
+    let mut jar = game_and_pack(&temp, &own, &files);
+    let gui = jar.gui_atlas().unwrap();
+    let models = jar.item_models(&gui.icons, &gui.image.rgba, gui.image.width);
+    for (name, texture, size) in [
+        ("apple", "item/apple", 64.0),
+        ("stick", "shop:item/stick", 16.0),
+    ] {
+        let [x, y, side] = gui.icons[texture];
+        assert_eq!(side, size, "{name}");
+        assert_eq!(gui_colour(&gui, x as u32, y as u32), PACK, "{name}");
+        let Some(ItemModel::Flat(layers)) = models.get(name) else {
+            panic!("{name} is not flat");
+        };
+        assert_eq!(layers[0].icon, [x, y, side], "{name}");
+    }
+    assert!(gui.icons.contains_key("block/glass"));
+    let Some(ItemModel::Block(quads)) = models.get("glass") else {
+        panic!("glass is not a block");
+    };
+    assert!(!quads.is_empty());
 }

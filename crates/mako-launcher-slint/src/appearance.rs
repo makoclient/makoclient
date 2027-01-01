@@ -8,7 +8,7 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use mako_launcher_core::preferences::Preferences;
 use mako_launcher_core::servers::game_config_dir;
@@ -32,6 +32,8 @@ const MAX_LISTED: usize = 64;
 const MAX_SLUG_CHARS: usize = 32;
 /// How often the window looks for a theme saved or picked by another process.
 const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+/// How long the window waits for the chosen theme before it opens with the default look.
+const FIRST_FRAME_WAIT: std::time::Duration = std::time::Duration::from_millis(60);
 
 /// The system's colour scheme, for themes with light and dark variants. Dark until the window says otherwise
 /// (the compiled-in look is dark). `MAKO_LAUNCHER_SCHEME=light|dark` forces it, for tests and screenshots.
@@ -608,9 +610,18 @@ pub fn attach(app: &AppWindow, config_dir: &Path, preferences: &Preferences) -> 
     follow_system_scheme(app, &appearance);
     app.global::<Theme>().set_light(light);
     if chosen.is_some() || preferences.match_game_theme || std::env::var_os(ENV).is_some() {
-        appearance.select(chosen);
+        appearance.load_chosen(chosen, Some(FIRST_FRAME_WAIT));
+    } else {
+        crate::startup::theme_ready(app);
     }
     appearance
+}
+
+fn put_on(app: &AppWindow, sounds: &Arc<UiSounds>, mut loaded: theme_art::Loaded) {
+    sounds.set_sounds(loaded.sounds.take());
+    loaded.look.apply(app);
+    theme_art::apply(app, loaded);
+    crate::startup::theme_ready(app);
 }
 
 /// Follows the operating system's light or dark setting live: the window's `ThemeChanged` event, and once
@@ -693,6 +704,12 @@ impl Appearance {
     /// Shows a theme now: loads it on a worker thread and swaps it in. `None` is the default look. A theme that
     /// cannot be read also gives the default look. A load that a newer choice overtook is dropped.
     pub fn select(&self, chosen: Option<&str>) {
+        self.load_chosen(chosen, None);
+    }
+
+    /// [`Self::select`], but a theme that loads within `wait` is on the window when this returns, so the default
+    /// look and its pictures are not drawn first. Main thread only, unless `wait` is `None`.
+    fn load_chosen(&self, chosen: Option<&str>, wait: Option<std::time::Duration>) {
         let generation = self.generation.fetch_add(1, Ordering::AcqRel) + 1;
         self.previewing.store(false, Ordering::Release);
         let latest = self.generation.clone();
@@ -704,6 +721,12 @@ impl Appearance {
         let game = self.match_game.load(Ordering::Acquire);
         let window = self.window.clone();
         let sounds = self.sounds.clone();
+        let (hand, taken) = wait
+            .map(|wait| {
+                let (hand, taken) = mpsc::sync_channel(0);
+                (hand, (taken, wait))
+            })
+            .unzip();
         std::thread::spawn(move || {
             let mut loaded = path
                 .as_deref()
@@ -712,15 +735,24 @@ impl Appearance {
             if game && let Some(theme) = game_config_dir().and_then(|dir| GameTheme::read(&dir)) {
                 loaded.look = Look::from_theme(&theme.launcher());
             }
-            let theme_sounds = loaded.sounds.take();
+            if let Some(hand) = hand {
+                match hand.send(loaded) {
+                    Ok(()) => return,
+                    Err(mpsc::SendError(late)) => loaded = late,
+                }
+            }
             let _ = window.upgrade_in_event_loop(move |app| {
                 if latest.load(Ordering::Acquire) == generation {
-                    sounds.set_sounds(theme_sounds);
-                    loaded.look.apply(&app);
-                    theme_art::apply(&app, loaded);
+                    put_on(&app, &sounds, loaded);
                 }
             });
         });
+        if let Some((taken, wait)) = taken
+            && let Ok(loaded) = taken.recv_timeout(wait)
+            && let Some(app) = self.window.upgrade()
+        {
+            put_on(&app, &self.sounds, loaded);
+        }
     }
 
     /// Plays one of the shown theme's sounds once (the Studio's test buttons). Silent in light mode or at
@@ -922,6 +954,26 @@ mod tests {
             .unwrap_or_else(|| panic!("no default for {name} in theme.slint"))
             + marker.len();
         u32::from_str_radix(&THEME_SLINT[start..start + 6], 16).expect("hex colour")
+    }
+
+    #[test]
+    fn a_quick_theme_is_on_the_window_before_it_opens() {
+        let show = crate::intro_tests::Show::open("signed-in");
+        let dir = tempfile::tempdir().unwrap();
+        let themes = dir.path().join(THEMES_DIR);
+        fs::create_dir_all(&themes).unwrap();
+        sample_theme("Pink", true)
+            .save_file(&themes.join("pink.makotheme"))
+            .unwrap();
+        let appearance = attach(&show.app, dir.path(), &Preferences::default());
+        let accent = || show.app.global::<Theme>().get_accent();
+        let before = accent();
+        appearance.load_chosen(
+            Some("pink.makotheme"),
+            Some(std::time::Duration::from_secs(30)),
+        );
+        assert_ne!(accent(), before);
+        assert_eq!(accent(), Color::from_rgb_u8(0xe0, 0x50, 0x8a));
     }
 
     #[test]

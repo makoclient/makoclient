@@ -19,6 +19,9 @@ pub const DEFAULT_CLIENT_ID: &str = "da60a994-91b6-429f-b875-ae0dbd7a5baa";
 const REFRESH_MARGIN: Duration = Duration::from_secs(60 * 60);
 const OWNER_FRESH: Duration = Duration::from_secs(15 * 60);
 const WARM_AFTER: Duration = Duration::from_secs(3 * 60);
+const KEEP_WARM_AFTER: Duration = Duration::from_secs(12 * 60);
+/// How often an open launcher calls [`Accounts::keep_session_warm`].
+pub const KEEP_WARM_EVERY: Duration = Duration::from_secs(2 * 60);
 const MAX_SKIN_BYTES: u64 = 256 * 1024;
 const NO_SIGN_IN: &str =
     "This build of the launcher has no Microsoft sign-in, so it cannot start the game.";
@@ -861,16 +864,26 @@ impl Accounts {
     }
 
     pub fn warm_session(&self) {
+        self.check_again_after(WARM_AFTER);
+    }
+
+    /// Like [`Self::warm_session`] for a launcher that stays open: it checks again shortly before Play would have
+    /// to, and not before.
+    pub fn keep_session_warm(&self) {
+        self.check_again_after(KEEP_WARM_AFTER);
+    }
+
+    fn check_again_after(&self, max_age: Duration) {
         // Without an account the saved one is still being read and checked, which this would only do a second time.
         let stale = self
             .with(|inner| {
                 matches!(inner.phase, Phase::SignedIn { .. })
                     && inner.account.is_some()
-                    && inner.verified.is_none_or(|at| at.elapsed() >= WARM_AFTER)
+                    && inner.verified.is_none_or(|at| at.elapsed() >= max_age)
             })
             .unwrap_or(false);
         if stale {
-            let _ = self.verified_session(false, WARM_AFTER);
+            let _ = self.verified_session(false, max_age);
         }
     }
 
@@ -1577,11 +1590,21 @@ mod tests {
         });
         accounts.warm_session();
         assert_eq!(mock.requests.load(Ordering::SeqCst), after_sign_in + 2);
+        accounts.with(|inner| {
+            inner.verified = Instant::now().checked_sub(WARM_AFTER + Duration::from_secs(1));
+        });
+        accounts.keep_session_warm();
+        assert_eq!(mock.requests.load(Ordering::SeqCst), after_sign_in + 2);
+        accounts.with(|inner| {
+            inner.verified = Instant::now().checked_sub(KEEP_WARM_AFTER + Duration::from_secs(1));
+        });
+        accounts.keep_session_warm();
+        assert_eq!(mock.requests.load(Ordering::SeqCst), after_sign_in + 4);
         accounts.with(|inner| (inner.account, inner.verified) = (None, None));
         accounts.warm_session();
         assert_eq!(
             mock.requests.load(Ordering::SeqCst),
-            after_sign_in + 2,
+            after_sign_in + 4,
             "the saved account is still being checked"
         );
     }

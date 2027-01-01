@@ -422,8 +422,13 @@ pub fn kept_offers(folders: &Folders) -> Offers {
 
 /// Asks our server in the background which versions are open. The next snapshot has the answer.
 pub fn refresh_offers(handle: &Handle) {
-    if let Ok(offers) = lock(handle).map(|launcher| launcher.offers.clone()) {
-        std::thread::spawn(move || offers.refresh());
+    if let Ok((offers, own_dir)) =
+        lock(handle).map(|launcher| (launcher.offers.clone(), launcher.minecraft_dir()))
+    {
+        std::thread::spawn(move || {
+            offers.take_game_picture(&download::game_dir(&own_dir, versions::DEFAULT));
+            offers.refresh();
+        });
     }
 }
 
@@ -439,7 +444,12 @@ pub fn start(handle: &Handle, start: process::Start) -> Result<(Snapshot, bool)>
     let (accounts, own_dir, version_id) = lock(handle)?.begin_start()?;
     let checked_version = version_id.clone();
     let (session, files) = {
+        let asked = Instant::now();
         let session = accounts.launch_session();
+        crate::startup::note(&format!(
+            "sign-in for Play took {} ms",
+            asked.elapsed().as_millis()
+        ));
         let files = resolve_game_files(&own_dir, &checked_version);
         (session, files)
     };

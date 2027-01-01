@@ -7,6 +7,7 @@ use crate::{GameSession, HandoffError, MAX_HANDOFF_BYTES, valid_name, valid_uuid
 
 pub const MAX_LISTED_ACCOUNTS: usize = 8;
 pub const LINK_ENV: &str = "MAKO_ACCOUNT_LINK";
+pub const SPAWNED_AT_ENV: &str = "MAKO_SPAWNED_AT";
 pub const READY_LINE: &[u8] = b"mako-account-link/1 ready\n";
 const MAX_MESSAGE_CHARS: usize = 256;
 const MAX_CODE_CHARS: usize = 32;

@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
+use mako_launcher_core::account;
 use mako_launcher_core::download::Progress;
 use mako_launcher_core::process::{self, Session, WindowControl};
 use mako_launcher_core::versions;
@@ -137,6 +138,18 @@ pub fn warm_sign_in() {
     });
 }
 
+fn keep_sign_in_warm(launcher: Handle) {
+    std::thread::spawn(move || {
+        loop {
+            awake::wait(account::KEEP_WARM_EVERY);
+            let accounts = launcher::lock(&launcher).map(|launcher| launcher.accounts());
+            if let Ok(accounts) = accounts {
+                accounts.keep_session_warm();
+            }
+        }
+    });
+}
+
 /// Play was pressed and the files were missing: the game starts when the download finishes.
 #[derive(Default)]
 struct Wish {
@@ -218,6 +231,7 @@ pub fn attach(app: &AppWindow, launcher: Handle) {
     accounts::attach(&controller, app);
     launcher::refresh_offers(&controller.launcher);
     controller.watch();
+    keep_sign_in_warm(controller.launcher.clone());
 }
 
 impl Controller {
@@ -582,6 +596,7 @@ fn apply(app: &AppWindow, model: &Model) {
         .collect();
     state.set_versions(ModelRc::new(VecModel::from(cards)));
     accounts::apply(app, &model.account);
+    crate::startup::page_ready(app);
 }
 
 /// A fixed state for `--screenshot --page play --state <name>`.

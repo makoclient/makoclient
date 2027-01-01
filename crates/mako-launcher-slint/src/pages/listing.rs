@@ -15,6 +15,8 @@ use crate::ui::ListRow;
 /// Icons are drawn 3 rem (48 px) wide; 96 px stays sharp on a 2x screen.
 const ICON_SIDE: u32 = 96;
 const WORKERS: usize = 3;
+/// Decoded icons are about 36 KB each.
+const MAX_ICONS: usize = 256;
 
 type Job = Box<dyn FnOnce() -> Option<String> + Send>;
 type Pixels = SharedPixelBuffer<Rgba8Pixel>;
@@ -32,6 +34,19 @@ impl Entry {
     fn usable(&self, now: Instant) -> bool {
         self.pixels.is_some() || now.duration_since(self.at) < FAILED_RETRY
     }
+}
+
+fn keep(cache: &mut HashMap<String, Entry>, key: String, entry: Entry) {
+    if cache.len() >= MAX_ICONS
+        && !cache.contains_key(&key)
+        && let Some(oldest) = cache
+            .iter()
+            .min_by_key(|(_, entry)| entry.at)
+            .map(|(key, _)| key.clone())
+    {
+        cache.remove(&oldest);
+    }
+    cache.insert(key, entry);
 }
 
 /// Decoded icons by key and the keys being fetched.
@@ -61,7 +76,8 @@ impl Icons {
                     let Ok(Ok((key, job))) = next else { return };
                     let pixels = job().and_then(|uri| decode(&uri));
                     if let Ok(mut cache) = icons.cache.lock() {
-                        cache.insert(
+                        keep(
+                            &mut cache,
                             key.clone(),
                             Entry {
                                 pixels,
@@ -178,6 +194,25 @@ pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_oldest_icon_makes_room_when_the_cache_is_full() {
+        let start = Instant::now();
+        let entry = |age: u64| Entry {
+            pixels: None,
+            at: start + Duration::from_secs(age),
+        };
+        let mut cache = HashMap::new();
+        for at in 0..MAX_ICONS as u64 {
+            keep(&mut cache, at.to_string(), entry(at));
+        }
+        keep(&mut cache, "1".into(), entry(1000));
+        assert_eq!(cache.len(), MAX_ICONS);
+        assert!(cache.contains_key("0"));
+        keep(&mut cache, "new".into(), entry(1001));
+        assert_eq!(cache.len(), MAX_ICONS);
+        assert!(!cache.contains_key("0") && cache.contains_key("new"));
+    }
 
     #[test]
     fn a_failed_icon_is_tried_again_after_a_while() {

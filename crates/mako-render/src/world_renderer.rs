@@ -131,16 +131,19 @@ fn page_buffer(device: &wgpu::Device, vertices: u32) -> wgpu::Buffer {
 }
 
 const CPU_CULL_MAX_CHUNKS_ON_INTEGRATED: u32 = 12;
+const CPU_CULL_MAX_CHUNKS_ON_DISCRETE: u32 = 16;
 
 fn forced_gpu_culling(value: Option<std::ffi::OsString>) -> Option<bool> {
     value.map(|value| value != "0")
 }
 
 fn gpu_culling_for(forced: Option<bool>, integrated: bool, render_distance: Option<u32>) -> bool {
-    forced.unwrap_or_else(|| {
-        !integrated
-            || render_distance.is_none_or(|chunks| chunks > CPU_CULL_MAX_CHUNKS_ON_INTEGRATED)
-    })
+    let cpu_max = if integrated {
+        CPU_CULL_MAX_CHUNKS_ON_INTEGRATED
+    } else {
+        CPU_CULL_MAX_CHUNKS_ON_DISCRETE
+    };
+    forced.unwrap_or_else(|| render_distance.is_none_or(|chunks| chunks > cpu_max))
 }
 
 fn has_small_pages(device_type: wgpu::DeviceType) -> bool {
@@ -1231,8 +1234,8 @@ impl WorldRenderer {
         let can_cull = multi_draw && crate::cull::supported(device.features());
         let gpu_culling = forced_gpu_culling(std::env::var_os("MAKO_GPU_CULL"));
         let integrated = device_type == wgpu::DeviceType::IntegratedGpu;
-        // An integrated GPU gets the culling shaders when a render distance first asks for them.
-        let cull = (can_cull && gpu_culling_for(gpu_culling, integrated, Some(0))).then(|| {
+        // The culling shaders come when a render distance first asks for them.
+        let cull = (can_cull && gpu_culling == Some(true)).then(|| {
             log::info!("chunk sections are culled on the GPU (two-phase depth pyramid)");
             GpuCull::new(device)
         });
@@ -3514,13 +3517,15 @@ mod tests {
     }
 
     #[test]
-    fn integrated_gpus_cull_on_the_cpu_up_to_twelve_chunks_unless_forced() {
-        assert!(!gpu_culling_for(None, true, Some(8)));
-        assert!(!gpu_culling_for(None, true, Some(12)));
-        assert!(gpu_culling_for(None, true, Some(13)));
-        assert!(gpu_culling_for(None, true, None));
-        assert!(gpu_culling_for(None, false, Some(8)));
+    fn short_render_distances_cull_on_the_cpu_unless_forced() {
+        for (integrated, most) in [(true, 12), (false, 16)] {
+            assert!(!gpu_culling_for(None, integrated, Some(8)));
+            assert!(!gpu_culling_for(None, integrated, Some(most)));
+            assert!(gpu_culling_for(None, integrated, Some(most + 1)));
+            assert!(gpu_culling_for(None, integrated, None));
+        }
         assert!(gpu_culling_for(Some(true), true, Some(8)));
+        assert!(gpu_culling_for(Some(true), false, Some(8)));
         assert!(!gpu_culling_for(Some(false), false, Some(32)));
         assert_eq!(forced_gpu_culling(Some("0".into())), Some(false));
         assert_eq!(forced_gpu_culling(Some("1".into())), Some(true));

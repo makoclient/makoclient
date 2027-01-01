@@ -202,7 +202,7 @@ fn grouped(n: u64) -> String {
     out
 }
 
-pub fn count_text(view: &View, installed_view: bool) -> String {
+pub fn count_text(view: &View, installed_view: bool, version: &str) -> String {
     if installed_view {
         return match view.installed.len() {
             0 => String::new(),
@@ -213,7 +213,7 @@ pub fn count_text(view: &View, installed_view: bool) -> String {
         return String::new();
     }
     format!(
-        "{} {} for 1.8.9",
+        "{} {} for {version}",
         grouped(view.total),
         if view.total == 1 { "pack" } else { "packs" }
     )
@@ -316,13 +316,13 @@ mod tests {
 
     #[test]
     fn texts() {
-        assert_eq!(count_text(&view(1, 0), false), "1 pack for 1.8.9");
+        assert_eq!(count_text(&view(1, 0), false, "1.8.9"), "1 pack for 1.8.9");
         assert_eq!(
-            count_text(&view(42_000, 0), false),
+            count_text(&view(42_000, 0), false, "1.8.9"),
             "42,000 packs for 1.8.9"
         );
-        assert_eq!(count_text(&view(0, 0), false), "");
-        assert_eq!(count_text(&view(5, 0), true), "");
+        assert_eq!(count_text(&view(0, 0), false, "1.8.9"), "");
+        assert_eq!(count_text(&view(5, 0), true, "1.8.9"), "");
         assert_eq!(
             empty_note(&view(5, 0), true, ""),
             Some("No packs installed from here yet.")
@@ -354,7 +354,7 @@ mod tests {
         assert_eq!(cards[0].downloads, None);
         assert!(is_installed(&cards[0]));
         assert_eq!(installed_text(&cards[0]), "Installed as Faithful.zip");
-        assert_eq!(count_text(&shown, true), "1 installed");
+        assert_eq!(count_text(&shown, true, "1.8.9"), "1 installed");
         assert_eq!(sort_for(1), "downloads");
         assert_eq!(sort_for(9), "relevance");
         assert_eq!(sort_for(-1), "relevance");

@@ -1,8 +1,8 @@
 name: Linux release
 
+# Builds the old Tauri launcher. Manual only since 0.2.0: release-slint.yml builds the releases, and this one would
+# replace its AppImages with files of the same name.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -10,11 +10,11 @@ on:
         required: false
         default:
       v3:
-        description: Also ship the x86-64-v3 (AVX2) client in the x86_64 AppImage. Releases use the repository variable MAKO_RELEASE_V3 instead.
+        description: Also ship the x86-64-v3 (AVX2) client in the x86_64 AppImage.
         type: boolean
         default: false
       pgo:
-        description: Build the client with profile-guided optimization. Releases use the repository variables MAKO_RELEASE_PGO (x86_64) and MAKO_RELEASE_PGO_ARM64 instead.
+        description: Build the client with profile-guided optimization.
         type: boolean
         default: false
 
@@ -22,7 +22,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: linux-release-${{ inputs.tag || github.event.release.tag_name || github.run_id }}
+  group: linux-release-${{ inputs.tag || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -40,15 +40,15 @@ jobs:
     # founder's PC, so this key can only sign Linux updates.
     environment: linux-release
     env:
-      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      TAG: ${{ inputs.tag }}
       CARGO_INCREMENTAL: '0'
       REPO: ${{ github.repository }}
-      FAST_V3: ${{ matrix.runner == 'ubuntu-22.04' && (github.event_name == 'workflow_dispatch' && format('{0}', inputs.v3) || vars.MAKO_RELEASE_V3) || '' }}
-      FAST_PGO: ${{ github.event_name == 'workflow_dispatch' && format('{0}', inputs.pgo) || (matrix.runner == 'ubuntu-22.04' && vars.MAKO_RELEASE_PGO || matrix.runner == 'ubuntu-22.04-arm' && vars.MAKO_RELEASE_PGO_ARM64) || '' }}
+      FAST_V3: ${{ matrix.runner == 'ubuntu-22.04' && inputs.v3 }}
+      FAST_PGO: ${{ inputs.pgo }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL

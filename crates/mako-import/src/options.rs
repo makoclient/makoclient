@@ -293,6 +293,39 @@ fn resource_packs(value: &str) -> Option<String> {
     serde_json::to_string(&packs).ok()
 }
 
+pub(crate) fn add_enabled_packs(lines: &mut Vec<String>, others: &[Vec<(String, String)>]) {
+    const PREFIX: &str = "resourcePacks:";
+    let names = |json: &str| serde_json::from_str::<Vec<String>>(json).unwrap_or_default();
+    let at = lines.iter().position(|line| line.starts_with(PREFIX));
+    let mut packs = at.map_or_else(Vec::new, |at| names(&lines[at][PREFIX.len()..]));
+    let before = packs.len();
+    for (_, value) in others
+        .iter()
+        .flatten()
+        .filter(|(key, _)| key == "resourcePacks")
+    {
+        for name in resource_packs(value)
+            .map(|json| names(&json))
+            .unwrap_or_default()
+        {
+            if packs.len() < MAX_PACKS && !packs.contains(&name) {
+                packs.push(name);
+            }
+        }
+    }
+    if packs.len() == before {
+        return;
+    }
+    let Ok(json) = serde_json::to_string(&packs) else {
+        return;
+    };
+    let line = format!("{PREFIX}{json}");
+    match at {
+        Some(at) => lines[at] = line,
+        None => lines.push(line),
+    }
+}
+
 fn is_bound(value: &str) -> bool {
     let text = plain(value);
     !text.is_empty() && text != "0" && text != "key.keyboard.unknown"

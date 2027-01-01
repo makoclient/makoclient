@@ -36,7 +36,9 @@ In game, panels sit on a blurred, dimmed world.
 
 ## Screens
 
-### Launcher (Tauri)
+### Launcher
+
+Since 0.2.0 the launcher is the Slint one ([plan](plans/2026-12-08-slint-launcher.md), look in [launcher.md](launcher.md)). This section describes the Tauri launcher it started from.
 
 **Current layout (2026-11-21), replaces the top bar, banner and Play block described below:** a top bar with the shark mark and "MAKO" on the left, the tabs Play, Mods, Servers and Settings in one segmented control in the middle (active tab filled), and the build badge, account and window controls on the right. Play is a rounded hero card with the pixel-art ocean: the version title ("Minecraft 1.8.9"), its summary and a Mako-blue PLAY split button (arrow on the right opens the version list) on the left, with a quiet Singleplayer pill beside it. Below the card two panels: "Your servers" (saved servers with live player counts) and "What's new" (three cards with our art on top, tag and title below). An icon rail and a bottom dock were tried the same day and rejected.
 

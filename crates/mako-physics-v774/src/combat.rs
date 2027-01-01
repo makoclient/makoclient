@@ -398,24 +398,33 @@ where
         eye[2] + look[2] * reach,
     ];
     let targets = targets.into_iter();
-    let around = targets
-        .clone()
-        .filter(|target| target.bounds.contains_point(eye[0], eye[1], eye[2]))
-        .max_by_key(|target| target.order);
-    let mut best: Option<(PickTarget, f64)> = None;
-    for target in targets {
-        if around.is_some_and(|around| target.order <= around.order) {
-            continue;
-        }
+    let nearest = |best: &mut Option<(PickTarget, f64)>, target: PickTarget| {
         let Some(t) = target.bounds.clip(eye, end) else {
-            continue;
+            return;
         };
         let distance_sq = (t * reach) * (t * reach);
         let nearer = best.is_none_or(|(hit, nearest)| {
             distance_sq < nearest || distance_sq == nearest && target.order < hit.order
         });
         if nearer {
-            best = Some((target, distance_sq));
+            *best = Some((target, distance_sq));
+        }
+    };
+    let mut around: Option<PickTarget> = None;
+    let mut best: Option<(PickTarget, f64)> = None;
+    for target in targets.clone() {
+        if target.bounds.contains_point(eye[0], eye[1], eye[2])
+            && around.is_none_or(|around| target.order >= around.order)
+        {
+            around = Some(target);
+        }
+        nearest(&mut best, target);
+    }
+    // Seldom is the eye in a box, and only then do the others have to be looked at again.
+    if let Some(around) = around {
+        best = None;
+        for target in targets.filter(|target| target.order > around.order) {
+            nearest(&mut best, target);
         }
     }
     let (target, distance_sq) = best.or(around.map(|around| (around, 0.0)))?;
@@ -724,6 +733,26 @@ mod tests {
     fn an_eye_inside_the_box_hits_at_distance_zero() {
         let hit = pick_entity(EYE, NORTH_TO_SOUTH, 3.0, None, [target(3, 0.5)]).unwrap();
         assert_eq!((hit.id, hit.distance_sq), (3, 0.0));
+    }
+
+    #[test]
+    fn whoever_comes_after_the_box_around_the_eye_is_hit_instead() {
+        let ordered = |id, z, order| PickTarget {
+            order: (order, 0, 0),
+            ..target(id, z)
+        };
+        let pick = |targets: &[PickTarget]| {
+            let hit = pick_entity(EYE, NORTH_TO_SOUTH, 3.0, None, targets.iter().copied());
+            hit.map(|hit| hit.id)
+        };
+        let around = ordered(1, 0.5, 5);
+        assert_eq!(pick(&[around, ordered(2, 2.0, 4)]), Some(1));
+        assert_eq!(pick(&[ordered(2, 2.0, 6), around]), Some(2));
+        assert_eq!(
+            pick(&[ordered(2, 1.5, 4), ordered(3, 2.5, 6), around]),
+            Some(3)
+        );
+        assert_eq!(pick(&[around, ordered(4, 0.5, 7)]), Some(4));
     }
 
     fn base_input(weapon: WeaponKind) -> AttackInput {

@@ -86,6 +86,7 @@ jobs:
       - run: node --test tools/site-worker/stats-card.test.mjs
       - run: node --test tools/site-worker/downloads.test.mjs
       - run: python3 tools/test-package-launcher-slint.py
+      - run: python3 tools/test-publish-updates.py
       - run: cargo clippy --workspace --all-targets
       # The shot harness only builds with `dev`; without this a broken harness passes CI.
       - run: cargo clippy -p mako-client-v774 --features dev --all-targets

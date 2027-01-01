@@ -14,6 +14,9 @@ const MAX_ITEM_LEN: usize = 64;
 const MAX_OWNED: usize = 4096;
 const MAX_WANTS: usize = 32;
 const HD_SLOTS: usize = mako_render::HD_CAPES as usize;
+const HD_PREWARM: usize = 3;
+const HD_DECODED: usize = 2;
+const FACE_SLOTS: usize = mako_render::CAPE_FACES as usize;
 const BUILTIN_FRAME: Duration = Duration::from_millis(125);
 const PROFILE_LABEL: &str = "Profile cape";
 const PROFILE_HINT: &str = "Use the cape from your Minecraft profile";
@@ -540,6 +543,13 @@ impl CapeChoice {
         self.art()?.hd.clone()
     }
 
+    pub fn has_hd(self) -> bool {
+        read()
+            .entry(self)
+            .and_then(|entry| entry.art.as_ref())
+            .is_some_and(|art| art.hd.is_some())
+    }
+
     pub fn texture(self) -> Option<(Arc<str>, Arc<[u8]>)> {
         let art = self.art()?;
         Some((art.key.clone(), art.png.clone()))
@@ -706,27 +716,158 @@ impl HdSlots {
     }
 }
 
-pub fn hd_face(choice: CapeChoice) -> Option<u16> {
-    hd_slots().want(choice, false)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Hd {
+    None,
+    Ready(u16),
+    Pending,
 }
 
-pub fn hd_slot(choice: CapeChoice) -> Option<u16> {
-    hd_worn(choice).map(mako_render::hd_cape_slot)
+pub fn hd_face(choice: CapeChoice) -> Hd {
+    if !choice.has_hd() {
+        return Hd::None;
+    }
+    faces().want(choice).map_or(Hd::Pending, Hd::Ready)
 }
 
-/// Asks for a cape that somebody in view wears. Gives the index of the renderer's HD cape that has it.
-pub fn hd_worn(choice: CapeChoice) -> Option<u16> {
-    hd_slots().want(choice, true)
+pub fn hd_worn(choice: CapeChoice) -> Hd {
+    if !choice.has_hd() {
+        return Hd::None;
+    }
+    hd_slots().want(choice, true).map_or(Hd::Pending, Hd::Ready)
+}
+
+struct Faces {
+    slots: [Option<CapeChoice>; FACE_SLOTS],
+    used: [u64; FACE_SLOTS],
+    wants: Vec<CapeChoice>,
+    frame: u64,
+    generation: u64,
+}
+
+static FACES: Mutex<Faces> = Mutex::new(Faces::new());
+
+fn faces() -> MutexGuard<'static, Faces> {
+    FACES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Faces {
+    const fn new() -> Self {
+        Self {
+            slots: [None; FACE_SLOTS],
+            used: [0; FACE_SLOTS],
+            wants: Vec::new(),
+            frame: 1,
+            generation: u64::MAX,
+        }
+    }
+
+    fn want(&mut self, choice: CapeChoice) -> Option<u16> {
+        match self.slots.iter().position(|&slot| slot == Some(choice)) {
+            Some(at) => {
+                self.used[at] = self.frame;
+                u16::try_from(at).ok()
+            }
+            None => {
+                if self.wants.len() < FACE_SLOTS && !self.wants.contains(&choice) {
+                    self.wants.push(choice);
+                }
+                None
+            }
+        }
+    }
+
+    fn assign(&mut self, mut upload: impl FnMut(u16, CapeChoice) -> bool) {
+        for choice in std::mem::take(&mut self.wants) {
+            let free = (0..FACE_SLOTS)
+                .filter(|&at| self.used[at] != self.frame)
+                .min_by_key(|&at| (self.slots[at].is_some(), self.used[at]));
+            let Some(at) = free else {
+                break;
+            };
+            if u16::try_from(at).is_ok_and(|slot| upload(slot, choice)) {
+                self.slots[at] = Some(choice);
+                self.used[at] = self.frame;
+            }
+        }
+        self.frame += 1;
+    }
+
+    fn clear(&mut self) {
+        self.slots = [None; FACE_SLOTS];
+        self.used = [0; FACE_SLOTS];
+    }
+}
+
+struct DecodedFace {
+    choice: CapeChoice,
+    frames: Arc<[u8]>,
+    face: Option<Vec<u8>>,
+}
+
+struct FaceDecoder {
+    ready: Vec<DecodedFace>,
+    busy: bool,
+}
+
+static FACE_DECODER: Mutex<FaceDecoder> = Mutex::new(FaceDecoder {
+    ready: Vec::new(),
+    busy: false,
+});
+
+fn face_decoder() -> MutexGuard<'static, FaceDecoder> {
+    FACE_DECODER.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn decode_face(choice: CapeChoice, frames: &[u8]) -> Option<Vec<u8>> {
+    let (width, height) = mako_render::HD_CAPE_FRONT;
+    mako_assets::decode_png_corner(frames, width, height)
+        .inspect_err(|error| log::warn!("cannot read the HD cape {}: {error}", choice.label()))
+        .ok()
+        .map(|image| image.rgba)
+}
+
+fn take_face(choice: CapeChoice) -> Option<Vec<u8>> {
+    let frames = choice.hd()?.frames;
+    let mut decoder = face_decoder();
+    decoder
+        .ready
+        .retain(|ready| ready.choice != choice || ready.frames == frames);
+    if let Some(at) = decoder.ready.iter().position(|r| r.choice == choice) {
+        decoder.ready[at].face.as_ref()?;
+        return decoder.ready.swap_remove(at).face;
+    }
+    if !decoder.busy {
+        let spawned = std::thread::Builder::new()
+            .name("mako-cape-face".into())
+            .spawn(move || {
+                let face = decode_face(choice, &frames);
+                let mut decoder = face_decoder();
+                decoder.busy = false;
+                decoder.ready.push(DecodedFace {
+                    choice,
+                    frames,
+                    face,
+                });
+            });
+        match spawned {
+            Ok(_) => decoder.busy = true,
+            Err(error) => log::warn!("cannot decode an HD cape: {error}"),
+        }
+    }
+    None
 }
 
 struct HdImages {
-    base: mako_assets::Image,
+    cape: mako_assets::Image,
     frames: mako_assets::Image,
     frame: std::time::Duration,
 }
 
-/// The listed HD capes, decoded ahead of [`install_hd`].
-pub struct DecodedHd(Vec<(CapeChoice, HdSource, HdImages)>);
+pub struct DecodedHd {
+    worn: Vec<(CapeChoice, HdSource, HdImages)>,
+    faces: Vec<DecodedFace>,
+}
 
 type HdSource = (Arc<[u8]>, Arc<[u8]>);
 
@@ -768,7 +909,7 @@ fn hd_ready(choice: CapeChoice) -> bool {
         ready.idle = 0;
         return true;
     }
-    if !decoder.busy && decoder.ready.len() < HD_SLOTS {
+    if !decoder.busy && decoder.ready.len() < HD_DECODED {
         let spawned = std::thread::Builder::new()
             .name("mako-cape-decode".into())
             .spawn(move || {
@@ -802,20 +943,29 @@ fn hd_source(choice: CapeChoice) -> Option<HdSource> {
 
 pub fn decode_hd() -> DecodedHd {
     let capes = CapeChoice::listed();
-    DecodedHd(
-        capes
-            .iter()
-            .filter_map(|&choice| Some((choice, hd_source(choice)?)))
-            .take(HD_SLOTS)
-            .filter_map(|(choice, source)| Some((choice, source, hd_images(choice)?)))
-            .collect(),
-    )
+    let worn = capes
+        .iter()
+        .filter_map(|&choice| Some((choice, hd_source(choice)?)))
+        .take(HD_PREWARM)
+        .filter_map(|(choice, source)| Some((choice, source, hd_images(choice)?)))
+        .collect();
+    let faces = capes
+        .iter()
+        .filter_map(|&choice| Some((choice, choice.hd()?.frames)))
+        .take(FACE_SLOTS)
+        .map(|(choice, frames)| DecodedFace {
+            face: decode_face(choice, &frames),
+            choice,
+            frames,
+        })
+        .collect();
+    DecodedHd { worn, faces }
 }
 
 /// Capes whose art changed since [`decode_hd`] are left to [`pump_hd`].
 pub fn install_hd(renderer: &mut mako_render::Renderer, decoded: DecodedHd) {
     let current: Vec<_> = decoded
-        .0
+        .worn
         .into_iter()
         .filter(|(choice, source, _)| hd_source(*choice).as_ref() == Some(source))
         .map(|(choice, _, images)| (choice, images))
@@ -832,22 +982,34 @@ pub fn install_hd(renderer: &mut mako_render::Renderer, decoded: DecodedHd) {
             });
         }
     }
-    pump(&mut hd, renderer, HD_SLOTS);
+    let mut stills = faces();
+    for decoded in decoded.faces {
+        stills.want(decoded.choice);
+        face_decoder().ready.push(decoded);
+    }
+    pump(&mut hd, &mut stills, renderer, HD_PREWARM);
 }
 
 pub fn pump_hd(renderer: &mut mako_render::Renderer) {
-    pump(&mut hd_slots(), renderer, 1);
+    pump(&mut hd_slots(), &mut faces(), renderer, 1);
 }
 
-fn pump(hd: &mut HdSlots, renderer: &mut mako_render::Renderer, budget: usize) {
+fn pump(hd: &mut HdSlots, stills: &mut Faces, renderer: &mut mako_render::Renderer, budget: usize) {
     let generation = GENERATION.load(Ordering::Relaxed);
     if hd.generation != generation {
         hd.generation = generation;
         hd.revoke_all();
     }
+    if stills.generation != generation {
+        stills.generation = generation;
+        stills.clear();
+    }
+    stills.assign(|slot, choice| {
+        take_face(choice).is_some_and(|face| renderer.set_cape_face(slot, &face))
+    });
     hd.assign(budget, hd_ready, |index, choice| {
         take_decoded(choice)
-            .is_some_and(|hd| renderer.set_hd_cape(index, &hd.base, hd.frames, hd.frame))
+            .is_some_and(|hd| renderer.set_hd_cape(index, &hd.cape, hd.frames, hd.frame))
     });
     decoder().ready.retain_mut(|ready| {
         ready.idle += 1;
@@ -860,55 +1022,15 @@ fn hd_images(choice: CapeChoice) -> Option<HdImages> {
     let images = mako_assets::decode_png(&hd.frames)
         .and_then(|frames| Ok((frames, mako_assets::player_cape(&png)?)));
     match images {
-        Ok((frames, small)) => {
-            let base = hd_base(&small, &frames);
-            Some(HdImages {
-                base,
-                frames,
-                frame: hd.frame,
-            })
-        }
+        Ok((frames, cape)) => Some(HdImages {
+            cape,
+            frames,
+            frame: hd.frame,
+        }),
         Err(error) => {
             log::warn!("cannot read the HD cape {}: {error}", choice.label());
             None
         }
-    }
-}
-
-fn hd_base(small: &mako_assets::Image, frames: &mako_assets::Image) -> mako_assets::Image {
-    let scale = mako_render::HD_CAPE_SCALE as usize;
-    let (width, height) = (
-        mako_render::HD_CAPE_WIDTH as usize,
-        mako_render::HD_CAPE_HEIGHT as usize,
-    );
-    let (front_w, front_h) = mako_render::HD_CAPE_FRONT;
-    let (front_w, front_h) = (front_w as usize, front_h as usize);
-    let framed = frames.width as usize >= front_w && frames.height as usize >= front_h;
-    let mut rgba = vec![0u8; width * height * 4];
-    for (i, target) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
-        let (x, y) = (i % width, i / width);
-        let in_front = framed
-            && (scale..scale + front_w).contains(&x)
-            && (scale..scale + front_h).contains(&y);
-        let (source, at) = if in_front {
-            (
-                &frames.rgba,
-                ((y - scale) * frames.width as usize + x - scale) * 4,
-            )
-        } else {
-            (
-                &small.rgba,
-                ((y / scale) * small.width as usize + x / scale) * 4,
-            )
-        };
-        if let Some(texel) = source.get(at..at + 4) {
-            target.copy_from_slice(texel);
-        }
-    }
-    mako_assets::Image {
-        width: width as u32,
-        height: height as u32,
-        rgba,
     }
 }
 
@@ -1120,35 +1242,64 @@ mod tests {
     }
 
     #[test]
-    fn the_hd_base_keeps_the_small_cape_and_puts_the_first_frame_on_the_front() {
-        let (front_w, front_h) = mako_render::HD_CAPE_FRONT;
-        let scale = mako_render::HD_CAPE_SCALE;
-        let small = mako_assets::Image {
-            width: 64,
-            height: 32,
-            rgba: [10, 20, 30, 255].repeat(64 * 32),
-        };
-        let frames = mako_assets::Image {
-            width: front_w,
-            height: front_h,
-            rgba: [200, 100, 50, 255].repeat((front_w * front_h) as usize),
-        };
-        let base = hd_base(&small, &frames);
-        assert_eq!(
-            (base.width, base.height),
-            (mako_render::HD_CAPE_WIDTH, mako_render::HD_CAPE_HEIGHT)
-        );
-        let at = |x: u32, y: u32| {
-            let i = ((y * base.width + x) * 4) as usize;
-            &base.rgba[i..i + 4]
-        };
-        assert_eq!(at(0, 0), [10, 20, 30, 255]);
-        assert_eq!(at(scale, scale), [200, 100, 50, 255]);
-        assert_eq!(
-            at(scale + front_w - 1, scale + front_h - 1),
-            [200, 100, 50, 255]
-        );
-        assert_eq!(at(scale + front_w, scale), [10, 20, 30, 255]);
+    fn the_still_face_of_an_hd_cape_is_the_first_frame_of_its_grid() {
+        let (w, h) = mako_render::HD_CAPE_FRONT;
+        for choice in [CapeChoice::MAKO_BETA, CapeChoice(2)] {
+            let frames = choice.hd().unwrap().frames;
+            let whole = mako_assets::decode_png(&frames).unwrap();
+            let first: Vec<u8> = whole
+                .rgba
+                .chunks_exact(whole.width as usize * 4)
+                .take(h as usize)
+                .flat_map(|row| &row[..w as usize * 4])
+                .copied()
+                .collect();
+            assert_eq!(decode_face(choice, &frames), Some(first));
+        }
+        assert_eq!(decode_face(CapeChoice::MAKO_BETA, b"not a picture"), None);
+    }
+
+    #[test]
+    fn a_cape_with_hd_art_never_asks_for_its_small_picture() {
+        assert_ne!(hd_face(CapeChoice::MAKO_BETA), Hd::None);
+        assert_ne!(hd_worn(CapeChoice::MAKO_BETA), Hd::None);
+        let plain = CapeChoice::from_item("ember_crown").unwrap();
+        assert_eq!((hd_face(plain), hd_worn(plain)), (Hd::None, Hd::None));
+        assert_eq!(hd_face(CapeChoice::NONE), Hd::None);
+    }
+
+    #[test]
+    fn every_listed_cape_gets_a_still_face() {
+        let mut faces = Faces::new();
+        let all = capes(mako_render::CAPE_FACES);
+        for &choice in &all {
+            assert_eq!(faces.want(choice), None);
+        }
+        faces.assign(|_, _| true);
+        let slots: std::collections::HashSet<_> = all
+            .iter()
+            .map(|&choice| faces.want(choice).unwrap())
+            .collect();
+        assert_eq!(slots.len(), all.len());
+    }
+
+    #[test]
+    fn a_still_face_on_screen_keeps_its_place() {
+        let mut faces = Faces::new();
+        let all = capes(mako_render::CAPE_FACES + 1);
+        let (&extra, first) = all.split_last().unwrap();
+        for &choice in first {
+            faces.want(choice);
+        }
+        faces.assign(|_, _| true);
+        for &choice in first {
+            faces.want(choice);
+        }
+        faces.want(extra);
+        faces.assign(|_, _| panic!("a shown face is replaced"));
+        faces.want(extra);
+        faces.assign(|_, _| true);
+        assert!(faces.want(extra).is_some());
     }
 
     #[test]
@@ -1293,25 +1444,26 @@ mod tests {
     fn hd_slots_go_to_the_capes_on_screen() {
         let mut hd = HdSlots::new();
         let mut uploads = Vec::new();
-        let all = capes(5);
+        let all = capes(mako_render::HD_CAPES + 2);
+        let last = all[all.len() - 1];
         for _ in 0..HD_SLOTS {
             frame(&mut hd, &[], &all, &mut uploads);
         }
-        assert_eq!(uploads, [1, 2, 3]);
-        assert!(hd.want(all[3], false).is_none());
+        assert_eq!(uploads.len(), HD_SLOTS);
+        assert!(hd.want(last, false).is_none());
 
-        frame(&mut hd, &[all[4]], &all, &mut uploads);
-        assert_eq!(uploads.len(), 3);
+        frame(&mut hd, &[last], &all, &mut uploads);
+        assert_eq!(uploads.len(), HD_SLOTS);
         assert_eq!(hd.revoked.iter().filter(|&&r| r).count(), 1);
         assert_eq!(hd.slot_of(all[0]), None);
 
-        frame(&mut hd, &[all[4]], &all, &mut uploads);
-        assert_eq!(uploads.last(), Some(&5));
-        assert!(hd.want(all[4], true).is_some());
+        frame(&mut hd, &[last], &all, &mut uploads);
+        assert_eq!(uploads.last(), Some(&last.0));
+        assert!(hd.want(last, true).is_some());
 
         uploads.clear();
         for _ in 0..4 {
-            frame(&mut hd, &[all[4]], &all, &mut uploads);
+            frame(&mut hd, &[last], &all, &mut uploads);
         }
         assert!(uploads.is_empty());
     }
@@ -1320,15 +1472,16 @@ mod tests {
     fn hd_slots_never_steal_from_capes_drawn_in_the_world() {
         let mut hd = HdSlots::new();
         let mut uploads = Vec::new();
-        let all = capes(4);
-        for _ in 0..4 {
+        let all = capes(mako_render::HD_CAPES + 1);
+        for _ in 0..=HD_SLOTS {
             frame(&mut hd, &all, &[], &mut uploads);
         }
-        assert_eq!(uploads, [1, 2, 3]);
+        assert_eq!(uploads.len(), HD_SLOTS);
         assert!(!hd.revoked.contains(&true));
-        frame(&mut hd, &all[3..], &[], &mut uploads);
-        assert_eq!(uploads.last(), Some(&4));
-        assert!(hd.want(all[3], true).is_some());
+        let last = &all[HD_SLOTS..];
+        frame(&mut hd, last, &[], &mut uploads);
+        assert_eq!(uploads.last(), Some(&last[0].0));
+        assert!(hd.want(last[0], true).is_some());
     }
 
     #[test]

@@ -5,8 +5,9 @@ use serde_json::{Map, Value};
 use crate::hud::Screen;
 use crate::mods::{Column, RawMod, map_mods};
 use crate::options::{self, KeyMode};
+use crate::packs::{self, Reads};
 use crate::reader::{Scan, read_text, valid_name};
-use crate::report::{ImportReport, Install, Reason, Unmapped, enable_all, note};
+use crate::report::{Client, ImportReport, Install, Reason, Unmapped, enable_all, note};
 use crate::servers;
 
 const DEFAULT_PROFILE: &str = "default";
@@ -27,7 +28,8 @@ pub(crate) fn import(install: &Install, report: &mut ImportReport) {
         scan.unmapped.extend(unmapped);
     }
 
-    let keys_allowed = install.minecraft_version.as_deref() == Some(LEGACY_VERSION);
+    let keys_allowed = install.client == Client::Feather
+        || install.minecraft_version.as_deref() == Some(LEGACY_VERSION);
     let newest = OPTION_FILES
         .iter()
         .filter_map(|name| {
@@ -52,6 +54,20 @@ pub(crate) fn import(install: &Install, report: &mut ImportReport) {
         scan.unmapped.extend(mapped.unmapped);
     }
     report.servers = servers::read_first(&mut scan, &[(game, "servers.dat")]);
+    let reads = match install.client {
+        Client::Feather => Reads::Both,
+        _ => Reads::of_version(install.minecraft_version.as_deref()),
+    };
+    packs::scan(game, reads, &mut report.packs, &mut scan.unmapped);
+    let mut others = Vec::new();
+    for (dir, reads) in &install.other_games {
+        packs::scan(dir, *reads, &mut report.packs, &mut scan.unmapped);
+        let path = dir.join("options.txt");
+        if let Some(text) = scan.text(&path, "options.txt") {
+            others.push(options::parse_pairs(&text));
+        }
+    }
+    options::add_enabled_packs(&mut report.option_lines, &others);
     report.unmapped.extend(scan.unmapped);
 }
 

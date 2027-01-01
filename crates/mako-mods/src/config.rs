@@ -149,6 +149,7 @@ pub struct ModConfig {
     /// The title screen and menus show the theme chosen in the launcher (its picture, figure, logo and colours)
     /// instead of `menu_theme`. On by default; picking a built-in theme in the game turns it off.
     pub launcher_theme: bool,
+    pub copy_screenshots: bool,
     /// A `.makotheme` from the game's themes folder applied in the game, whose pictures and colours the title
     /// screen and menus show (before the launcher's theme). A plain file name.
     theme_file: Option<String>,
@@ -319,6 +320,7 @@ impl Default for ModConfig {
             wallpaper: Wallpaper::default(),
             accent: DEFAULT_ACCENT,
             launcher_theme: true,
+            copy_screenshots: false,
             theme_file: None,
             shader_pack: None,
             kill_sound_file: None,
@@ -585,6 +587,9 @@ impl ModConfig {
         if let Some(on) = root.get("launcher_theme").and_then(Value::as_bool) {
             config.launcher_theme = on;
         }
+        if let Some(on) = root.get("copy_screenshots").and_then(Value::as_bool) {
+            config.copy_screenshots = on;
+        }
         config.set_theme_file(root.get("theme_file").and_then(Value::as_str));
         config.set_shader_pack(root.get("shader_pack").and_then(Value::as_str));
         config.set_kill_sound_file(root.get("kill_sound_file").and_then(Value::as_str));
@@ -714,6 +719,10 @@ impl ModConfig {
         root.insert("button_style".into(), Value::from(self.button_style.name()));
         root.insert("wallpaper".into(), Value::from(self.wallpaper.key()));
         root.insert("launcher_theme".into(), Value::from(self.launcher_theme));
+        root.insert(
+            "copy_screenshots".into(),
+            Value::from(self.copy_screenshots),
+        );
         if let Some(file) = &self.theme_file {
             root.insert("theme_file".into(), Value::from(file.as_str()));
         }
@@ -1345,6 +1354,23 @@ mod tests {
         config.set_shader_pack(Some("good"));
         config.reset(crate::SHADERS);
         assert_eq!(config.shader_pack(), None);
+    }
+
+    #[test]
+    fn copy_screenshots_is_off_by_default_and_saved() {
+        assert!(!ModConfig::default().copy_screenshots);
+        let on = ModConfig::from_json("{\"copy_screenshots\": true}").unwrap();
+        assert!(on.copy_screenshots);
+        assert!(
+            ModConfig::from_json(&on.to_json())
+                .unwrap()
+                .copy_screenshots
+        );
+        assert!(
+            !ModConfig::from_json("{\"copy_screenshots\": 1}")
+                .unwrap()
+                .copy_screenshots
+        );
     }
 
     #[test]

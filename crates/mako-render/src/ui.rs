@@ -79,7 +79,20 @@ const ICON_COLS: u32 = 8;
 const ICON_ROWS: u32 = 14;
 pub const ICON_SLOTS: u16 = (ICON_COLS * ICON_ROWS) as u16;
 const CAPE_FACE: (u32, u32) = crate::entities::HD_CAPE_FRONT;
-const CAPE_SLOTS: u32 = crate::entities::HD_CAPES as u32;
+pub const CAPE_FACES: u16 = 48;
+const CAPE_COLUMNS: u32 = 8;
+const CAPE_SHEET: (u32, u32) = (
+    CAPE_FACE.0 * CAPE_COLUMNS,
+    CAPE_FACE.1 * (CAPE_FACES as u32).div_ceil(CAPE_COLUMNS),
+);
+
+fn cape_origin(slot: u16) -> (u32, u32) {
+    let slot = u32::from(slot);
+    (
+        slot % CAPE_COLUMNS * CAPE_FACE.0,
+        slot / CAPE_COLUMNS * CAPE_FACE.1,
+    )
+}
 const GLINT_SIZE: u32 = mako_assets::GLINT_SIZE;
 const ICON_SHEET: (u32, u32) = (ICON_COLS * ICON_CELL, ICON_ROWS * ICON_CELL);
 const GLYPH_PADDING: u32 = 1;
@@ -832,16 +845,17 @@ impl Ui {
     }
 
     pub fn cape_face(&mut self, x: f32, y: f32, w: f32, h: f32, slot: u16, tint: Color) {
-        if w <= 0.0 || h <= 0.0 || tint[3] <= 0.0 || u32::from(slot) >= CAPE_SLOTS {
+        if w <= 0.0 || h <= 0.0 || tint[3] <= 0.0 || slot >= CAPE_FACES {
             return;
         }
         let (face_w, face_h) = (CAPE_FACE.0 as f32, CAPE_FACE.1 as f32);
-        let sheet_h = face_h * CAPE_SLOTS as f32;
-        let top = f32::from(slot) * face_h;
+        let (sheet_w, sheet_h) = (CAPE_SHEET.0 as f32, CAPE_SHEET.1 as f32);
+        let (left, top) = cape_origin(slot);
+        let (left, top) = (left as f32, top as f32);
         let part = [
-            0.5 / face_w,
+            (left + 0.5) / sheet_w,
             (top + 0.5) / sheet_h,
-            1.0 - 0.5 / face_w,
+            (left + face_w - 0.5) / sheet_w,
             (top + face_h - 0.5) / sheet_h,
         ];
         self.picture(quad::CAPE, (x, y, w, h), part, tint, 0.0);
@@ -1511,11 +1525,7 @@ impl UiRenderer {
         let empty = Self::pixel_texture(device, queue, [0, 0, 0, 0]);
         let theme = empty.clone();
         let icons = LazyTexture::new(device, "ui server icons", ICON_SHEET);
-        let capes = LazyTexture::new(
-            device,
-            "ui cape faces",
-            (CAPE_FACE.0, CAPE_FACE.1 * CAPE_SLOTS),
-        );
+        let capes = LazyTexture::new(device, "ui cape faces", CAPE_SHEET);
         let colored = LazyTexture::new(device, "ui coloured glyphs", (COLOR_SIZE, COLOR_SIZE));
         let glint = device.create_texture_with_data(
             queue,
@@ -1994,12 +2004,15 @@ impl UiRenderer {
     }
 
     pub fn set_cape_face(&self, queue: &GatedQueue, slot: u16, rgba: &[u8]) -> bool {
-        if u32::from(slot) >= CAPE_SLOTS || rgba.len() != (CAPE_FACE.0 * CAPE_FACE.1 * 4) as usize {
+        if slot >= CAPE_FACES || rgba.len() != (CAPE_FACE.0 * CAPE_FACE.1 * 4) as usize {
             return false;
         }
         self.capes.write(
             queue,
-            [0, u32::from(slot) * CAPE_FACE.1, CAPE_FACE.0, CAPE_FACE.1],
+            {
+                let (left, top) = cape_origin(slot);
+                [left, top, CAPE_FACE.0, CAPE_FACE.1]
+            },
             rgba,
         );
         true

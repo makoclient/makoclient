@@ -5,12 +5,12 @@ use std::ops::Range;
 use std::sync::LazyLock;
 
 use bytemuck::{Pod, Zeroable};
-use glam::Vec3;
+use glam::{Vec3, Vec4};
 
 use crate::entities::GLOW_FLOOR;
 use crate::player_model::{FACE_POINTS, entity_lights};
 
-use super::entities::{EntityVertex, SHEET_HEIGHT, SHEET_SIZE, behind, gui_shade, lamps, winding};
+use super::entities::{EntityVertex, SHEET_HEIGHT, SHEET_SIZE, behind, gui_shade, lamps};
 use super::mob_models::MobQuad;
 
 /// A box the vertex shader `vs_box` turns into the 24 vertices of its faces.
@@ -140,19 +140,19 @@ fn cut(quad: &MobQuad, cell: Cell) -> Option<[u16; 4]> {
     }
     let [x, y] = cell.origin;
     let [width, height] = cell.size;
-    let places = [
-        x + left * width,
-        y + top * height,
-        x + right * width,
-        y + bottom * height,
-    ]
-    .map(|texel| texel * TEXEL_PARTS);
-    let parts = places.map(|place| (place + 0.5) as u16);
-    parts
-        .iter()
-        .zip(places)
-        .all(|(&part, place)| (f32::from(part) - place).abs() < PART_TOLERANCE)
+    let sides = Vec4::new(left, top, right, bottom) * Vec4::new(width, height, width, height);
+    let places = (Vec4::new(x, y, x, y) + sides) * TEXEL_PARTS;
+    let parts = places.to_array().map(|place| (place + 0.5) as u16);
+    (Vec4::from_array(parts.map(f32::from)) - places)
+        .abs()
+        .cmplt(Vec4::splat(PART_TOLERANCE))
+        .all()
         .then_some(parts)
+}
+
+fn inside_out(quad: &MobQuad) -> bool {
+    let [a, b, c, _] = quad.corners;
+    (c - a).cross(b - a).dot(quad.normal) < 0.0
 }
 
 fn shades(quads: &[MobQuad; FACES], shading: Shading) -> [f32; FACES] {
@@ -195,7 +195,7 @@ impl BoxRecord {
         hurt: [u8; 4],
     ) -> Option<Self> {
         let corners = box_corners(quads)?.map(|corner| corner.to_array());
-        if quads.iter().step_by(2).any(|quad| winding(quad) < 0.0) {
+        if quads.iter().step_by(2).any(inside_out) {
             return None;
         }
         let mut cuts = [[0; 4]; FACES];
@@ -485,6 +485,7 @@ mod tests {
 
     use super::*;
     use crate::mob_parts::c;
+    use crate::v774::entities::winding;
     use crate::v774::mob_models::push_cube;
 
     const CELL: Cell = Cell {
@@ -593,6 +594,33 @@ mod tests {
             quads = rest;
         }
         assert!(quads.is_empty());
+    }
+
+    #[test]
+    fn inside_out_agrees_with_the_winding() {
+        let mirrored = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+        for turn in 0..64 {
+            let angle = turn as f32 * 0.37;
+            let m = Mat4::from_translation(Vec3::new(31.5, -64.0, angle))
+                * Mat4::from_rotation_y(angle)
+                * Mat4::from_rotation_z(angle * 3.0);
+            for m in [m, m * mirrored] {
+                for size in [
+                    [4.0, 6.0, 2.0],
+                    [0.0, 6.0, 2.0],
+                    [4.0, 0.0, 2.0],
+                    [4.0, 6.0, 0.0],
+                ] {
+                    let mut quads = Vec::new();
+                    let cube = c([4.0, 8.0], [-1.0, 2.0, -3.0], size);
+                    let uv = [1.0 / 64.0, 1.0 / 32.0];
+                    push_cube(&mut quads, m, &cube, uv, "part", false, false);
+                    for quad in &quads {
+                        assert_eq!(inside_out(quad), winding(quad) < 0.0, "{size:?} {turn}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -1958,6 +1958,8 @@ pub struct Motions {
     scale: Option<i32>,
     /// The world's game time, with the part of the running tick.
     game_time: f64,
+    /// The entities tracked last ([`EntityStore::crowd`]).
+    crowd: u64,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1976,6 +1978,7 @@ impl Motions {
         self.flights.clear();
         self.moods.clear();
         self.accumulator = 0.0;
+        self.crowd = 0;
     }
 
     /// The items that are stabbed with, and for how many ticks.
@@ -2016,6 +2019,9 @@ impl Motions {
 
     /// Like `track`, with each entity's rules (`motion_rules` by type name).
     pub fn track_rules(&mut self, entities: &EntityStore, rules: impl Fn(&Entity) -> MotionRules) {
+        if std::mem::replace(&mut self.crowd, entities.crowd()) == entities.crowd() {
+            return;
+        }
         self.motions.retain(|id, _| entities.get(*id).is_some());
         self.flights.retain(|id, _| entities.get(*id).is_some());
         self.moods.retain(|id, _| entities.get(*id).is_some());
@@ -2534,6 +2540,41 @@ mod tests {
         let pose = motions.sample(1).unwrap();
         assert_eq!((pose.dying, pose.hurt), (None, false));
         assert_eq!(pose.position, [8.0, 64.0, 0.0]);
+    }
+
+    #[test]
+    fn whoever_comes_goes_or_is_swapped_is_seen_by_the_next_track() {
+        let mut store = EntityStore::new();
+        let mut motions = Motions::default();
+        motions.track(&store);
+        store.spawn(&spawn(1, 1, 0.0, 64.0, 0.0, 0));
+        store.spawn(&spawn(2, 2, 0.0, 64.0, 0.0, 0));
+        motions.track(&store);
+        motions.track(&store);
+        assert_eq!(motions.tracked_len(), 2);
+
+        store.remove(&RemoveEntities {
+            entity_ids: vec![1],
+        });
+        motions.track(&store);
+        assert!(motions.get(1).is_none() && motions.get(2).is_some());
+
+        store.get_mut(2).unwrap().uuid = 9;
+        motions.track(&store);
+        assert!(motions.of(store.get(2).unwrap()).is_some());
+
+        motions.clear();
+        motions.track(&store);
+        assert_eq!(motions.tracked_len(), 1);
+
+        let mut other = EntityStore::new();
+        other.spawn(&spawn(3, 3, 0.0, 64.0, 0.0, 0));
+        motions.track(&other);
+        assert!(motions.get(2).is_none() && motions.get(3).is_some());
+
+        other.clear();
+        motions.track(&other);
+        assert_eq!(motions.tracked_len(), 0);
     }
 
     #[test]

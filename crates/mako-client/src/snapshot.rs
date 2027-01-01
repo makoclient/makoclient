@@ -5133,13 +5133,16 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     }
     if let Some(preview) = locker_preview {
         crate::model_cosmetics::wear(renderer.gui_entities_mut(), preview_hat.as_deref(), 0);
-        let worn = crate::cosmetics::hd_slot(preview.cape()).or_else(|| {
-            let (_, png) = preview.cape().texture()?;
-            let image = mako_assets::player_cape(&png).ok()?;
-            renderer
-                .set_skin_slot(PREVIEW_CAPE_SLOT, &image)
-                .then_some(PREVIEW_CAPE_SLOT)
-        });
+        let worn = match crate::cosmetics::hd_worn(preview.cape()) {
+            crate::cosmetics::Hd::Ready(index) => Some(mako_render::hd_cape_slot(index)),
+            crate::cosmetics::Hd::Pending => None,
+            crate::cosmetics::Hd::None => preview.cape().texture().and_then(|(_, png)| {
+                let image = mako_assets::player_cape(&png).ok()?;
+                renderer
+                    .set_skin_slot(PREVIEW_CAPE_SLOT, &image)
+                    .then_some(PREVIEW_CAPE_SLOT)
+            }),
+        };
         preview.draw(
             renderer.gui_entities_mut(),
             &crate::skins::Look {

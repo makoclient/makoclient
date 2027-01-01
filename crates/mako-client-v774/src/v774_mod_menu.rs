@@ -1,8 +1,9 @@
 //! The in-game mod menu and HUD editor. The menu itself is the 1.8.9 one and lives in
 //! `mako-client`, which this crate cannot depend on, so it is handed in as a host.
 
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
+use mako_client_cosmetics::cosmetics::CapeChoice;
 use mako_render::Ui;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::keyboard::{KeyCode, PhysicalKey};
@@ -78,6 +79,26 @@ pub struct MenuReply {
     pub kill_sound: bool,
 }
 
+/// The player model of the Cosmetics page. Places and sizes are in GUI pixels.
+#[derive(Debug, Clone)]
+pub struct LockerStand {
+    pub feet: (f32, f32),
+    pub height: f32,
+    pub yaw: f32,
+    pub cape: CapeChoice,
+    pub hat: Option<Arc<str>>,
+    pub pictures: Vec<HatPicture>,
+}
+
+/// A hat alone, on its tile of the Cosmetics page.
+#[derive(Debug, Clone)]
+pub struct HatPicture {
+    pub centre: (f32, f32),
+    pub height: f32,
+    pub yaw: f32,
+    pub item: Arc<str>,
+}
+
 pub trait ModMenuHost {
     fn is_open(&self) -> bool;
 
@@ -117,6 +138,9 @@ pub trait ModMenuHost {
 
     /// Where the own player model stands in the editor or a settings preview.
     fn dolls(&self) -> &[DollSpot];
+
+    /// The models of the Cosmetics page while it is the one on screen.
+    fn locker(&self) -> Option<LockerStand>;
 
     /// The menu is drawn over this part of the HUD.
     fn covers(&self, rect: Rect) -> bool;

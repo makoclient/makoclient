@@ -13,6 +13,7 @@ mod lang;
 mod mips;
 mod mobs;
 mod pack;
+mod pack_blocks;
 mod skin;
 mod store;
 mod tile_items;
@@ -515,9 +516,17 @@ impl VersionJar {
             .ok_or_else(|| Error::MissingFile(BLOCK_TEXTURE_DIRS[0].to_string()))?;
         names.retain(|name| texture_stem(name, dir).is_some());
 
+        let pack_blocks = self.pack_blocks();
+        let added: Vec<(String, &String)> = pack_blocks
+            .textures
+            .iter()
+            .map(|stem| (format!("assets/minecraft/textures/{stem}.png"), stem))
+            .filter(|(path, _)| self.packs.iter().any(|pack| pack.contains(path)))
+            .collect();
         let textures: Vec<(&String, &str)> = names
             .iter()
             .filter_map(|name| Some((name, texture_stem(name, dir)?)))
+            .chain(added.iter().map(|(path, stem)| (path, stem.as_str())))
             .collect();
         let count = textures.len();
         // The files of a pack can be huge: they are read one by one, when they are decoded.
@@ -539,6 +548,14 @@ impl VersionJar {
             match self.usable_image(&name, |image| Some(fit(image))) {
                 Ok(image) => tiles.push((stem, image)),
                 Err(error) => log::warn!("skipping texture {name}: {error}"),
+            }
+        }
+        for (old, new) in &pack_blocks.renamed {
+            let picture = tiles.iter().find(|(stem, _)| stem == new);
+            if let Some(picture) = picture.map(|(_, image)| image.clone())
+                && let Some(tile) = tiles.iter_mut().find(|(stem, _)| stem == old)
+            {
+                tile.1 = picture;
             }
         }
         Ok(DecodedBlocks { dir, tiles })
@@ -1351,28 +1368,39 @@ pub fn decode_png_limited(bytes: &[u8], max_edge: u32) -> Result<Image> {
     let len = frame.buffer_size();
     let pixels = width as usize * height as usize;
 
-    let rgba = match (frame.color_type, frame.bit_depth) {
-        (png::ColorType::Rgba, png::BitDepth::Eight) => {
-            buf.truncate(len);
-            buf
-        }
+    buf.truncate(len);
+    let rgba = to_rgba((frame.color_type, frame.bit_depth), buf, pixels)?;
+    Ok(Image {
+        width,
+        height,
+        rgba,
+    })
+}
+
+fn to_rgba(
+    format: (png::ColorType, png::BitDepth),
+    buf: Vec<u8>,
+    pixels: usize,
+) -> Result<Vec<u8>> {
+    let rgba = match format {
+        (png::ColorType::Rgba, png::BitDepth::Eight) => buf,
         (png::ColorType::Rgb, png::BitDepth::Eight) => {
             let mut out = Vec::with_capacity(pixels * 4);
-            for &[r, g, b] in buf[..len].as_chunks::<3>().0 {
+            for &[r, g, b] in buf.as_chunks::<3>().0 {
                 out.extend_from_slice(&[r, g, b, 255]);
             }
             out
         }
         (png::ColorType::Grayscale, png::BitDepth::Eight) => {
             let mut out = Vec::with_capacity(pixels * 4);
-            for &g in &buf[..len] {
+            for &g in &buf {
                 out.extend_from_slice(&[g, g, g, 255]);
             }
             out
         }
         (png::ColorType::GrayscaleAlpha, png::BitDepth::Eight) => {
             let mut out = Vec::with_capacity(pixels * 4);
-            for &[g, a] in buf[..len].as_chunks::<2>().0 {
+            for &[g, a] in buf.as_chunks::<2>().0 {
                 out.extend_from_slice(&[g, g, g, a]);
             }
             out
@@ -1388,10 +1416,56 @@ pub fn decode_png_limited(bytes: &[u8], max_edge: u32) -> Result<Image> {
             "pixel data size mismatch".to_string(),
         ));
     }
+    Ok(rgba)
+}
+
+pub fn decode_png_corner(bytes: &[u8], width: u32, height: u32) -> Result<Image> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let info = reader.info();
+    let (full_width, full_height, interlaced) = (info.width, info.height, info.interlaced);
+    if width == 0
+        || height == 0
+        || width > full_width
+        || height > full_height
+        || full_width > MAX_IMAGE_SIZE
+        || full_height > MAX_IMAGE_SIZE
+    {
+        return Err(Error::UnsupportedImage(format!(
+            "no {width}x{height} corner in {full_width}x{full_height}"
+        )));
+    }
+    let pixels = width as usize * height as usize;
+    let format = reader.output_color_type();
+    let kept = format.0.samples() * width as usize;
+    let mut buf = Vec::with_capacity(kept * height as usize);
+    if interlaced {
+        let whole = decode_png(bytes)?;
+        let rgba = whole
+            .rgba
+            .chunks_exact(full_width as usize * 4)
+            .take(height as usize)
+            .flat_map(|row| &row[..width as usize * 4])
+            .copied()
+            .collect();
+        return Ok(Image {
+            width,
+            height,
+            rgba,
+        });
+    }
+    for _ in 0..height {
+        let row = reader
+            .next_row()?
+            .and_then(|row| row.data().get(..kept))
+            .ok_or_else(|| Error::UnsupportedImage("picture ends early".to_string()))?;
+        buf.extend_from_slice(row);
+    }
     Ok(Image {
         width,
         height,
-        rgba,
+        rgba: to_rgba(format, buf, pixels)?,
     })
 }
 

@@ -40,6 +40,8 @@ fn report(lines: &[&str], mod_changes: Vec<ModChange>) -> ImportReport {
         sounds: Vec::new(),
         servers: Vec::new(),
         unmapped: Vec::new(),
+        packs: Vec::new(),
+        pack_dirs: Default::default(),
     }
 }
 
@@ -703,4 +705,36 @@ fn an_imported_crosshair_drawing_is_applied_and_listed_in_the_diff() {
     let config = ModConfig::load(&mods_file(&tmp)).unwrap();
     assert_eq!(config.crosshair_pixels(), Some(pixels));
     assert!(config.enabled(mako_mods::CUSTOM_CROSSHAIR));
+}
+
+#[test]
+fn packs_are_copied_to_both_games_and_undo_removes_them() {
+    let tmp = TempDir::new();
+    tmp.write("source/Pack.zip", "PK-pack");
+    let mut report = report(&[], Vec::new());
+    report.packs = vec![crate::PackImport {
+        name: "Pack.zip".into(),
+        from: tmp.0.join("source/Pack.zip"),
+        legacy: true,
+        modern: true,
+    }];
+    report.pack_dirs = crate::PackDirs {
+        legacy: Some(tmp.0.join("old/resourcepacks")),
+        modern: Some(tmp.0.join("new/resourcepacks")),
+    };
+    let config = tmp.0.join("config");
+    let plan = preview(&report, &config, &player()).unwrap();
+    assert!(!plan.item("pack:Pack.zip").unwrap().unchanged);
+    let applied = apply_at(&plan, &config, &player(), false, at(0)).unwrap();
+    assert_eq!(applied.applied, ["pack:Pack.zip"]);
+    for folder in ["old", "new"] {
+        let copy = tmp.0.join(folder).join("resourcepacks/Pack.zip");
+        assert_eq!(read(&copy), b"PK-pack");
+    }
+    let again = preview(&report, &config, &player()).unwrap();
+    assert!(again.item("pack:Pack.zip").unwrap().unchanged);
+    undo(&config, &applied.backup.unwrap().id, false).unwrap();
+    assert!(!tmp.0.join("old/resourcepacks/Pack.zip").exists());
+    assert!(!tmp.0.join("new/resourcepacks/Pack.zip").exists());
+    assert!(tmp.0.join("source/Pack.zip").is_file());
 }

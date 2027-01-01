@@ -8,7 +8,11 @@
 
 The Contributor cape is not in this folder. The server delivers it, and we give it by hand to people who contribute.
 
-The client draws the back of a cape on a 10 × 16 pixel face. Own capes can also ship an HD animated front face: `tools/cape-frames.py` turns the animated preview into the frame grid the client uses (`crates/mako-client/assets/capes/*-hd.png`). The client has three HD slots and gives them to the HD capes on screen, so any number of capes can have HD art.
+The client draws the back of a cape on a 10 × 16 pixel face. Own capes can also ship an HD animated front face: `tools/cape-frames.py` turns the animated preview into the frame grid the client uses (`crates/mako-client/assets/capes/*-hd.png`). A cape with HD art is never drawn with its small picture: until the HD art is ready, a tile is empty and a player wears no cape.
+
+- Lists (Locker and Store) show a still first frame. There is room for 48 faces on screen at once (6.6 MiB of GPU memory).
+- Players and previews show the animation. There is room for 13 different HD capes in view at once, in the band of the entity sheet that both versions read, so this takes no extra GPU memory. A 14th is not drawn until a place is free.
+- The frames of the animated capes are kept in memory up to 48 MiB; a cape that would go past that shows its first frame only.
 
 ## Adding a cape without a client update
 

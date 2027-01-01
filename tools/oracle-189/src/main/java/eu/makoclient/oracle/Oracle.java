@@ -467,7 +467,7 @@ public final class Oracle {
 					}
 					state.put("particles", alive);
 				}
-				if (scenario.hitParticles) {
+				if (scenario.hitParticles || scenario.bornParticles) {
 					state.put("hit_particles", births);
 					births = new ArrayList<>();
 				}
@@ -1319,6 +1319,9 @@ public final class Oracle {
 	public void addedHitParticle(Particle particle) {
 		if (receiving() && scenario.countParticles) {
 			added.add(particle.getClass().getSimpleName());
+		}
+		if (receiving() && scenario.bornParticles) {
+			births.add(ParticleProbe.state(particle, true));
 		}
 		if (receiving() && scenario.hitParticles
 				&& "DamageParticle".equals(particle.getClass().getSimpleName())) {

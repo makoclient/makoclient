@@ -100,6 +100,7 @@ pub struct Scoreboard {
     /// have thousands of members.
     team_by_member: FxHashMap<String, Arc<str>>,
     generation: u64,
+    tag_generation: u64,
 }
 
 impl Scoreboard {
@@ -109,12 +110,30 @@ impl Scoreboard {
         self.generation
     }
 
+    /// Changes with every packet that may change a name tag: those of teams and of what stands
+    /// below the names, but not the scores of a sidebar, which many servers send all the time.
+    pub fn tag_generation(&self) -> u64 {
+        self.tag_generation
+    }
+
     fn touch(&mut self) {
         self.generation = self.generation.wrapping_add(1);
     }
 
-    pub fn apply_objective(&mut self, p: &SetObjective) {
+    fn touch_tags(&mut self) {
+        self.tag_generation = self.tag_generation.wrapping_add(1);
+    }
+
+    fn touch_scores_of(&mut self, objective: &str) {
         self.touch();
+        let below = self.display_slots.get(&DISPLAY_SLOT_BELOW_NAME);
+        if below.is_some_and(|name| name == objective) {
+            self.touch_tags();
+        }
+    }
+
+    pub fn apply_objective(&mut self, p: &SetObjective) {
+        self.touch_scores_of(&p.name);
         match &p.action {
             ObjectiveAction::Create {
                 display_name,
@@ -152,6 +171,9 @@ impl Scoreboard {
 
     pub fn apply_display(&mut self, p: &SetDisplayObjective) {
         self.touch();
+        if p.slot == DISPLAY_SLOT_BELOW_NAME {
+            self.touch_tags();
+        }
         if p.objective.is_empty() {
             self.display_slots.remove(&p.slot);
         } else {
@@ -160,7 +182,7 @@ impl Scoreboard {
     }
 
     pub fn apply_score(&mut self, p: &SetScore) -> bool {
-        self.touch();
+        self.touch_scores_of(&p.objective);
         let Some(obj) = self.objectives.get_mut(&p.objective) else {
             return false;
         };
@@ -176,14 +198,16 @@ impl Scoreboard {
     }
 
     pub fn reset_score(&mut self, p: &ResetScore) {
-        self.touch();
         match &p.objective {
             Some(name) => {
+                self.touch_scores_of(name);
                 if let Some(obj) = self.objectives.get_mut(name) {
                     obj.scores.remove(&p.owner);
                 }
             }
             None => {
+                self.touch();
+                self.touch_tags();
                 for obj in self.objectives.values_mut() {
                     obj.scores.remove(&p.owner);
                 }
@@ -193,6 +217,7 @@ impl Scoreboard {
 
     pub fn apply_team(&mut self, p: &SetPlayerTeam) {
         self.touch();
+        self.touch_tags();
         match &p.action {
             TeamAction::Create {
                 parameters,
@@ -307,6 +332,7 @@ impl Scoreboard {
 
     pub fn clear(&mut self) {
         self.touch();
+        self.touch_tags();
         self.objectives.clear();
         self.display_slots.clear();
         self.teams.clear();
@@ -1355,6 +1381,56 @@ mod tests {
         assert_eq!(border.moves(), BorderMove::Stands);
         assert_eq!(border.edges(0.0), [-2.5, -2.5, 3.5, 3.5]);
         assert_eq!(border.distance_to([0.5, 6.5], 1.0), -3.0);
+    }
+
+    #[test]
+    fn only_what_a_name_tag_shows_moves_its_generation() {
+        let mut sb = Scoreboard::default();
+        let mut seen = sb.tag_generation();
+        let mut moved = |sb: &Scoreboard| {
+            let changed = sb.tag_generation() != seen;
+            seen = sb.tag_generation();
+            changed
+        };
+        let score = |objective: &str| SetScore {
+            owner: "Steve".into(),
+            objective: objective.into(),
+            score: 1,
+            display: None,
+            number_format: None,
+        };
+        let show = |slot, objective: &str| SetDisplayObjective {
+            slot,
+            objective: objective.into(),
+        };
+        let reset = |objective: Option<&str>| ResetScore {
+            owner: "Steve".into(),
+            objective: objective.map(Into::into),
+        };
+        objective(&mut sb, "coins");
+        objective(&mut sb, "hearts");
+        sb.apply_display(&show(DISPLAY_SLOT_SIDEBAR, "coins"));
+        sb.apply_score(&score("coins"));
+        sb.apply_score(&score("hearts"));
+        sb.reset_score(&reset(Some("coins")));
+        assert!(!moved(&sb));
+
+        sb.apply_display(&show(DISPLAY_SLOT_BELOW_NAME, "hearts"));
+        assert!(moved(&sb));
+        sb.apply_score(&score("hearts"));
+        assert!(moved(&sb));
+        sb.apply_score(&score("coins"));
+        assert!(!moved(&sb));
+        sb.reset_score(&reset(Some("hearts")));
+        assert!(moved(&sb));
+        sb.reset_score(&reset(None));
+        assert!(moved(&sb));
+        objective(&mut sb, "hearts");
+        assert!(moved(&sb));
+        team(&mut sb, "red", 12, &["Steve"]);
+        assert!(moved(&sb));
+        sb.clear();
+        assert!(moved(&sb));
     }
 
     #[test]

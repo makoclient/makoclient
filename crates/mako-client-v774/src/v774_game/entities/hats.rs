@@ -31,7 +31,7 @@ pub(super) struct Hats {
     pub(super) own: Option<Arc<str>>,
     /// The camera is in the own head.
     pub(super) from_within: bool,
-    slots: Slots,
+    pub(super) slots: Slots,
     white: bool,
     /// What everybody wears in the pictures of the shot tool.
     #[cfg(feature = "dev")]
@@ -181,6 +181,10 @@ impl EntitiesV774Client {
     pub(super) fn own_hat(&mut self, world: &World, uuid: u128) -> Option<HatOn> {
         let stacks = ARMOUR_MENU.map(|menu| world.inventory.player_slots.get(menu));
         self.hat_over(world, uuid, true, stacks)
+    }
+
+    pub(super) fn bare_hat(&mut self, world: &World, uuid: u128) -> Option<HatOn> {
+        self.hat_over(world, uuid, true, [None; 4])
     }
 
     fn hat_over(
@@ -414,6 +418,49 @@ mod tests {
     }
 
     #[test]
+    fn the_cosmetics_page_shows_the_picked_hat_on_a_bare_player_and_alone() {
+        use crate::v774_mod_menu::{HatPicture, LockerStand};
+
+        let _setting = hats_replace_helmets(true);
+        let mut world = world(&[]);
+        world.inventory.player_slots.resize(46, Slot::default());
+        let mut client = client(None);
+        let stand = |hat: Option<&str>, pictured: Option<&str>| LockerStand {
+            feet: (100.0, 200.0),
+            height: 60.0,
+            yaw: 155.0,
+            cape: mako_client_cosmetics::cosmetics::CapeChoice::NONE,
+            hat: hat.map(Arc::from),
+            pictures: pictured
+                .map(|item| HatPicture {
+                    centre: (20.0, 30.0),
+                    height: 20.0,
+                    yaw: 0.0,
+                    item: item.into(),
+                })
+                .into_iter()
+                .collect(),
+        };
+        let quads = |client: &mut EntitiesV774Client, world: &World, stand: &LockerStand| {
+            let mut mesh = EntityMeshV774::default();
+            for _ in 0..2 {
+                client.fill_locker(world, PLAYER_UUID, stand, &mut mesh);
+                client.cosmetics.load_hats(|_, _| true);
+            }
+            mesh.quad_count()
+        };
+
+        let bare = quads(&mut client, &world, &stand(None, None));
+        let hatted = quads(&mut client, &world, &stand(Some(HAT), None));
+        assert!(hatted > bare);
+        assert!(quads(&mut client, &world, &stand(None, Some(HAT))) > bare);
+        assert_eq!(client.cosmetics.hats.own, None);
+
+        world.inventory.player_slots[6] = stack(ELYTRA);
+        assert_eq!(quads(&mut client, &world, &stand(None, None)), bare);
+    }
+
+    #[test]
     fn a_hat_is_two_boxes_more_on_the_player() {
         let _setting = hats_replace_helmets(true);
         let bare = worn(None, &world(&[]));
@@ -630,6 +677,7 @@ mod tests {
                     left_handed: false,
                     hidden,
                     layers: 0x7f,
+                    bare: false,
                 };
                 let look = mako_render::player_model::InventoryLook::new(0.0, 0.0);
                 client.fill_inventory_player(

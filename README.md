@@ -53,7 +53,8 @@ macOS 11 and newer (Apple silicon and Intel) is new and has not been tested on a
 | Path | What |
 | --- | --- |
 | `crates/mako-client` | The game client |
-| `crates/mako-launcher`, `launcher/` | The launcher (Tauri 2: Rust backend, HTML/JS front end) |
+| `crates/mako-launcher-slint`, `mako-launcher-core` | The launcher (Rust, [Slint](https://slint.dev)) and its backend |
+| `crates/mako-launcher`, `launcher/` | The old launcher (Tauri 2), released until 0.1.35 |
 | `crates/mako-protocol`, `mako-physics`, `mako-world`, `mako-render`, ... | Protocol 47, vanilla physics, world, renderer and the other engine parts |
 | `crates/mako-integrated-server` | The singleplayer world inside the client |
 | `crates/mako-difftest` | Differential tests against the real 1.8.9 client |

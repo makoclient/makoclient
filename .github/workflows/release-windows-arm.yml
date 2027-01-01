@@ -3,9 +3,9 @@ name: Windows ARM64 release
 # Windows on ARM (Snapdragon) build on GitHub's windows-11-arm runner, free for public repositories. It is unsigned:
 # the update signing key never leaves the founder's machine, so this build has no self-update and players install
 # new versions by hand. The x64 installer stays the founder's signed build.
+# Builds the old Tauri launcher. No longer runs for a release since 0.2.0: release-slint.yml builds those, and this
+# one would replace its installer with a file of the same name.
 on:
-  release:
-    types: [published]
   # A pull request that changes this file builds it once, as a test (artifact only).
   pull_request:
     paths: ['.github/workflows/release-windows-arm.yml']
@@ -20,7 +20,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-arm-release-${{ inputs.tag || github.event.release.tag_name || github.run_id }}
+  group: windows-arm-release-${{ inputs.tag || github.run_id }}
   cancel-in-progress: false
 
 jobs:
@@ -28,12 +28,12 @@ jobs:
     runs-on: windows-11-arm
     timeout-minutes: 120
     env:
-      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      TAG: ${{ inputs.tag }}
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || github.ref }}
+          ref: ${{ github.ref }}
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
       # Files that players download are built without a cache that other workflow runs can write.

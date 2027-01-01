@@ -8,9 +8,15 @@ the launcher's own build script.
   windows  portable folder and zip, and the per-user NSIS installer (needs makensis; it also runs on Linux)
   linux    AppImage (needs appimagetool, or APPIMAGETOOL pointing at it)
 
-Without --launcher/--client the tool builds them with cargo (--release). With --release it also signs the installer or
-AppImage with `cargo tauri signer sign --app-version`, using the key in TAURI_SIGNING_PRIVATE_KEY (text or file path)
-and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Nothing here reads or stores key material.
+Without --launcher/--client the tool builds them with cargo (--release); with --client alone only the launcher.
+With --release it also signs the installer or AppImage with `cargo tauri signer sign --app-version`, using the key in
+TAURI_SIGNING_PRIVATE_KEY (text or file path) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD. Nothing here prints or stores
+key material.
+
+A release needs MAKO_UPDATE_ENDPOINT and MAKO_UPDATE_PUBKEY while the launcher is built: without them it could never
+update itself again. On Windows both and the key have the defaults of the founder's PC (~/.mako, updates.makoclient.com).
+The tool stops when they are missing or wrong, when the finished launcher does not hold them, and when the signature
+belongs to another key.
 
 --dev builds the Dev launcher: cargo features mako-client/dev and mako-launcher-slint/dev (offline play, 1.21.11,
 updater off) under the product name "Mako Launcher Dev" and the identifier eu.makomc.launcher.dev, with its own install
@@ -18,6 +24,8 @@ folder, shortcuts and uninstall entry, so it installs next to the normal app and
 MakoClient-Dev-<version>-... A Dev build is never published, so --dev with --release is an error.
 """
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import os
@@ -26,6 +34,7 @@ import platform
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -35,8 +44,16 @@ ROOT = Path(__file__).resolve().parent.parent
 CRATE = ROOT / 'crates/mako-launcher-slint'
 PACKAGING = CRATE / 'packaging'
 SLINT_BIN = 'mako-launcher-slint'
-DEFAULT_ENDPOINT = 'https://updates.makoclient.com/{channel}/latest.json'
-DELTA_MAX_BYTES = 25 * 1024 * 1024
+DEFAULT_ENDPOINT = ('https://updates.makoclient.com/{channel}/latest.json'
+                    '?target={{target}}&arch={{arch}}&current_version={{current_version}}')
+ENDPOINT_FIELDS = ('{{target}}', '{{arch}}', '{{current_version}}', '{{bundle_type}}')
+# The update host takes no larger file. The installer has to fit, or no installed launcher can update.
+HOST_MAX_BYTES = 25 * 1024 * 1024
+# Files of earlier releases that a later one may not have. A stale mako-client-v3.exe would be started instead of the
+# new game, and WebView2Loader.dll belonged to the Tauri launcher.
+OLD_WINDOWS_FILES = ('WebView2Loader.dll', 'mako-client-v3.exe')
+# Runtime libraries of compilers. They are on the PC that builds, but not on every player's.
+FOREIGN_DLLS = ('vcruntime', 'msvcp', 'concrt', 'libgcc', 'libstdc++', 'libwinpthread', 'libc++', 'libunwind')
 DEV_PRODUCT = 'Mako Launcher Dev'
 DEV_IDENTIFIER = 'eu.makomc.launcher.dev'
 SIGNING_VARIABLES = ('TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PATH', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD')
@@ -74,6 +91,19 @@ def host_arch():
     raise SystemExit(f'Unsupported architecture: {machine}')
 
 
+def rust_host():
+    out = subprocess.run(['rustc', '-vV'], cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    return next(line.split(' ', 1)[1] for line in out.splitlines() if line.startswith('host: '))
+
+
+def build_environment(args):
+    """MSVC builds link the C runtime in, because Windows does not come with vcruntime140.dll."""
+    env = keyless_environment()
+    if args.command == 'windows' and (args.target or rust_host()).endswith('-msvc'):
+        env['RUSTFLAGS'] = f"{env.get('RUSTFLAGS', '')} -C target-feature=+crt-static".strip()
+    return env
+
+
 def target_dir():
     out = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], cwd=ROOT, check=True,
                          capture_output=True, text=True).stdout
@@ -85,16 +115,17 @@ def build_binaries(args, suffix):
         return Path(args.launcher), Path(args.client)
     fast = args.v3 or args.pgo
     command = ['cargo', 'build', '--release', '-p', 'mako-launcher-slint']
-    if not fast:
+    if not fast and not args.client:
         command += ['-p', 'mako-client']
     if args.dev:
-        features = 'mako-launcher-slint/dev' if fast else 'mako-client/dev,mako-launcher-slint/dev'
+        only_launcher = fast or args.client
+        features = 'mako-launcher-slint/dev' if only_launcher else 'mako-client/dev,mako-launcher-slint/dev'
         command += ['--features', features]
     if args.target:
         command += ['--target', args.target]
-    run(command, cwd=ROOT)
+    run(command, env=build_environment(args), cwd=ROOT)
     release = target_dir() / (args.target or '') / 'release'
-    client = release / f'mako-client{suffix}'
+    client = Path(args.client) if args.client else release / f'mako-client{suffix}'
     if fast:
         client = build_fast_client(args, suffix)
     return release / f'{SLINT_BIN}{suffix}', client
@@ -110,7 +141,7 @@ def build_fast_client(args, suffix):
         command.append('--v3')
     if args.dev:
         command += ['--features', 'mako-client/dev']
-    run(command, cwd=ROOT)
+    run(command, env=build_environment(args), cwd=ROOT)
     if args.v3:
         args.client_v3 = out / f'mako-client-v3{suffix}'
     return out / f'mako-client{suffix}'
@@ -122,17 +153,130 @@ def install_file(source, destination, mode=0o755):
     destination.chmod(mode)
 
 
-def sign(path, app_version=None):
-    if not os.environ.get('TAURI_SIGNING_PRIVATE_KEY') and not os.environ.get('TAURI_SIGNING_PRIVATE_KEY_PATH'):
+def require_release_settings(args):
+    """Runs before the long build, so that a missing setting cannot end in a release that never updates again."""
+    if args.command == 'windows':
+        keys = Path.home() / '.mako'
+        os.environ.setdefault('MAKO_UPDATE_ENDPOINT', DEFAULT_ENDPOINT)
+        if not os.environ.get('MAKO_UPDATE_PUBKEY') and (keys / 'mako-update.key.pub').is_file():
+            os.environ['MAKO_UPDATE_PUBKEY'] = (keys / 'mako-update.key.pub').read_text()
+        if not has_signing_key() and (keys / 'mako-update.key').is_file():
+            os.environ['TAURI_SIGNING_PRIVATE_KEY'] = str(keys / 'mako-update.key')
+    for name in ('MAKO_UPDATE_ENDPOINT', 'MAKO_UPDATE_PUBKEY'):
+        os.environ[name] = os.environ.get(name, '').strip()
+        if not os.environ[name]:
+            raise SystemExit(f'{name} is not set. A launcher built without it can never update itself.')
+    if not has_signing_key():
         raise SystemExit('Set TAURI_SIGNING_PRIVATE_KEY (key text or file path) to sign a release.')
+    if os.environ.get('MAKO_UPDATE_ALLOW_INSECURE'):
+        raise SystemExit('MAKO_UPDATE_ALLOW_INSECURE is only for tests. Remove it from the environment.')
+    key_id(os.environ['MAKO_UPDATE_PUBKEY'], 'MAKO_UPDATE_PUBKEY')
+    release_endpoint(args)
+
+
+def has_signing_key():
+    return any(os.environ.get(name) for name in SIGNING_VARIABLES[:2])
+
+
+def release_endpoint(args):
+    endpoint = os.environ['MAKO_UPDATE_ENDPOINT']
+    channel = getattr(args, 'channel', None)
+    if channel and '{channel}' not in endpoint:
+        raise SystemExit(f'MAKO_UPDATE_ENDPOINT needs {{channel}}, or both channels are the same feed: {endpoint}')
+    address = endpoint
+    for field in ENDPOINT_FIELDS:
+        address = address.replace(field, '')
+    if channel:
+        address = address.replace('{channel}', channel)
+    if not address.startswith('https://') or '{' in address or '}' in address:
+        raise SystemExit(f'MAKO_UPDATE_ENDPOINT is not an https address with known fields: {endpoint}')
+    return address
+
+
+def key_id(text, name):
+    """The key number in a minisign public key or signature, as Tauri writes them (base64 of the whole file)."""
+    try:
+        packed = base64.b64decode(base64.b64decode(text).decode().splitlines()[1])
+    except (binascii.Error, UnicodeDecodeError, IndexError):
+        packed = b''
+    if len(packed) < 42 or packed[:1] != b'E':
+        raise SystemExit(f'{name} is not a key or signature of `cargo tauri signer`.')
+    return packed[2:10]
+
+
+def check_update_settings(launcher):
+    data = launcher.read_bytes()
+    for name in ('MAKO_UPDATE_ENDPOINT', 'MAKO_UPDATE_PUBKEY'):
+        if os.environ[name].encode() not in data:
+            raise SystemExit(f'{launcher} was built without this {name}. Build it again with the variable set.')
+
+
+def sign(path, app_version=None):
     env = dict(os.environ)
     env.setdefault('TAURI_SIGNING_PRIVATE_KEY_PASSWORD', '')
     command = ['cargo', 'tauri', 'signer', 'sign']
+    key = env.get('TAURI_SIGNING_PRIVATE_KEY', '')
+    # The signer takes the text in this variable; a file has its own option. Not Path.is_file(), which fails on Linux
+    # when the text of a key is longer than a file name may be.
+    if os.path.isfile(key):
+        del env['TAURI_SIGNING_PRIVATE_KEY']
+        command += ['--private-key-path', key]
     if app_version:
         command += ['--app-version', app_version]
+    signature = Path(f'{path}.sig')
+    signature.unlink(missing_ok=True)
     run(command + [path], env=env)
-    if not Path(f'{path}.sig').is_file():
-        raise SystemExit(f'Signing did not write {path}.sig')
+    if not signature.is_file():
+        raise SystemExit(f'Signing did not write {signature}')
+    text = signature.read_text().strip()
+    if key_id(text, signature.name) != key_id(os.environ['MAKO_UPDATE_PUBKEY'], 'MAKO_UPDATE_PUBKEY'):
+        raise SystemExit(f'{signature.name} was made with another key than MAKO_UPDATE_PUBKEY.')
+    if app_version and f'\tversion:{app_version}' not in base64.b64decode(text).decode():
+        raise SystemExit('The signature does not name the version, so launchers refuse it. '
+                         'Update the Tauri CLI: cargo install tauri-cli --version ^2 --locked')
+
+
+def imported_dlls(data):
+    """The DLL names in the import table of a Windows program; nothing when it is not one."""
+    try:
+        header = struct.unpack_from('<I', data, 0x3c)[0]
+        if data[header:header + 4] != b'PE\0\0':
+            return []
+        sections, optional_size = struct.unpack_from('<H12xH', data, header + 6)
+        optional = header + 24
+        directories = optional + (112 if struct.unpack_from('<H', data, optional)[0] == 0x20b else 96)
+        table = struct.unpack_from('<I', data, directories + 8)[0]
+
+        def offset(address):
+            for index in range(sections):
+                size, start, raw_size, raw = struct.unpack_from('<4I', data, optional + optional_size + 40 * index + 8)
+                if start <= address < start + max(size, raw_size):
+                    return raw + address - start
+            raise ValueError(address)
+
+        names = []
+        entry = offset(table) if table else None
+        while entry is not None:
+            name = struct.unpack_from('<I', data, entry + 12)[0]
+            if not name:
+                break
+            at = offset(name)
+            names.append(data[at:data.index(b'\0', at)].decode('ascii'))
+            entry += 20
+        return names
+    except (struct.error, ValueError):
+        return []
+
+
+def check_dlls(binary):
+    """A program that needs a DLL the player does not have never starts, and so never updates again either."""
+    system = Path(os.environ['SystemRoot']) / 'System32' if os.environ.get('SystemRoot') else None
+    for name in imported_dlls(binary.read_bytes()):
+        lower = name.lower()
+        if lower.startswith(('api-ms-win-', 'ext-ms-')):
+            continue
+        if lower.startswith(FOREIGN_DLLS) or (system and not (system / name).is_file()):
+            raise SystemExit(f'{binary.name} needs {name}, which is not part of Windows and not in the package.')
 
 
 def sha256_sums(directory, names, output):
@@ -154,9 +298,16 @@ def write_nsis_includes(work, stage, installed):
     files = work / 'files.nsh'
     unfiles = work / 'unfiles.nsh'
     unlock = work / 'unlock.nsh'
-    files.write_text(''.join(f'File "{nsis_path(stage / name)}"\n' for name in installed), encoding='utf-8')
-    unfiles.write_text(''.join(f'Delete "$INSTDIR\\{name}"\n' for name in installed), encoding='utf-8')
-    unlock.write_text(''.join(f'Push "$INSTDIR\\{name}"\nCall WaitUnlocked\n' for name in installed), encoding='utf-8')
+    old = [name for name in OLD_WINDOWS_FILES if name not in installed]
+
+    def delete(names):
+        return ''.join(f'Delete "$INSTDIR\\{name}"\n' for name in names)
+
+    files.write_text(''.join(f'File "{nsis_path(stage / name)}"\n' for name in installed) + delete(old),
+                     encoding='utf-8')
+    unfiles.write_text(delete([*installed, *old]), encoding='utf-8')
+    unlock.write_text(''.join(f'Push "$INSTDIR\\{name}"\nCall WaitUnlocked\n' for name in [*installed, *old]),
+                      encoding='utf-8')
     return files, unfiles, unlock
 
 
@@ -168,7 +319,7 @@ def build_installer(stage, installed, out_file, ver, dev=False):
         work = Path(work_name)
         files, unfiles, unlock = write_nsis_includes(work, stage, installed)
         defines = [f'-DPRODUCT={DEV_PRODUCT}', f'-DIDENTIFIER={DEV_IDENTIFIER}', '-DDEV'] if dev else []
-        run([makensis, '-V2', *defines, f'-DVERSION={ver}', f'-DVERSION_QUAD={version_quad(ver)}',
+        run([makensis, '-V2', '-INPUTCHARSET', 'UTF8', *defines, f'-DVERSION={ver}', f'-DVERSION_QUAD={version_quad(ver)}',
              f'-DOUT_FILE={nsis_path(out_file)}', f'-DICON={nsis_path(CRATE / "assets/icon.ico")}',
              f'-DFILES_INC={nsis_path(files)}', f'-DUNFILES_INC={nsis_path(unfiles)}',
              f'-DUNLOCK_INC={nsis_path(unlock)}', PACKAGING / 'windows/installer.nsi'])
@@ -208,6 +359,7 @@ def package_windows(args):
     for binary in installed:
         if not (stage / binary).read_bytes().startswith(b'MZ'):
             raise SystemExit(f'{binary} is not a Windows executable.')
+        check_dlls(stage / binary)
     shutil.copyfile(ROOT / 'THIRD_PARTY_NOTICES.md', stage / 'THIRD_PARTY_NOTICES.md')
 
     zip_path = out / f'{name}.zip'
@@ -222,6 +374,10 @@ def package_windows(args):
 
     if not args.release:
         return
+    check_update_settings(stage / 'mako-launcher.exe')
+    if setup.stat().st_size > HOST_MAX_BYTES:
+        raise SystemExit(f'{setup.name} has {setup.stat().st_size} bytes. The update host takes at most '
+                         f'{HOST_MAX_BYTES}, so no installed launcher could get this release.')
     release = Path(args.release_dir or ROOT / '.local/release-slint' / args.channel / ver)
     shutil.rmtree(release, ignore_errors=True)
     release.mkdir(parents=True)
@@ -229,12 +385,13 @@ def package_windows(args):
     shutil.copyfile(zip_path, release / zip_path.name)
     sign(release / setup.name, ver)
     sha256_sums(release, [setup.name, zip_path.name], 'SHA256SUMS-windows')
-    endpoint = os.environ.get('MAKO_UPDATE_ENDPOINT', DEFAULT_ENDPOINT).replace('{channel}', args.channel)
-    manifest = [sys.executable, ROOT / 'tools/release-manifest.py', '--version', ver, '--endpoint', endpoint,
+    manifest = [sys.executable, ROOT / 'tools/release-manifest.py', '--version', ver,
+                '--endpoint', release_endpoint(args),
                 '--out', release, '--artifact', release / setup.name,
                 '--platform', platform_key, '--platform', f'{platform_key}-nsis']
-    if any((stage / binary).stat().st_size > DELTA_MAX_BYTES for binary in installed):
-        print('A program file is larger than 25 MiB; this release has no delta update.', file=sys.stderr)
+    if any((stage / binary).stat().st_size > HOST_MAX_BYTES for binary in installed):
+        print('A program file is larger than 25 MiB; this release has no delta update. Launchers download the '
+              'installer instead.', file=sys.stderr)
     else:
         file_args = ['node', ROOT / 'tools/release-files.mjs', '--version', ver, '--target', platform_key,
                      '--out', release]
@@ -245,7 +402,7 @@ def package_windows(args):
         sign(listing)
         manifest += ['--files', listing]
     run(manifest)
-    print(f'Release folder: {release}')
+    print(f'Release folder: {release}\nPublish it: tools\\publish-updates.ps1 -Channel {args.channel} -Version {ver}')
 
 
 def package_linux(args):
@@ -285,6 +442,7 @@ def package_linux(args):
     print(f'AppImage: {image}')
     if not args.release:
         return
+    check_update_settings(launcher)
     release = Path(args.release_dir or ROOT / '.local/release-slint' / ver)
     release.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(image, release / image.name)
@@ -329,10 +487,12 @@ def main():
     args = parser.parse_args()
     if args.dev and args.release:
         parser.error('--dev cannot be used with --release: Dev builds are never published')
-    if bool(args.launcher) != bool(args.client):
-        parser.error('--launcher and --client go together')
+    if args.launcher and not args.client:
+        parser.error('--launcher needs --client')
     if (args.v3 or args.pgo) and (args.client or args.target):
         parser.error('--v3 and --pgo build the client for this machine; do not combine them with --client or --target')
+    if args.release:
+        require_release_settings(args)
     (package_windows if args.command == 'windows' else package_linux)(args)
 
 

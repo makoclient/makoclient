@@ -4,6 +4,10 @@ pub fn process_memory() -> Option<u64> {
     None
 }
 
+pub fn private_memory() -> Option<u64> {
+    None
+}
+
 pub fn peak_memory() -> Option<u64> {
     None
 }

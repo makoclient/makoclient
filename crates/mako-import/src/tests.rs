@@ -1409,3 +1409,64 @@ fn lunar_time_changer_and_block_outline_options_become_mako_settings() {
         None
     );
 }
+
+#[test]
+fn dawn_takes_the_profile_that_has_settings_and_the_packs_of_every_profile() {
+    let tmp = TempDir::new();
+    dawn_profile(&tmp, "a-empty", "1.8.9");
+    dawn_profile(&tmp, "b-modern", "1.21.11");
+    let game = ".dawn/profiles/b-modern/.minecraft";
+    tmp.write(
+        &format!("{game}/options.txt"),
+        "version:4671\nmouseSensitivity:0.3\nkey_key.forward:key.keyboard.w\n\
+         resourcePacks:[\"vanilla\",\"file/New.zip\"]\n",
+    );
+    tmp.write(&format!("{game}/resourcepacks/New.zip"), "PK");
+    tmp.write(
+        ".dawn/profiles/a-empty/.minecraft/resourcepacks/Old.zip",
+        "PK",
+    );
+    let report = run(&tmp, Client::Dawn);
+    assert_eq!(report.profile.as_deref(), Some("b-modern"));
+    assert_eq!(
+        report.option_lines,
+        ["mouseSensitivity:0.3", "resourcePacks:[\"New.zip\"]"]
+    );
+    let packs: Vec<_> = report
+        .packs
+        .iter()
+        .map(|pack| (pack.name.as_str(), pack.legacy, pack.modern))
+        .collect();
+    assert_eq!(packs, [("New.zip", false, true), ("Old.zip", true, false)]);
+}
+
+#[test]
+fn lunar_with_only_a_newer_profile_still_imports_its_settings_and_packs() {
+    let tmp = TempDir::new();
+    tmp.write(".lunarclient/settings/game/profile_manager.json", "[]");
+    tmp.write(
+        ".lunarclient/profiles/1.21/options.txt",
+        "version:4671\nfov:0.5\nresourcePacks:[\"file/New.zip\"]\n",
+    );
+    tmp.write(".lunarclient/profiles/1.21/resourcepacks/New.zip", "PK");
+    let report = run(&tmp, Client::Lunar);
+    assert_eq!(
+        report.option_lines,
+        ["fov:90", "resourcePacks:[\"New.zip\"]"]
+    );
+    assert_eq!(report.packs.len(), 1);
+    assert!(report.packs[0].modern && !report.packs[0].legacy);
+}
+
+#[test]
+fn feather_is_read_from_the_game_folder_it_uses() {
+    let tmp = TempDir::new();
+    tmp.write(".minecraft/options.txt", "fov:70\nkey_key.jump:57\n");
+    tmp.write(
+        ".minecraft/feather/configuration/profiles/default.json",
+        r#"{"cps":{"enabled":"true"}}"#,
+    );
+    let report = run(&tmp, Client::Feather);
+    assert_eq!(report.option_lines, ["fov:70", "key_key.jump:57"]);
+    assert_eq!(change(&report, mako_mods::CPS).unwrap().enabled, Some(true));
+}

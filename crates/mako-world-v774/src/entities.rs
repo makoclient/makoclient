@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use mako_protocol::v774::debug::clientbound::ProjectilePower;
 use mako_protocol::v774::entities::clientbound::{
     ACTION_ADD_PLAYER, ACTION_UPDATE_DISPLAY_NAME, ACTION_UPDATE_GAME_MODE, ACTION_UPDATE_HAT,
@@ -165,6 +167,13 @@ pub struct EntityStore {
     arrived: u64,
     /// The item an entity had in its hand when the server said that it uses it.
     used: FxHashMap<i32, i32>,
+    /// See [`Self::crowd`].
+    crowd: u64,
+}
+
+fn new_crowd() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
 /// The living flags entry: bit 0 says the entity uses its item, bit 1 that it is in the off hand.
@@ -189,6 +198,12 @@ impl EntityStore {
         Self::default()
     }
 
+    /// Two stores with the same number hold the same entities, whatever has become of them since. An
+    /// empty one may have the number 0.
+    pub fn crowd(&self) -> u64 {
+        self.crowd
+    }
+
     /// The place of an entity in the order the server added them.
     pub fn arrival(&self, id: i32) -> u64 {
         self.arrivals.get(&id).map_or(0, |(number, _)| *number)
@@ -205,6 +220,7 @@ impl EntityStore {
 
     pub fn spawn(&mut self, p: &SpawnEntity) {
         self.arrived += 1;
+        self.crowd = new_crowd();
         self.arrivals
             .insert(p.entity_id, (self.arrived, p.position));
         self.told.remove(&p.entity_id);
@@ -249,6 +265,9 @@ impl EntityStore {
             if self.entities.remove(id).is_some() {
                 removed += 1;
             }
+        }
+        if removed > 0 {
+            self.crowd = new_crowd();
         }
         removed
     }
@@ -513,6 +532,8 @@ impl EntityStore {
     }
 
     pub fn get_mut(&mut self, id: i32) -> Option<&mut Entity> {
+        // Whoever asks may make another entity of it.
+        self.crowd = new_crowd();
         self.entities.get_mut(&id)
     }
 
@@ -538,6 +559,7 @@ impl EntityStore {
 
     pub fn clear(&mut self) {
         self.entities.clear();
+        self.crowd = 0;
         self.used.clear();
         self.told.clear();
     }
@@ -576,6 +598,7 @@ impl PlayerInfo {
 pub struct PlayerList {
     players: FxHashMap<u128, PlayerInfo>,
     generation: u64,
+    name_generation: u64,
 }
 
 impl PlayerList {
@@ -593,8 +616,23 @@ impl PlayerList {
         self.generation
     }
 
-    pub fn apply_update(&mut self, p: &PlayerInfoUpdate) {
+    /// Changes with every add or remove, but not with a ping or a game mode: a name only comes with
+    /// an add.
+    pub fn name_generation(&self) -> u64 {
+        self.name_generation
+    }
+
+    fn touch_names(&mut self) {
         self.generation = self.generation.wrapping_add(1);
+        self.name_generation = self.name_generation.wrapping_add(1);
+    }
+
+    pub fn apply_update(&mut self, p: &PlayerInfoUpdate) {
+        if p.actions & ACTION_ADD_PLAYER != 0 {
+            self.touch_names();
+        } else {
+            self.generation = self.generation.wrapping_add(1);
+        }
         for entry in &p.entries {
             let info = if p.actions & ACTION_ADD_PLAYER != 0 {
                 self.players
@@ -646,7 +684,7 @@ impl PlayerList {
     }
 
     pub fn apply_remove(&mut self, p: &PlayerInfoRemove) -> usize {
-        self.generation = self.generation.wrapping_add(1);
+        self.touch_names();
         let mut removed = 0;
         for uuid in &p.players {
             if self.players.remove(uuid).is_some() {
@@ -673,7 +711,7 @@ impl PlayerList {
     }
 
     pub fn clear(&mut self) {
-        self.generation = self.generation.wrapping_add(1);
+        self.touch_names();
         self.players.clear();
     }
 }
@@ -689,6 +727,29 @@ mod tests {
     use crate::{Dimension, World};
 
     use super::*;
+
+    #[test]
+    fn a_ping_changes_the_list_but_no_name() {
+        let mut players = PlayerList::new();
+        let mut update = |actions: u8| {
+            players.apply_update(&PlayerInfoUpdate {
+                actions,
+                entries: vec![PlayerInfoEntry {
+                    uuid: 1,
+                    name: Some("Steve".into()),
+                    latency: Some(40),
+                    ..Default::default()
+                }],
+            });
+            (players.generation(), players.name_generation())
+        };
+        let added = update(ACTION_ADD_PLAYER);
+        let pinged = update(ACTION_UPDATE_LATENCY);
+        assert!(pinged.0 != added.0 && pinged.1 == added.1);
+        assert_ne!(update(ACTION_ADD_PLAYER).1, pinged.1);
+        players.apply_remove(&PlayerInfoRemove { players: vec![1] });
+        assert_eq!(players.name_generation(), 3);
+    }
 
     /// `1.21.11-seen-use/a9_shield_enters` and `a10_shield_changes`, oracle run 52200222255.
     #[test]

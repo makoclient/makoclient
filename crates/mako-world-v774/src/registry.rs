@@ -1309,6 +1309,8 @@ pub struct RegistryLookups {
     /// By instrument registry id; `None` where the server sent no data.
     instruments: Vec<Option<Instrument>>,
     orders: FxHashMap<String, RegistryOrder>,
+    /// The names of the entity types once more: they are asked for all entities in every frame.
+    entity_types: Vec<Box<str>>,
     tags: FxHashMap<String, FxHashMap<String, Box<[i32]>>>,
     /// Highest level of each enchantment, by registry id, from the server's registry data.
     enchantment_max_levels: Vec<i32>,
@@ -1642,6 +1644,7 @@ impl RegistryLookups {
             return Err(RegistryError::TooManyRegistries(registries.len()));
         }
         let mut orders = FxHashMap::default();
+        let mut entity_types = Vec::new();
         let mut songs = Vec::new();
         let mut instruments = Vec::new();
         let mut enchantment_max_levels = Vec::new();
@@ -1732,6 +1735,9 @@ impl RegistryLookups {
                 order.by_name.insert(entry.id.as_str().into(), id);
                 order.names.push(entry.id.as_str().into());
             }
+            if registry.id == REGISTRY_ENTITY_TYPE {
+                entity_types.clone_from(&order.names);
+            }
             orders.insert(registry.id.clone(), order);
         }
         if tags.len() > MAX_REGISTRIES {
@@ -1755,6 +1761,7 @@ impl RegistryLookups {
             songs,
             instruments,
             orders,
+            entity_types,
             tags: tag_map,
             enchantment_max_levels,
             enchantment_names,
@@ -1821,6 +1828,9 @@ impl RegistryLookups {
                 .map(|(id, n)| (n.as_str().into(), id as u32))
                 .collect(),
         };
+        if registry == REGISTRY_ENTITY_TYPE {
+            self.entity_types.clone_from(&order.names);
+        }
         self.orders.insert(registry.to_string(), order);
     }
 
@@ -1939,7 +1949,9 @@ impl RegistryLookups {
     }
 
     pub fn entity_type_name(&self, id: i32) -> Option<&str> {
-        self.name(REGISTRY_ENTITY_TYPE, id)
+        self.entity_types
+            .get(usize::try_from(id).ok()?)
+            .map(AsRef::as_ref)
     }
 
     pub fn item_id(&self, name: &str) -> Option<u32> {

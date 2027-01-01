@@ -24,7 +24,7 @@ impl TempDir {
             if let Some(rest) = relative.strip_prefix(".minecraft") {
                 return base.join(format!("minecraft{rest}"));
             }
-            if [".dawn", ".badlion", "Badlion Client"]
+            if [".dawn", ".feather", ".badlion", "Badlion Client"]
                 .iter()
                 .any(|folder| relative.starts_with(folder))
             {

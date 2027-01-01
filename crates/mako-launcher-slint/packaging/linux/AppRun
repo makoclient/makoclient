@@ -1,3 +1,29 @@
 #!/bin/sh
+# After its update the 0.1.x launcher starts this file with its own environment, and paths in there point into the old
+# AppImage, which is unmounted a moment later. Libraries loaded from it would crash the new launcher, so these paths go,
+# LD_LIBRARY_PATH first, before any other program runs.
+clean() {
+  eval "list=\$$1"
+  kept=
+  set -f
+  IFS=:
+  for part in $list; do
+    case $part in
+      */.mount_* | */appimage_extracted_*) ;;
+      *) kept="${kept:+$kept:}$part" ;;
+    esac
+  done
+  unset IFS
+  set +f
+  if [ -n "$kept" ]; then export "$1=$kept"; else unset "$1"; fi
+}
+clean LD_LIBRARY_PATH
+for name in $(env | sed -n -e 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*\/\.mount_.*/\1/p' \
+  -e 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*\/appimage_extracted_.*/\1/p'); do
+  case $name in
+    APPDIR | APPIMAGE | ARGV0 | OWD | PWD | OLDPWD) ;;
+    *) clean "$name" ;;
+  esac
+done
 here="$(dirname "$(readlink -f "$0")")"
 exec "$here/usr/bin/mako-launcher" "$@"

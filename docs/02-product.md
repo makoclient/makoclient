@@ -24,7 +24,7 @@ These three are the targets. No other versions are planned. **Release (early acc
 
 - ARM64 and x64 packages are built on a machine of that architecture with the release scripts. GitHub Actions is not used for this while it is unpaid. macOS builds come from GitHub's Macs; we do not need to own a Mac, only test on one.
 - Linux packages: AppImage and `.deb` at launch. Flatpak later. ARM64 ships as AppImage first.
-- Windows installer: Tauri bundler (NSIS or MSI).
+- Windows installer: our own NSIS script (until 0.1.35 the Tauri bundler).
 
 ## Multiplayer only
 
@@ -68,6 +68,6 @@ Rules by the original mod's license: [08-legal.md](08-legal.md#mods-and-licenses
 
 ## UI
 
-- **Launcher:** Tauri (Rust + web UI). Feather's launcher is Electron (its `.exe` is 214 MB). Tauri uses the system WebView, so ours will be much smaller.
+- **Launcher:** [Slint](https://slint.dev), pure Rust without a web view, since 0.2.0 (before: Tauri). Feather's launcher is Electron (its `.exe` is 214 MB); ours has 26 MB.
 - **In-game UI:** our own, on wgpu.
 - Feather's launcher is a UX reference only. We look at it and run it. We do not copy its code, assets or design 1:1.
