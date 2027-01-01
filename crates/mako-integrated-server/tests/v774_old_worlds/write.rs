@@ -9,9 +9,9 @@ use base64::engine::general_purpose::STANDARD_NO_PAD;
 use mako_integrated_server::GameMode;
 use mako_integrated_server::v774::{
     ItemPatch, LocalServer, PlayerDataV774, SavedContainerV774, SavedItemEntityV774, SavedItemV774,
-    SavedMobV774, SavedMobsV774, SavedSlotV774, SavedStoveV774, SavedVitalsV774, SavesV774,
-    WorldTypeV774, read_meta, read_player, write_containers, write_item_entities, write_meta,
-    write_mobs, write_player,
+    SavedMobV774, SavedMobsV774, SavedOrbV774, SavedSlotV774, SavedStoveV774, SavedVitalsV774,
+    SavesV774, WorldTypeV774, read_meta, read_player, write_containers, write_item_entities,
+    write_meta, write_mobs, write_player,
 };
 use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::play::serverbound::SignUpdate;
@@ -166,7 +166,14 @@ fn mobs() -> SavedMobsV774 {
         gear: None,
     };
     let (ground, far) = (f64::from(GROUND), 200.5);
+    let orb = |value, age| SavedOrbV774 {
+        position: [far, ground, -far],
+        velocity: [0.0; 3],
+        value,
+        age,
+    };
     SavedMobsV774 {
+        orbs: vec![orb(37, 100), orb(7, 2000)],
         mobs: vec![
             SavedMobV774 {
                 growth: 12_000,

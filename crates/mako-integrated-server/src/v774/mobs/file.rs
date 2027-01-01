@@ -7,7 +7,9 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::Deserializer;
 
 use super::MobKind;
-use crate::v774::save::{MAX_SAVED_MOBS, SavedMobV774, SavedMobsV774};
+use crate::v774::save::{
+    MAX_SAVED_MOBS, MAX_SAVED_ORBS, SavedMobV774, SavedMobsV774, SavedOrbV774,
+};
 
 /// Entries of the list of mobs that this version cannot read, as they stand in the file and with a
 /// comma between them.
@@ -139,6 +141,12 @@ pub(in crate::v774) fn parse(bytes: &[u8]) -> Option<SavedMobsV774> {
     Some(SavedMobsV774 {
         mobs,
         others: OtherMobs(others.into()),
+        orbs: readable(
+            field("orbs"),
+            MAX_SAVED_ORBS,
+            SavedOrbV774::is_valid,
+            "experience orbs",
+        )?,
         populated: serde_json::from_str(field("populated")?).ok()?,
         populated_far: readable(
             field("populated_far"),
@@ -157,6 +165,9 @@ pub(in crate::v774) fn text(format: u32, saved: &SavedMobsV774) -> serde_json::R
     add(&mut mobs, &saved.others.0);
     let mut text = format!(r#"{{"format":{format},"mobs":[{mobs}]"#);
     drop(mobs);
+    if !saved.orbs.is_empty() {
+        add_field(&mut text, "orbs", &saved.orbs)?;
+    }
     add_field(&mut text, "populated", &saved.populated)?;
     if !saved.populated_far.is_empty() {
         add_field(&mut text, "populated_far", &saved.populated_far)?;

@@ -93,9 +93,9 @@ fn read_json(path: &Path) -> Value {
 /// What tells an entry of a list from the others.
 fn mark(entry: &Value) -> Option<&Value> {
     let marks = if entry.get("items").is_some() {
-        ["position"; 3]
+        ["position"; 4]
     } else {
-        ["slot", "item", "kind"]
+        ["slot", "item", "kind", "value"]
     };
     marks.iter().find_map(|mark| entry.get(mark))
 }

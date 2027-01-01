@@ -14,10 +14,11 @@ use super::{
     MobOutput, Mobs, PLAYER_HEIGHT, PlayerRef, SYNC_INTERVAL, UUID_PREFIX, VOID_DEPTH, World,
 };
 use crate::v774::game_data::EntityIds;
+use crate::v774::save::{MAX_SAVED_ORBS, SavedOrbV774};
 use crate::v774::server::{MAX_QUANTIZED_DELTA, quantized};
 
 const ORB_VALUE_INDEX: u8 = 8;
-pub(super) const MAX_ORBS: usize = 256;
+pub(super) const MAX_ORBS: usize = MAX_SAVED_ORBS;
 
 /// An experience orb on the ground that flies to a nearby player.
 #[derive(Debug, Clone)]
@@ -31,7 +32,7 @@ pub(super) struct Orb {
 }
 
 const ORB_SIZE: (f64, f64) = (0.5, 0.5);
-const ORB_LIFETIME: u32 = 6000;
+pub(in crate::v774) const ORB_LIFETIME: u32 = 6000;
 const ORB_PULL_RANGE: f64 = 8.0;
 const ORB_PICKUP_RANGE: f64 = 1.0;
 
@@ -84,6 +85,38 @@ impl Mobs {
         let payloads = orb.spawn_payloads(&self.entity_ids);
         self.orbs.push(orb);
         payloads
+    }
+
+    /// The orbs that the next tick would keep, the oldest first. When there are too many, those are
+    /// left out.
+    pub(super) fn saved_orbs(&self) -> Vec<SavedOrbV774> {
+        let all = self.orbs.iter().map(|orb| SavedOrbV774 {
+            position: orb.position,
+            velocity: orb.velocity,
+            value: orb.value,
+            age: orb.age,
+        });
+        let mut orbs: Vec<_> = all.filter(SavedOrbV774::is_valid).collect();
+        if orbs.len() > MAX_SAVED_ORBS {
+            orbs.sort_by_key(|orb| orb.age);
+            orbs.truncate(MAX_SAVED_ORBS);
+            orbs.reverse();
+        }
+        orbs
+    }
+
+    pub(super) fn restore_orbs(&mut self, saved: &[SavedOrbV774]) {
+        for orb in saved {
+            let orb = Orb {
+                id: self.allocate(),
+                position: orb.position,
+                velocity: orb.velocity,
+                value: orb.value,
+                age: orb.age,
+                sent: orb.position,
+            };
+            self.orbs.push(orb);
+        }
     }
 
     pub(super) fn tick_orbs(

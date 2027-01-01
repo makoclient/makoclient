@@ -42,6 +42,7 @@ pub(super) use file::{parse as parse_file, text as file_text};
 pub use husbandry::{Husbandry, ItemUse};
 pub use kinds::MobKind;
 pub(crate) use lightning::DAMAGE_LIGHTNING;
+pub(super) use orbs::ORB_LIFETIME;
 pub(super) use sounds::{named_sound_payload, sound_payload};
 pub use spawn_lists::SpawnLists;
 
@@ -525,6 +526,7 @@ impl Mobs {
                 })
                 .collect(),
             others: self.others.clone(),
+            orbs: self.saved_orbs(),
             populated,
             populated_far,
         };
@@ -543,6 +545,7 @@ impl Mobs {
             self.populated.restore(region);
         }
         self.others = saved.others.clone();
+        self.restore_orbs(&saved.orbs);
         for entry in &saved.mobs {
             let Some(kind) = MobKind::from_name(&entry.kind) else {
                 continue;

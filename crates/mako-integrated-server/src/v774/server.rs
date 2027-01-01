@@ -711,8 +711,7 @@ impl State {
         self.broadcast(&broadcasts);
     }
 
-    /// The mobs' tick: spawning, movement, fights. Applies what comes out of it.
-    fn tick_mobs(&mut self) {
+    fn drop_death_experience(&mut self) {
         let mut orbs = Vec::new();
         for peer in self.peers.values_mut() {
             if let Some((position, points)) = peer.session.take_death_experience() {
@@ -722,6 +721,11 @@ impl State {
         if !orbs.is_empty() {
             self.broadcast(&orbs);
         }
+    }
+
+    /// The mobs' tick: spawning, movement, fights. Applies what comes out of it.
+    fn tick_mobs(&mut self) {
+        self.drop_death_experience();
         let radius = self.config.simulation();
         let players: Vec<PlayerRef> = self
             .peers
@@ -1249,6 +1253,7 @@ impl State {
 
     /// Saves everything. What fails is tried again by the next save.
     fn save_all(&mut self) {
+        self.drop_death_experience();
         // The files know no falling blocks, so these come down before. The ones that still wait to
         // fall are part of the world.
         let mut drops = Vec::new();
@@ -1357,6 +1362,10 @@ impl State {
         }
         peer.session.put_away(&mut out);
         self.spawn_drops(out.drops);
+        if let Some((position, points)) = peer.session.take_death_experience() {
+            let orb = self.mobs.spawn_orb(position, points);
+            self.broadcast(&orb);
+        }
         if peer.announced {
             let mut payloads = Vec::new();
             if let Ok(payload) = (ent_cb::RemoveEntities {
@@ -2047,6 +2056,35 @@ mod tests {
             (8192, Some(0)),
             "all of it lies on the ground"
         );
+    }
+
+    /// Experience comes out of the dead with the next tick, and a save can be before it.
+    #[test]
+    fn no_save_loses_what_a_dead_player_left() {
+        use super::hostile_tests::{OWNER, Server, config};
+        for leaves in [false, true] {
+            let mut server = Server::new(config());
+            let temp = tempfile::tempdir().unwrap();
+            let saves = SavesV774::new(Some(temp.path().join("saves")));
+            let (folder, _) = saves
+                .create("Test", 0, GameMode::Survival, WorldTypeV774::Flat, 0)
+                .unwrap();
+            let config = &server.state.config;
+            let (blocks, items) = (config.blocks.clone(), config.items.clone());
+            server.state.save = Some(saves.open_locked(&folder, blocks, items).unwrap());
+            let session = &mut server.state.peers.get_mut(&OWNER).unwrap().session;
+            session.set_level(16, &mut Output::default()).unwrap();
+            session.end(&mut Output::default()).unwrap();
+            if leaves {
+                server.state.handle(Inbound::Close(OWNER));
+            } else {
+                server.state.save_all();
+            }
+            let dir = saves.dir(&folder).unwrap();
+            let mobs = super::super::save::read_mobs(&dir).unwrap();
+            let points: i32 = mobs.orbs.iter().map(|orb| orb.value).sum();
+            assert_eq!(points, 100, "leaves: {leaves}");
+        }
     }
 
     /// The item stays in the world, so the connection would end again at every start.

@@ -43,6 +43,8 @@ const MOB_FILE: &str = "mobs.json";
 pub const MOB_FORMAT: u32 = 1;
 /// More do not live in a world. Versions up to 0.2.1 put a file with more than 16,384 aside.
 pub(super) const MAX_SAVED_MOBS: usize = 65_536;
+/// More orbs neither lie in a world nor are saved.
+pub(super) const MAX_SAVED_ORBS: usize = 4096;
 /// Room for that many mobs and for more chunks than a player sees in weeks of flying.
 const MAX_MOB_BYTES: u64 = 64 * 1024 * 1024;
 pub const CONTAINER_FORMAT: u32 = 1;
@@ -420,13 +422,36 @@ impl SavedMobV774 {
     }
 }
 
-/// The mobs of a world and the chunks that already got their animals. `mobs/file.rs` writes the file.
+/// Experience on the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedOrbV774 {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub value: i32,
+    pub age: u32,
+}
+
+impl SavedOrbV774 {
+    /// The real server saves the value as a short.
+    pub(super) fn is_valid(&self) -> bool {
+        let within = |list: &[f64; 3], most: f64| list.iter().all(|v| v.abs() < most);
+        within(&self.position, 3.0e7)
+            && within(&self.velocity, 100.0)
+            && (1..=i32::from(i16::MAX)).contains(&self.value)
+            && self.age < mobs::ORB_LIFETIME
+    }
+}
+
+/// The mobs of a world, its experience and the chunks that already got their animals.
+/// `mobs/file.rs` writes the file.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct SavedMobsV774 {
     pub mobs: Vec<SavedMobV774>,
     /// Mobs that this version cannot read, as they stand in the file.
     #[serde(skip)]
     pub others: mobs::OtherMobs,
+    /// Versions up to 0.2.1 do not know this field.
+    pub orbs: Vec<SavedOrbV774>,
     pub populated: Vec<[i32; 2]>,
     /// The chunks that do not fit in `populated`. Versions up to 0.2.1 do not know this field.
     pub populated_far: Vec<SavedRegion>,
@@ -436,6 +461,7 @@ impl SavedMobsV774 {
     fn is_empty(&self) -> bool {
         self.mobs.is_empty()
             && self.others.is_empty()
+            && self.orbs.is_empty()
             && self.populated.is_empty()
             && self.populated_far.is_empty()
     }
