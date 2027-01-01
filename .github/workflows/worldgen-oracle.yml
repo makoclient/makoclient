@@ -6,12 +6,20 @@ name: Worldgen oracle
 # are never committed; only the per-section hash files may be.
 
 on:
-  # Manual runs need this file on main; until then, pushes to worldgen branches run it with the defaults.
   push:
-    branches: ['feat/vanilla-worldgen*']
+    branches: [main]
     paths:
       - 'crates/mako-integrated-server/src/v774/worldgen/**'
       - 'crates/mako-difftest/tests/worldgen_1211.rs'
+      - 'crates/mako-difftest/tests/golden/1.21.11/**'
+      - 'tools/worldgen-oracle/**'
+      - '.github/workflows/worldgen-oracle.yml'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'crates/mako-integrated-server/src/v774/worldgen/**'
+      - 'crates/mako-difftest/tests/worldgen_1211.rs'
+      - 'crates/mako-difftest/tests/golden/1.21.11/**'
       - 'tools/worldgen-oracle/**'
       - '.github/workflows/worldgen-oracle.yml'
   workflow_dispatch:
@@ -23,7 +31,7 @@ on:
         description: Stage data packs (space separated; B0 biomes, S0, P_NOCAVE, P_NO3D, P_3D, P_3DRAW, FULL)
         default: B0 S0
       runs:
-        description: JSON list of {preset, center, radius}; one job each
+        description: JSON list of {preset, center, radius}
         default: '[{"preset":"normal","center":"0 0","radius":16}]'
       blend:
         description: Blended-noise seeding hypothesis (terrain, world, java or all)
@@ -33,58 +41,65 @@ permissions:
   contents: read
 
 concurrency:
-  group: worldgen-oracle-${{ github.ref }}
-  cancel-in-progress: true
+  group: worldgen-oracle-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   oracle:
-    name: oracle (${{ matrix.run.preset }}, center ${{ matrix.run.center }}, radius ${{ matrix.run.radius }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        run: ${{ fromJSON(inputs.runs || '[{"preset":"amplified","center":"0 0","radius":8},{"preset":"normal","center":"12000 -9000","radius":8},{"preset":"normal","center":"-15 -6","radius":4}]') }}
+    timeout-minutes: ${{ github.event_name == 'workflow_dispatch' && 300 || 60 }}
+    env:
+      MAKO_WORLDGEN_SEEDS: ${{ inputs.seeds || '0 mako 7489375462958107353' }}
+      MAKO_WORLDGEN_STAGES: ${{ inputs.stages || 'B0 S0' }}
+      RUNS: ${{ inputs.runs || '[{"preset":"amplified","center":"0 0","radius":8},{"preset":"normal","center":"12000 -9000","radius":8},{"preset":"normal","center":"-15 -6","radius":4}]' }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '21'
-      - name: Golden worlds from the vanilla server
-        env:
-          SEEDS: ${{ inputs.seeds || '0 mako 7489375462958107353' }}
-          STAGES: ${{ inputs.stages || 'B0 S0 P_NOCAVE P_NO3D P_3D P_3DLOW' }}
-          PRESET: ${{ matrix.run.preset }}
-          CENTER: ${{ matrix.run.center }}
-          RADIUS: ${{ matrix.run.radius }}
+      - name: Cache key
+        id: key
         run: |
           set -euo pipefail
-          case "$RADIUS" in ''|*[!0-9]*) echo "radius must be a number"; exit 1 ;; esac
-          case "$PRESET" in normal|large_biomes|amplified) ;; *) echo "unknown preset"; exit 1 ;; esac
-          read -r -a seeds <<< "$SEEDS"
-          read -r -a stages <<< "$STAGES"
-          read -r -a center <<< "$CENTER"
-          # B0 needs the biome parameter list from the jar's data generator (never committed).
-          reports=()
-          case " $STAGES " in *" B0 "*) reports=(--reports "$RUNNER_TEMP/wg/generated") ;; esac
-          python3 -I tools/worldgen-oracle/oracle.py --work "$RUNNER_TEMP/wg" --out golden "${reports[@]}" \
-            --stages "${stages[@]}" --radius "$RADIUS" --center "${center[@]}" --preset "$PRESET" \
-            --seeds "${seeds[@]}"
-          ls -la golden
-      - name: Artifact name
-        id: name
-        env:
-          PRESET: ${{ matrix.run.preset }}
-          CENTER: ${{ matrix.run.center }}
-        run: echo "suffix=${PRESET}-$(echo "$CENTER" | tr ' ' '_')-${{ github.run_id }}" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@v7
-        if: always()
+          read -r -a seeds <<< "$MAKO_WORLDGEN_SEEDS"
+          read -r -a stages <<< "$MAKO_WORLDGEN_STAGES"
+          key="$(python3 -I tools/worldgen-oracle/oracle.py --key --runs "$RUNS" --stages "${stages[@]}" --seeds "${seeds[@]}")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+      # Only what the server generated (plan, section 4.1). Jars and their JSON are fetched again every time.
+      - uses: actions/cache/restore@v6
+        id: cache
         with:
-          name: worldgen-golden-${{ steps.name.outputs.suffix }}
+          path: |
+            golden/*/*.gz
+            golden/*/*.hashes
+          key: ${{ steps.key.outputs.key }}
+      - name: Golden worlds from the vanilla server
+        run: |
+          set -euo pipefail
+          read -r -a seeds <<< "$MAKO_WORLDGEN_SEEDS"
+          read -r -a stages <<< "$MAKO_WORLDGEN_STAGES"
+          # The biome tests need the biome parameter list from the jar's data generator (never committed).
+          python3 -I tools/worldgen-oracle/oracle.py --work "$RUNNER_TEMP/wg" --out golden --reuse \
+            --reports "$RUNNER_TEMP/wg/generated" --runs "$RUNS" --stages "${stages[@]}" --seeds "${seeds[@]}"
+          ls -la golden/*
+      - uses: actions/cache/save@v6
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            golden/*/*.gz
+            golden/*/*.hashes
+          key: ${{ steps.key.outputs.key }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ always() && github.event_name == 'workflow_dispatch' }}
+        with:
+          name: worldgen-golden-${{ github.run_id }}
           path: golden/
           retention-days: 7
       - name: System libraries
@@ -93,21 +108,46 @@ jobs:
           sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev libfontconfig1-dev pkg-config
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # One test at a time, so that the times per chunk can be compared between runs.
       - name: Compare our generator
         env:
           MAKO_WORLDGEN_JAR: ${{ runner.temp }}/wg/client-1.21.11.jar
-          MAKO_WORLDGEN_GOLDEN: ${{ github.workspace }}/golden
           MAKO_WORLDGEN_BLEND: ${{ inputs.blend || 'terrain' }}
           MAKO_WORLDGEN_BIOME_PARAMS: ${{ runner.temp }}/wg/generated/reports/biome_parameters/minecraft/overworld.json
-          MAKO_WORLDGEN_REPORT: ${{ github.workspace }}/golden/report.txt
-        run: cargo test --release -p mako-difftest --test worldgen_1211 -- --nocapture
+        run: |
+          status=0
+          for dir in "$GITHUB_WORKSPACE"/golden/*/; do
+            echo "== $(basename "$dir")"
+            MAKO_WORLDGEN_GOLDEN="$dir" MAKO_WORLDGEN_REPORT="${dir}report.txt" \
+              cargo test --release -p mako-difftest --test worldgen_1211 -- --nocapture --test-threads=1 || status=1
+          done
+          exit $status
+      - name: Table in the job summary
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          {
+            echo "Our generator against the real server. Times are for one thread on $(lscpu | sed -n 's/^Model name: *//p')."
+            echo
+            echo "| Area (preset, center, radius) | Seed | Stage | Compared | Identical | Wrong | Exact chunks | Lowest allowed (exact chunks; for biomes, identical) | Time per chunk |"
+            echo "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          rows=0
+          for table in golden/*/blocks.md golden/*/biomes.md; do
+            [ -s "$table" ] || continue
+            sed "s/^/| $(basename "$(dirname "$table")") /" "$table" | tee -a "$GITHUB_STEP_SUMMARY"
+            rows=$((rows + 1))
+          done
+          [ "$rows" -gt 0 ] || { echo "nothing was compared" | tee -a "$GITHUB_STEP_SUMMARY"; exit 1; }
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: worldgen-report-${{ steps.name.outputs.suffix }}
+          name: worldgen-report-${{ github.run_id }}
           path: |
-            golden/report.txt
-            golden/biome-report.txt
-            golden/*.hashes
-            golden/*.server.log
+            golden/*/report.txt
+            golden/*/biome-report.txt
+            golden/*/*.hashes
+            golden/*/*.server.log
           retention-days: 30
