@@ -24,6 +24,8 @@ const SCENE: &str =
     include_str!("../../../../../mako-difftest/traces/1.21.11-server-wear/scene.json");
 const TABLES: &str =
     include_str!("../../../../../mako-difftest/traces/1.21.11-server-wear/tables.json");
+mod armour;
+
 const PROBE: u64 = 2;
 /// The block that is dug, beside the player.
 const AT: BlockPos = BlockPos { x: 2, y: -60, z: 0 };
@@ -47,7 +49,7 @@ const LASTS: i32 = 250;
 
 /// The components of an item of the scene or the tables that are about wear.
 fn components(name: &str) -> Value {
-    let kind = name.split_once('_').map_or(name, |(_, kind)| kind);
+    let (material, kind) = name.split_once('_').unwrap_or(("", name));
     // The dig has to be over as soon as in the scene.
     let rules = match name {
         "iron_pickaxe" => {
@@ -67,9 +69,17 @@ fn components(name: &str) -> Value {
         "sword" | "mace" | "trident" => json!({"minecraft:weapon": {},
             "minecraft:tool": {"damage_per_block": 2, "rules": rules}}),
         "shears" => json!({"minecraft:tool": {"rules": rules}}),
+        "elytra" => json!({"minecraft:equippable": {"slot": "chest", "damage_on_hurt": false}}),
+        "helmet" => json!({"minecraft:equippable": {"slot": "head"}}),
+        "chestplate" => json!({"minecraft:equippable": {"slot": "chest"}}),
+        "leggings" => json!({"minecraft:equippable": {"slot": "legs"}}),
+        "boots" => json!({"minecraft:equippable": {"slot": "feet"}}),
         "bow" => json!({}),
         _ => return json!({"minecraft:max_stack_size": 64}),
     };
+    if material == "netherite" {
+        all["minecraft:damage_resistant"] = json!({"types": "#minecraft:is_fire"});
+    }
     all["minecraft:max_stack_size"] = json!(1);
     all["minecraft:max_damage"] = json!(LASTS);
     all["minecraft:damage"] = json!(0);
@@ -83,7 +93,10 @@ fn items(scene: &Value, tables: &Value) -> ItemRegistry {
         names[usize::try_from(id.as_u64().unwrap()).unwrap()] = format!("minecraft:{name}");
     }
     let dug = tables["dug"].as_object().unwrap().keys().cloned();
-    for name in dug.map(|name| format!("minecraft:{name}")) {
+    for name in dug
+        .chain(armour::pieces())
+        .map(|name| format!("minecraft:{name}"))
+    {
         if !names.contains(&name) {
             names.push(name);
         }

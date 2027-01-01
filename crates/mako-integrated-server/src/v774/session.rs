@@ -504,6 +504,8 @@ pub struct Session {
     /// Ticks spent freezing in powder snow, 0 to 140 (entity data 7).
     frozen: i32,
     attributes: attributes::Attributes,
+    /// The slots of armour that wore and that the player has not been told of.
+    worn_out: Vec<usize>,
     digging: Option<(BlockPos, u64)>,
     eating: Option<food::Eating>,
     rng: Rng,
@@ -646,6 +648,9 @@ impl Session {
         if tick.extinguished {
             self.play_sound(SOUND_EXTINGUISH, 0.7, 1.6, out);
         }
+        if let Some((hazard, amount)) = tick.armoured {
+            self.wear_armour(amount, hazard.damage_type(), out)?;
+        }
         let Some((hazard, change)) = tick.damage else {
             return Ok(());
         };
@@ -766,6 +771,7 @@ impl Session {
             ticks: 0,
             frozen: 0,
             attributes: Default::default(),
+            worn_out: Vec::new(),
             digging: None,
             eating: None,
             window_kind: 0,
@@ -900,6 +906,28 @@ impl Session {
 
     pub fn experience_total(&self) -> i32 {
         self.xp_total
+    }
+
+    /// Hurts the player as a mob or a blast does: `amount` is the damage before armour, which takes
+    /// its share and wears.
+    pub(super) fn take_hit(
+        &mut self,
+        amount: f32,
+        event: hud_cb::DamageEvent,
+        knockback: Option<[f64; 3]>,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        let damage_type = event.source_type_id;
+        if !self.vulnerable() || !super::mobs::armour_applies(damage_type) {
+            return self.take_damage(amount, Some(event), knockback, out);
+        }
+        let (points, toughness) = self.armour();
+        let left = super::mobs::armour_reduction(amount, points, toughness);
+        let counted = self.vitals.counted(amount);
+        self.wear_armour(counted, damage_type, out)?;
+        self.take_damage(left, Some(event), knockback, out)?;
+        self.vitals.hit_before_armour(amount);
+        Ok(())
     }
 
     /// Hurts the player. `event` is the damage event for everyone, `knockback` the motion the

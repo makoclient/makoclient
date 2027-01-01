@@ -824,15 +824,9 @@ impl State {
                 hit.attacker
                     .map(|(_, kind)| kind.name().trim_start_matches("minecraft:")),
             );
-            let amount = if super::mobs::armour_applies(hit.damage_type) {
-                let (points, toughness) = peer.session.armour();
-                super::mobs::armour_reduction(hit.amount, points, toughness)
-            } else {
-                hit.amount
-            };
             if peer
                 .session
-                .take_damage(amount, Some(event), knockback, &mut reply)
+                .take_hit(hit.amount, event, knockback, &mut reply)
                 .is_err()
             {
                 continue;

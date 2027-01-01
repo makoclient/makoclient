@@ -199,6 +199,7 @@ impl Session {
             let entity_id = self.entity_id;
             out.send_all(&SetEntityData { entity_id, entries })?;
         }
+        self.tell_wear(out)?;
         self.tell_attributes(changed, out)
     }
 

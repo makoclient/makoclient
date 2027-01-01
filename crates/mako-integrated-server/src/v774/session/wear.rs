@@ -11,6 +11,8 @@ use serde_json::Value;
 use super::body::OFF_HAND;
 use super::{MAIN_HAND, Output, Session, SessionError};
 
+mod armour;
+
 const MAX_DAMAGE_ID: i32 = 2;
 const DAMAGE_ID: i32 = 3;
 const TOOL_ID: i32 = 28;
@@ -25,7 +27,14 @@ const STABS: &str = "minecraft:piercing_weapon";
 
 /// The entity event that tells everybody that the item in a slot of the player's menu broke.
 fn broken(menu: usize) -> i8 {
-    if menu == OFF_HAND { 48 } else { 47 }
+    match menu {
+        5 => 49,
+        6 => 50,
+        7 => 51,
+        8 => 52,
+        OFF_HAND => 48,
+        _ => 47,
+    }
 }
 
 /// A component of a stack: its own, or that of its item.
@@ -212,7 +221,9 @@ mod tests {
         "minecraft:iron_spear": {"components": {"minecraft:max_damage": 250, "minecraft:damage": 0,
             "minecraft:weapon": {}, "minecraft:piercing_weapon": {}}},
         "minecraft:shears": {"components": {"minecraft:max_damage": 238, "minecraft:damage": 0,
-            "minecraft:tool": {"rules": []}}}}"##;
+            "minecraft:tool": {"rules": []}}},
+        "minecraft:iron_boots": {"components": {"minecraft:max_damage": 195, "minecraft:damage": 0,
+            "minecraft:equippable": {"slot": "feet"}}}}"##;
 
     pub(super) fn session() -> Session {
         Session::new(ServerConfig {
