@@ -11,6 +11,7 @@ mod experience;
 mod field;
 pub mod fishing;
 mod food;
+mod ground;
 mod inhabited;
 mod orbs;
 mod persist;
@@ -43,6 +44,7 @@ pub use field::Pickup;
 use field::{DEATH_PICKUP_DELAY, DropField, PICKUP_DELAY};
 use fishing::{Fishing, ITEM_FISHING_ROD, RodUse};
 use food::meal_of;
+pub use ground::Ground;
 use inhabited::Inhabited;
 use orbs::OrbField;
 pub use rng::Rng;
@@ -382,7 +384,13 @@ impl Survival {
         std::mem::take(&mut self.dirty)
     }
 
-    pub fn snapshot(&self, world: &World, near: [f64; 3]) -> PlayerData {
+    /// `flight_of` says where a dropped item is now and how it moves.
+    pub fn snapshot(
+        &self,
+        world: &World,
+        near: [f64; 3],
+        flight_of: impl Fn(i32) -> Option<([f64; 3], [f64; 3])>,
+    ) -> PlayerData {
         let dead = self.is_survival() && self.vitals.is_dead();
         let lost = dead && !self.keep_inventory;
         PlayerData {
@@ -395,7 +403,7 @@ impl Survival {
                 persist::saved_inventory(&world.inventory)
             },
             spawn: Some(self.spawn),
-            drops: self.drops.saved(&world.entities, near),
+            drops: self.drops.saved(&world.entities, near, flight_of),
             mobs: None,
             experience: (!lost).then(|| SavedExperience {
                 seed: Some(i64::from(self.enchant_seed)),
@@ -484,6 +492,18 @@ impl Survival {
 
     pub fn set_paused(&mut self, paused: bool) {
         self.clock.set_paused(paused);
+    }
+
+    /// Decides which items and orbs on the ground wait in the next tick. `place_of` says where one
+    /// is after its last tick.
+    pub fn settle_ground(
+        &mut self,
+        world: &mut World,
+        ground: &Ground,
+        place_of: impl Fn(i32) -> Option<[f64; 3]>,
+    ) {
+        self.drops.settle(world, ground, &place_of);
+        self.orbs.settle(world, ground, &place_of);
     }
 
     pub fn tick(
@@ -1449,7 +1469,7 @@ mod tests {
         let mut world = world();
         let mut survival = lived_in(&mut world);
         survival.xp.add(321);
-        let data = survival.snapshot(&world, SPAWN);
+        let data = survival.snapshot(&world, SPAWN, |_| None);
         let text = serde_json::to_string(&data).expect("json");
         let data: PlayerData = serde_json::from_str(&text).expect("parse");
         let mut fresh = Survival::new(Mode::Survival, SPAWN, None);
@@ -2124,7 +2144,7 @@ mod tests {
     fn the_player_state_survives_a_save_and_load() {
         let mut world = world();
         let survival = lived_in(&mut world);
-        let data = survival.snapshot(&world, [0.0, 70.0, 0.0]);
+        let data = survival.snapshot(&world, [0.0, 70.0, 0.0], |_| None);
         let text = serde_json::to_string(&data).expect("json");
         let data: PlayerData = serde_json::from_str(&text).expect("parse");
 
@@ -2157,7 +2177,7 @@ mod tests {
         let mut survival = lived_in(&mut world);
         survival.vitals.hurt(Damage::Void, 100.0, 0);
         assert!(survival.vitals.is_dead());
-        let data = survival.snapshot(&world, [0.0, 70.0, 0.0]);
+        let data = survival.snapshot(&world, [0.0, 70.0, 0.0], |_| None);
         assert!(data.dead);
         assert!(data.inventory.is_empty());
         assert!(data.vitals.is_none());
@@ -2179,7 +2199,7 @@ mod tests {
         let experience = survival.xp.saved();
         survival.vitals.hurt(Damage::Void, 100.0, 0);
         assert!(survival.vitals.is_dead());
-        let data = survival.snapshot(&world, [0.0, 70.0, 0.0]);
+        let data = survival.snapshot(&world, [0.0, 70.0, 0.0], |_| None);
         let text = serde_json::to_string(&data).expect("json");
         let data: PlayerData = serde_json::from_str(&text).expect("parse");
         assert!(data.dead);
@@ -2397,7 +2417,7 @@ mod tests {
         let at = survival.respawn(&mut world, None);
         assert!((at[0] - 4.5).abs() <= 1.0 && (at[2] - 5.0).abs() <= 1.5);
         assert!(!survival.take_bed_missing());
-        let data = survival.snapshot(&world, SPAWN);
+        let data = survival.snapshot(&world, SPAWN, |_| None);
         assert_eq!(data.bed, Some(head));
         let mut restored = Survival::new(Mode::Survival, SPAWN, None);
         restored.restore(&mut world, &data);
