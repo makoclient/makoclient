@@ -783,15 +783,17 @@ pub struct GuiAtlas {
     pub grass: u32,
     pub foliage: u32,
     /// The sheets a pack draws finer than the atlas holds them, with their places in it.
-    pub finer: Vec<([u32; 4], Image)>,
+    pub finer: FinerSheets,
 }
+
+pub type FinerSheets = Vec<([u32; 4], Image)>;
 
 /// What the finer sheets of a pack may take together.
 const FINER_SHEET_BYTES: usize = 256 * 1024 * 1024;
 
 /// Halves the sheets until all of them fit [`FINER_SHEET_BYTES`], dropping those no finer than the
 /// atlas then.
-fn fit_finer_sheets(finer: &mut Vec<([u32; 4], Image)>) {
+fn fit_finer_sheets(finer: &mut FinerSheets) {
     let mut side = MAX_IMAGE_SIZE;
     while finer
         .iter()
@@ -1073,7 +1075,7 @@ impl VersionJar {
         })
     }
 
-    fn gui_sheets(&mut self) -> Result<(Image, Vec<([u32; 4], Image)>)> {
+    fn gui_sheets(&mut self) -> Result<(Image, FinerSheets)> {
         let size = GUI_ATLAS_SIZE as usize;
         let mut rgba = vec![0u8; size * GUI_ATLAS_HEIGHT as usize * 4];
         let mut raw = Vec::with_capacity(GUI_SHEETS.len());
@@ -1729,6 +1731,9 @@ fn decode_batched<K: Send>(
     decode(batch);
 }
 
+/// The textures, the files that cannot be read and the widest side the textures were kept at.
+type Decoded = (Tiles, Vec<(String, String)>, u32);
+
 /// Decodes the textures and shapes each with `fit`. When their first frames take more than
 /// `budget`, or their further frames more than the animations may, all of them are made smaller.
 /// The second list names the files that cannot be read, as path and texture name.
@@ -1737,7 +1742,7 @@ fn decode_textures(
     budget: usize,
     batch_limit: u64,
     fit: impl Fn(Image) -> Image + Sync,
-) -> Result<(Tiles, Vec<(String, String)>, u32)> {
+) -> Result<Decoded> {
     let mut tiles: Tiles = Vec::new();
     let mut broken = Vec::new();
     let mut used = [0, 0];
