@@ -138,7 +138,8 @@ fn whole_pixels(length: f32, scale: f32) -> f32 {
     (length * scale).round() / scale
 }
 
-/// The next line stands below in grey, and moves up into the light when it is sung.
+/// The next line stands below in grey, and moves up into the light when it is sung. Only then comes
+/// the one after it.
 fn words(p: &mut Painter, top: f32, words: &Words) {
     p.grow(WORDS_WIDTH, top + ROW + TEXT_H);
     let come = (words.age / COMING).clamp(0.0, 1.0);
@@ -159,7 +160,8 @@ fn words(p: &mut Painter, top: f32, words: &Words) {
     } else {
         (p.ink, 1.0)
     };
-    p.faded(0.0, top + ROW, words.rows[1], color, alpha * come);
+    let late = (2.0 * come - 1.0).max(0.0);
+    p.faded(0.0, top + ROW, words.rows[1], color, alpha * late);
 }
 
 #[cfg(test)]

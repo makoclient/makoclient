@@ -6,7 +6,7 @@ pub(super) const HEIGHT: usize = 288;
 /// All lengths of the words are in em, the size of the font. Around them is clear room for the glow.
 pub(super) const MARGIN: f32 = 1.0;
 /// From one row to the next.
-pub(super) const ROW: f32 = 1.2;
+pub(super) const ROW: f32 = 1.3;
 /// How high a capital letter is.
 pub(super) const CAP: f32 = 0.7;
 /// How far from the edge of a letter the distance to it is kept.
@@ -413,10 +413,37 @@ mod tests {
         let long = "These words need more than one row";
         let long = WordsPicture::smooth(long, &font).unwrap();
         assert_eq!(long.rows, 2);
-        assert!((long.half_height() - 0.95).abs() < 1e-5);
+        assert!((long.half_height() - 1.0).abs() < 1e-5);
         assert!(long.wide < 11.5);
         let high = long.texels[..WIDTH].iter().all(|texel| texel[1] < 2);
         assert!(high, "the glow reaches the edge of the picture");
+    }
+
+    #[test]
+    fn letters_stay_in_the_row_the_shader_gives_them() {
+        const BELOW: f32 = 0.295;
+        let shader = include_str!("../sky_words.wgsl");
+        let measures = [
+            ("ROW", ROW),
+            ("CAP", CAP),
+            ("REACH", REACH),
+            ("BELOW", BELOW),
+        ];
+        for (name, value) in measures {
+            let same = shader.contains(&format!("const {name}: f32 = {value};"));
+            assert!(same, "{name}");
+        }
+        let font = SmoothFont::load().unwrap();
+        for c in "gjpqyçýğşșţțąęQ()ÁČĎÉĚÍŇÓŘŠŤÚŮÝŽÄÖÜÅŐŰŚŹŻİ".chars()
+        {
+            assert!(font.0.has_glyph(c), "{c}");
+            let bounds = font.0.metrics(c, 1.0).bounds;
+            let (low, high) = (bounds.ymin, bounds.ymin + bounds.height);
+            assert!(
+                low > CAP + BELOW - ROW && high < CAP + BELOW,
+                "{c}: {low} {high}"
+            );
+        }
     }
 
     #[test]
