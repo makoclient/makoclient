@@ -4,7 +4,7 @@ use std::path::Path;
 
 use mako_mods::{
     BUILTIN, CHUNK_BORDERS, CPS, CUSTOM_SKY, ENVIRONMENT, FPS, HEALTH_INDICATOR, MENU_BLUR,
-    MOTION_BLUR, ModConfig, PARTICLE_CHANGER, SHADERS, SettingKind,
+    MOTION_BLUR, ModConfig, NOW_PLAYING, PARTICLE_CHANGER, SHADERS, SettingKind, SettingValue,
 };
 use serde_json::{Map, Value};
 
@@ -501,6 +501,7 @@ fn strip_local(config: &mut ModConfig) {
     config.set_theme_file(None);
     config.set_shader_pack(None);
     config.set_kill_sound_file(None);
+    config.set_value(NOW_PLAYING, "lyrics", SettingValue::Choice(0));
     config.copy_screenshots = false;
 }
 
@@ -509,6 +510,8 @@ pub fn keep_local(shared: &mut ModConfig, own: &ModConfig) {
     shared.copy_screenshots = own.copy_screenshots;
     shared.set_shader_pack(own.shader_pack());
     shared.set_kill_sound_file(own.kill_sound_file());
+    let lyrics = SettingValue::Choice(own.choice(NOW_PLAYING, "lyrics"));
+    shared.set_value(NOW_PLAYING, "lyrics", lyrics);
     shared.set_theme_file(own.theme_file());
     if shared.theme_file().is_some() {
         shared.launcher_theme = false;
@@ -579,7 +582,7 @@ pub fn changes(own: &ModConfig, shared: &ModConfig) -> Vec<String> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
-    use mako_mods::{Placement, SettingValue};
+    use mako_mods::Placement;
 
     use super::*;
 
@@ -824,6 +827,22 @@ mod tests {
         assert!(!read.copy_screenshots);
         keep_local(&mut read, &config);
         assert!(read.copy_screenshots);
+    }
+
+    #[test]
+    fn a_share_code_cannot_turn_on_the_lyrics_service() {
+        let lyrics = |config: &ModConfig| config.choice(NOW_PLAYING, "lyrics");
+        let mut friend = live();
+        friend.set_enabled(NOW_PLAYING, true);
+        friend.set_value(NOW_PLAYING, "lyrics", SettingValue::Choice(3));
+        let (_, mut read) = read_share_code(&share_code("PvP", &friend)).unwrap();
+        assert!(read.enabled(NOW_PLAYING));
+        assert_eq!(lyrics(&read), 0);
+        let mut by_hand = friend.clone();
+        keep_local(&mut by_hand, &ModConfig::default());
+        assert_eq!(lyrics(&by_hand), 0);
+        keep_local(&mut read, &friend);
+        assert_eq!(lyrics(&read), 3);
     }
 
     #[test]
