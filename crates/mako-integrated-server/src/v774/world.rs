@@ -203,16 +203,6 @@ impl FlatWorld {
         self.opacity = Some(opacity);
     }
 
-    /// The light of [`Self::chunk_packet`], without building the rest of it.
-    fn chunk_light(&mut self, cx: i32, cz: i32) -> LightData {
-        let dimension = self.dimension;
-        self.column_mut(cx, cz);
-        let table = self.opacity.as_ref();
-        chunk_sky_light(dimension, &self.chunks[&(cx, cz)], &|state| {
-            opacity_of(table, &[], state)
-        })
-    }
-
     /// Sky light in a cell, 0 to 15; above the world it is 15.
     pub fn sky_light(&mut self, x: i32, y: i32, z: i32) -> u8 {
         let Some(height) = self
@@ -634,7 +624,7 @@ fn spread(sections: &[Section], opacity: &dyn Fn(BlockState) -> u8, levels: &mut
     }
 }
 
-pub(super) fn chunk_sky_light(
+fn chunk_sky_light(
     dimension: Dimension,
     sections: &[Section],
     opacity: &dyn Fn(BlockState) -> u8,
@@ -735,23 +725,6 @@ impl ServerWorld {
         match &self.ground {
             Ground::Flat(_) => 0,
             Ground::Generated(world) => world.hashed_seed(),
-        }
-    }
-
-    /// Fresh sky light for one chunk column, sent after a block change.
-    pub fn light_update(
-        &mut self,
-        cx: i32,
-        cz: i32,
-    ) -> mako_protocol::v774::play::clientbound::UpdateLight {
-        let light = match &mut self.ground {
-            Ground::Flat(world) => world.chunk_light(cx, cz),
-            Ground::Generated(world) => world.chunk_light(cx, cz),
-        };
-        mako_protocol::v774::play::clientbound::UpdateLight {
-            chunk_x: cx,
-            chunk_z: cz,
-            light,
         }
     }
 

@@ -1,4 +1,3 @@
-use mako_protocol::packet::Packet;
 use mako_protocol::v774::play::BlockPos;
 
 use super::State;
@@ -49,9 +48,6 @@ impl State {
             }
             if let Some(turned) = self.config.blocks.with_property(state, "lit", wanted) {
                 drop(self.set_block(BlockPos { x, y, z }, turned));
-                if let Ok(light) = self.world.light_update(x >> 4, z >> 4).encode() {
-                    self.broadcast(&[light]);
-                }
             }
         }
         for peer in self.peers.values_mut() {

@@ -2529,7 +2529,6 @@ impl Session {
                 location: pos,
                 block_state: state as i32,
             })?;
-            out.send_all(&world.light_update(pos.x >> 4, pos.z >> 4))?;
             for (at, single) in doubled::left_alone(&self.config.blocks, world, pos) {
                 world.set_block(at.x, at.y, at.z, single);
                 out.send_all(&play_cb::BlockUpdate {
@@ -3644,13 +3643,11 @@ mod tests {
         join(&mut session, &mut world);
         let out = dig(&mut session, &mut world, pos(1, -61, 0), 7);
         assert_eq!(world.block(1, -61, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3);
+        assert_eq!(out.broadcast.len(), 2);
         let update = play_cb::BlockUpdate::decode(&out.broadcast[0]).unwrap();
         assert_eq!(update.location, pos(1, -61, 0));
         assert_eq!(update.block_state, 0);
-        let light = play_cb::UpdateLight::decode(&out.broadcast[1]).unwrap();
-        assert_eq!((light.chunk_x, light.chunk_z), (0, 0));
-        let effect = hud_cb::LevelEvent::decode(&out.broadcast[2]).unwrap();
+        let effect = hud_cb::LevelEvent::decode(&out.broadcast[1]).unwrap();
         assert_eq!(effect.event, LEVEL_EVENT_BLOCK_BREAK);
         assert_eq!(effect.location, pos(1, -61, 0));
         assert_eq!(effect.data, FlatBlocks::default().grass as i32);
@@ -3710,11 +3707,7 @@ mod tests {
 
         let out = place(&mut session, &mut world, pos(2, -60, 0), 5, 10);
         assert_eq!(world.block(3, -60, 0), Some(1));
-        assert_eq!(out.broadcast.len(), 2);
-        assert_eq!(
-            packet_id(&out.broadcast[1]).unwrap(),
-            play_cb::UpdateLight::ID
-        );
+        assert_eq!(out.broadcast.len(), 1, "only the block");
     }
 
     #[test]
@@ -4869,7 +4862,7 @@ mod tests {
             4,
         );
         assert_eq!(world.block(1, -61, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3, "block, light and break effect");
+        assert_eq!(out.broadcast.len(), 2, "block and break effect");
         assert!(slot_updates(&out).is_empty());
         assert_eq!(out.drops.len(), 1, "the grass drops a dirt item");
     }
@@ -4915,7 +4908,7 @@ mod tests {
         world.set_block(1, -60, 0, 86);
         let out = dig(&mut session, &mut world, pos(1, -60, 0), 1);
         assert_eq!(world.block(1, -60, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3);
+        assert_eq!(out.broadcast.len(), 2);
 
         world.set_block(1, -61, 0, 85);
         mine(&mut session, &mut world, pos(1, -61, 0), 2);
