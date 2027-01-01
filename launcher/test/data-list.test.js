@@ -25,6 +25,7 @@ test("the list of what we send names every kind of data in docs/data-we-send.md"
     "Mojang",
     "Modrinth",
     "peakstone.app",
+    "lrclib.net",
     "resource pack",
     "open to your network",
   ]) {

@@ -230,7 +230,7 @@
       return `<button type="button" class="mk-key" data-act="bind" ${tag} aria-label="${esc(label)}: ${esc(current)}">${esc(current)}</button>`;
     }
 
-    const percent = (mod, key) => (mod.id === "zoom" && key === "fov_percent") || (mod.id === "kill_sounds" && key === "volume") || mod.id === "custom_sky";
+    const percent = (mod, key) => (mod.id === "zoom" && key === "fov_percent") || (mod.id === "kill_sounds" && key === "volume") || mod.id === "custom_sky" || mod.id === "now_playing";
     const number = (mod, key, n) => (percent(mod, key) ? `${Math.round(n)}%` : Number(n).toFixed(1));
 
     const row = (label, hint, html, name) => `<div class="mk-set"${name ? ` data-row="${name}"` : ""}><div class="mk-label">${label}${hint ? `<small>${hint}</small>` : ""}</div><div class="mk-ctl">${html}</div></div>`;
@@ -367,8 +367,15 @@
       action_bar: () => "Action bar",
       inventory_hud: () => "<i></i>".repeat(27),
       paper_doll: () => art(byId.get("freelook")),
+      now_playing: (mod) => {
+        if (!value(mod, "box")) return "";
+        const cover = value(mod, "cover") ? "<i></i>" : "";
+        const words = ["In the box", "Box and sky"].includes(value(mod, "lyrics")) ? '<span class="mk-words">The words show up here</span>' : "";
+        return `${cover}<span>${lines("Song title", "<u>Artist</u>")}<s></s></span>${words}`;
+      },
     };
-    const extraClass = { compass: " mk-strip", inventory_hud: " mk-slots", paper_doll: " mk-doll" };
+    const extraClass = { compass: " mk-strip", inventory_hud: " mk-slots", paper_doll: " mk-doll", now_playing: " mk-song" };
+    const freePlaces = { now_playing: [0.13, 0] };
 
     function build(mod) {
       let element;
@@ -433,7 +440,7 @@
         if (!mod.hud || !state.on.has(mod.id)) continue;
         const element = build(mod);
         if (!element) continue;
-        const [x, y] = mod.hud;
+        const [x, y] = freePlaces[mod.id] || mod.hud;
         const scale = state.scale.get(mod.id) ?? 1;
         element.style.left = `${x * 100}%`;
         element.style.top = `${y * 100}%`;

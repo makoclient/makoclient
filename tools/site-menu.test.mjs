@@ -17,7 +17,7 @@ test("the menu data is up to date with the client", () => {
 test("every built-in mod is in the menu with its real name and description", () => {
   const catalog = read("crates/mako-mods/src/catalog.rs");
   assert.equal(mods.length, [...catalog.matchAll(/^ {8}id: crate::/gm)].length);
-  assert.equal(mods.length, 66);
+  assert.equal(mods.length, 67);
   const features = new Map(rows.map(([, id, name, description]) => [id, [name, description]]));
   for (const mod of mods) {
     assert.ok(catalog.includes(`name: "${mod.name}",`), mod.name);
