@@ -1,7 +1,7 @@
 //! Clicks in the window of a container, and what a furnace window shows while it works.
 
-use mako_protocol::v774::containers::PropertySet;
 use mako_protocol::v774::containers::clientbound::DeclareRecipes;
+use mako_protocol::v774::containers::{PropertySet, SlotDisplay, StonecutterRecipe};
 use mako_protocol::v774::entities::clientbound::{CloseContainer, OpenScreen};
 use mako_protocol::v774::entities::serverbound::ContainerClick;
 use mako_protocol::v774::hud::clientbound::LevelEvent;
@@ -9,8 +9,8 @@ use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::play::BlockPos;
 use mako_protocol::v774::play::serverbound::{ContainerButtonClick, PlaceRecipe};
 use mako_protocol::v774::recipe_book::clientbound::PlaceGhostRecipe;
-use mako_protocol::v774::slot::Slot;
 use mako_protocol::v774::slot::clientbound::ContainerSetData;
+use mako_protocol::v774::slot::{HolderSet, Slot};
 use mako_world_v774::inventory::{same_kind, stack_limit};
 use mako_world_v774::menu_click::{
     Layout, MODE_CLONE, MODE_PICKUP, MODE_QUICK_CRAFT, MODE_QUICK_MOVE, MODE_SWAP, MODE_THROW,
@@ -27,6 +27,7 @@ use crate::v774::chests::{BlockKey, Storage};
 use crate::v774::furnace::{Cooker, STOVE_SLOTS};
 use crate::v774::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use crate::v774::mobs::named_sound_payload;
+use crate::v774::recipes::Cut;
 use crate::v774::stations::{Station, Taken};
 
 const STOVE_INPUT: usize = 0;
@@ -62,7 +63,7 @@ impl Session {
         )
     }
 
-    pub(super) fn send_cooking_inputs(&self, out: &mut Output) -> Result<(), SessionError> {
+    pub(super) fn send_cooking_inputs(&mut self, out: &mut Output) -> Result<(), SessionError> {
         let property_sets: Vec<PropertySet> = Cooker::ALL
             .into_iter()
             .zip(INPUT_SETS)
@@ -71,12 +72,22 @@ impl Session {
                 items: self.config.recipes.cooking_inputs(cooker),
             })
             .collect();
-        if property_sets.iter().all(|set| set.items.is_empty()) {
+        let cuts = self.config.recipes.cuts();
+        // A shift click puts these into the input.
+        let mut inputs: Vec<i32> = cuts.iter().flat_map(Cut::inputs).copied().collect();
+        inputs.sort_unstable();
+        inputs.dedup();
+        self.inventory.stonecutter_inputs = inputs;
+        if cuts.is_empty() && property_sets.iter().all(|set| set.items.is_empty()) {
             return Ok(());
         }
+        let stonecutter = cuts.iter().map(|cut| StonecutterRecipe {
+            input: HolderSet::Ids(cut.inputs().to_vec()),
+            result: SlotDisplay::ItemStack(cut.result.clone()),
+        });
         out.send(&DeclareRecipes {
             property_sets,
-            stonecutter: Vec::new(),
+            stonecutter: stonecutter.collect(),
         })
     }
 

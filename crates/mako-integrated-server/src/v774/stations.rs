@@ -1,6 +1,8 @@
 //! What the blocks with a window for work make of the items in it. Clicks, drags and shift clicks are
 //! the same for all of them and lie in `crafting.rs`; a station only works out its result.
 
+mod stonecutter;
+
 use std::fmt::Debug;
 use std::ops::Range;
 
@@ -89,7 +91,7 @@ pub(super) fn station(block: &str) -> Option<Box<dyn Station>> {
         }) as Box<dyn Station>)
     };
     match block {
-        "stonecutter" => idle(MenuKind::Stonecutter, "container.stonecutter", &[0]),
+        "stonecutter" => Some(Box::new(stonecutter::Stonecutter)),
         "smithing_table" => idle(MenuKind::Smithing, "container.upgrade", &[0]),
         "grindstone" => idle(MenuKind::Grindstone, "container.grindstone_title", &[]),
         "loom" => idle(MenuKind::Loom, "container.loom", &[0]),

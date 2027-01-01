@@ -172,6 +172,22 @@ pub struct Crafted {
     pub recipe: usize,
 }
 
+/// What a stonecutter makes of one item.
+#[derive(Debug, Clone)]
+pub(super) struct Cut {
+    /// The book index of the recipe.
+    pub recipe: usize,
+    inputs: Ingredient,
+    pub result: Slot,
+}
+
+impl Cut {
+    /// The items it is made of, sorted.
+    pub fn inputs(&self) -> &[i32] {
+        &self.inputs.0
+    }
+}
+
 /// One way to unlock a recipe, from the criteria of its advancement
 /// (`data/minecraft/advancement/recipes/..`; real files, oracle run 50585581486).
 #[derive(Debug, Clone)]
@@ -243,6 +259,8 @@ pub struct RecipeBook {
     recipes: Vec<Recipe>,
     /// The first recipe of each name.
     by_name: HashMap<String, usize>,
+    /// By the names of the recipes, the order in which the real server lists them.
+    cuts: Vec<Cut>,
     specials: Specials,
 }
 
@@ -543,6 +561,15 @@ fn category_of(name: Option<&str>) -> i32 {
 }
 
 impl Recipe {
+    fn result(&self) -> Slot {
+        Slot {
+            count: self.count,
+            item_id: self.item_id,
+            added: self.added.clone(),
+            removed: Vec::new(),
+        }
+    }
+
     fn placement(&self) -> GridFill<'_> {
         match &self.shape {
             Shape::Shaped {
@@ -741,12 +768,7 @@ impl RecipeBook {
                 return None;
             };
             (cooks(cooker, recipe.entry.category) && ingredient.accepts(input)).then(|| Cooked {
-                result: Slot {
-                    count: recipe.count,
-                    item_id: recipe.item_id,
-                    added: recipe.added.clone(),
-                    removed: Vec::new(),
-                },
+                result: recipe.result(),
                 ticks: *duration,
                 experience: *experience,
             })
@@ -781,6 +803,17 @@ impl RecipeBook {
         inputs.sort_unstable();
         inputs.dedup();
         inputs
+    }
+
+    /// Everything a stonecutter cuts, in the order of its buttons.
+    pub(super) fn cuts(&self) -> &[Cut] {
+        &self.cuts
+    }
+
+    /// The cuts of one item. Button n of the stonecutter is the nth.
+    pub(super) fn cuts_of(&self, item_id: i32) -> impl Iterator<Item = &Cut> {
+        let cuts = self.cuts.iter();
+        cuts.filter(move |cut| cut.inputs.accepts(item_id))
     }
 
     pub fn empty() -> Self {
@@ -923,9 +956,24 @@ impl RecipeBook {
         for (index, recipe) in recipes.iter_mut().enumerate() {
             recipe.entry.display_id = index as i32;
         }
+        let mut cuts: Vec<Cut> = recipes
+            .iter()
+            .enumerate()
+            .filter(|(_, recipe)| recipe.entry.category == CATEGORY_STONECUTTER)
+            .filter_map(|(index, recipe)| match &recipe.shape {
+                Shape::Cooking(inputs) => Some(Cut {
+                    recipe: index,
+                    inputs: inputs.clone(),
+                    result: recipe.result(),
+                }),
+                _ => None,
+            })
+            .collect();
+        cuts.sort_by(|a, b| recipes[a.recipe].name.cmp(&recipes[b.recipe].name));
         Self {
             recipes,
             by_name,
+            cuts,
             specials,
         }
     }

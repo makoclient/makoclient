@@ -1,5 +1,9 @@
-//! The windows of work stations against the real 1.21.11 server. The tests repeat what
+//! The windows of work stations against the real 1.21.11 server. Two kinds of proof: [`replay`] sends
+//! what the real client sent in recordings of `mako-difftest`, the other tests repeat what
 //! `tools/server-probe/stations.py` asked the real server.
+
+mod replay;
+mod stonecutter;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -7,10 +11,12 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use mako_protocol::v774::configuration::clientbound::{RegistryData, UpdateTags};
+use mako_protocol::v774::containers::clientbound::DeclareRecipes;
 use mako_protocol::v774::entities::serverbound as ent_sb;
 use mako_protocol::v774::hud::SoundHolder;
 use mako_protocol::v774::hud::clientbound::{LevelEvent, Sound};
 use mako_protocol::v774::nbt::Nbt;
+use mako_protocol::v774::play::serverbound as play_sb;
 use mako_protocol::v774::slot::DataComponent;
 use mako_protocol::v774::slot::clientbound::{ContainerSetData, SetCursorItem};
 use mako_protocol::v774::slot::serverbound::SetCreativeModeSlot;
@@ -28,6 +34,7 @@ const AT: (i32, i32) = (0, 2);
 const FIRST_OWN: usize = 9;
 const HOTBAR: usize = 36;
 const OFF_HAND: usize = 45;
+const OUTSIDE: i16 = -999;
 
 const STATIONS: &[u8] = br#"{
     "minecraft:stonecutter": {"states": [
@@ -293,6 +300,7 @@ struct Seat {
     cursor: Slot,
     numbers: BTreeMap<i16, i16>,
     told: Vec<Told>,
+    recipes: Option<DeclareRecipes>,
 }
 
 impl Seat {
@@ -308,6 +316,7 @@ impl Seat {
             cursor: Slot::empty(),
             numbers: BTreeMap::new(),
             told: Vec::new(),
+            recipes: None,
         };
         seat.order(&format!("tp @s 0.5 {} 0.5", seat.server.y));
         seat.order("clear @s");
@@ -355,6 +364,8 @@ impl Seat {
                     volume: sound.volume,
                     pitch: sound.pitch,
                 });
+            } else if let Ok(recipes) = DeclareRecipes::decode(&payload) {
+                self.recipes = Some(recipes);
             } else if let Ok(event) = LevelEvent::decode(&payload) {
                 self.told.push(Told::Event(event.event, event.location));
             }
@@ -424,6 +435,14 @@ impl Seat {
             mode,
             changed_slots: Vec::new(),
             cursor: None,
+        });
+    }
+
+    fn button(&mut self, button: i8) {
+        let container_id = self.window;
+        self.send(&play_sb::ContainerButtonClick {
+            container_id,
+            button,
         });
     }
 
