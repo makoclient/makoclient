@@ -2426,7 +2426,7 @@ impl Session {
         title: &str,
         out: &mut Output,
     ) -> Result<(), SessionError> {
-        self.put_away(out);
+        self.make_way(out)?;
         self.last_chest_id = self.last_chest_id % 100 + 1;
         let id = self.last_chest_id;
         self.chest = Some((id, storage));
@@ -2516,7 +2516,7 @@ impl Session {
     }
 
     fn open_crafting_table(&mut self, pos: BlockPos, out: &mut Output) -> Result<(), SessionError> {
-        self.put_away(out);
+        self.make_way(out)?;
         let container_id = self.crafting.open_table((pos.x, pos.y, pos.z));
         out.send(&OpenScreen {
             container_id,
@@ -2874,7 +2874,8 @@ impl Session {
     }
 
     /// Picks up as much of `stack` as fits and reports the changed slots.
-    /// Returns how many items were taken.
+    /// Returns how many items were taken: in Creative all of them, and what has no room is gone
+    /// (`1.21.11-own-pick-up/77_pick_up_full_creative`).
     pub fn collect(&mut self, stack: &Slot, out: &mut Output) -> Result<i32, SessionError> {
         if !self.can_collect() {
             return Ok(0);
@@ -2883,6 +2884,9 @@ impl Session {
             .inventory
             .insert_stack(stack.clone(), &self.config.items);
         self.send_slot_updates(&changed, out)?;
+        if self.mode == PlayerMode::Creative {
+            return Ok(stack.count);
+        }
         Ok(stack.count - rest.count.max(0))
     }
 

@@ -416,8 +416,6 @@ impl Menu<'_> {
     /// Hands the cursor stack and then the grid back to the inventory
     /// (`1.21.11-own-windows/10_table_cake_keys`) and returns what did not fit.
     fn give_back(&mut self, items: &ItemRegistry) -> Vec<Slot> {
-        let order = self.inventory_order();
-        let mut ignored = Vec::new();
         let mut stacks = vec![std::mem::take(&mut self.inventory.cursor)];
         stacks.extend(self.grid().map(|slot| self.get(slot).clone()));
         for slot in self.grid().chain([RESULT]) {
@@ -425,8 +423,7 @@ impl Menu<'_> {
         }
         stacks
             .into_iter()
-            .filter(|stack| !stack.is_empty())
-            .map(|stack| self.insert(&order, stack, items, &mut ignored))
+            .map(|stack| self.inventory.insert_stack(stack, items).1)
             .filter(|rest| !rest.is_empty())
             .collect()
     }

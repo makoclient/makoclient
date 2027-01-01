@@ -15,7 +15,7 @@ use mako_world_v774::menu_click::{
 };
 use mako_world_v774::{MenuKind, RegistryLookups};
 
-use super::held::BINDING_CURSE;
+use super::held::{BINDING_CURSE, OFFHAND_MENU_SLOT};
 use super::{
     CHEST_STORAGE_END, CHEST_STORAGE_FIRST, EYE_HEIGHT, HOTBAR_MENU_FIRST, Output, PlayerMode,
     Session, SessionError,
@@ -107,7 +107,10 @@ impl Session {
         let mut rows = self.chests().slots(storage.first);
         let input = std::mem::replace(&mut rows[STOVE_INPUT], Slot::empty());
         let before = if fits(&input) { input.count } else { 0 };
+        // The recipe takes from the rows only, so nothing of it may get into the off hand.
+        let aside = std::mem::take(&mut self.inventory.player_slots[OFFHAND_MENU_SLOT]);
         let (_, rest) = self.inventory.insert_stack(input, &self.config.items);
+        self.inventory.player_slots[OFFHAND_MENU_SLOT] = aside;
         let returned = rest.is_empty();
         rows[STOVE_INPUT] = rest;
         let mut placed = !returned;
@@ -286,6 +289,16 @@ impl Session {
         self.close_chest(out);
         let rest = self.crafting.close(&mut self.inventory, &self.config.items);
         self.throw_all(rest, out);
+    }
+
+    /// [`Self::put_away`] before another window opens, which does not show the off hand.
+    pub(super) fn make_way(&mut self, out: &mut Output) -> Result<(), SessionError> {
+        let before = self.inventory.offhand_item().count;
+        self.put_away(out);
+        if self.inventory.offhand_item().count == before {
+            return Ok(());
+        }
+        self.send_slot_updates(&[OFFHAND_MENU_SLOT], out)
     }
 
     /// Closes the window of a block the player went away from.
@@ -495,6 +508,11 @@ mod tests {
             click(&mut session, false),
             (stack("minecraft:raw_iron", 2), false)
         );
+        assert_eq!(
+            click(&mut session, true),
+            (stack("minecraft:raw_iron", 5), false)
+        );
+        session.inventory.player_slots[OFFHAND_MENU_SLOT] = stack("minecraft:raw_iron", 7);
         assert_eq!(
             click(&mut session, true),
             (stack("minecraft:raw_iron", 5), false)

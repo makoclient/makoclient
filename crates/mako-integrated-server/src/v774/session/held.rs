@@ -8,7 +8,7 @@ use mako_world_v774::{RegistryLookups, WornOn};
 
 use super::{HOTBAR_MENU_FIRST, MAIN_HAND, Output, PlayerMode, Session, SessionError};
 
-const OFFHAND_MENU_SLOT: usize = 45;
+pub(super) const OFFHAND_MENU_SLOT: usize = 45;
 const STORAGE_MENU_FIRST: usize = 9;
 /// The number of the Curse of Binding in this server's registries.
 pub(super) const BINDING_CURSE: i32 = 2;
