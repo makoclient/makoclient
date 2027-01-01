@@ -512,10 +512,18 @@ impl VersionJar {
                 .iter()
                 .any(|dir| texture_stem(name, dir).is_some())
         });
-        let dir = BLOCK_TEXTURE_DIRS
-            .iter()
-            .copied()
-            .find(|dir| names.iter().any(|n| texture_stem(n, dir).is_some()))
+        // The game says which folder it reads, not a pack: one made for old and new versions has
+        // both, and its few old files must not take the place of all the game's blocks.
+        let own = |dir: &&str| {
+            let mut files = self.archive.file_names().filter_map(|name| name.ok());
+            files.any(|name| texture_stem(&name, dir).is_some())
+        };
+        let any = |dir: &&str| names.iter().any(|name| texture_stem(name, dir).is_some());
+        let mut dirs = BLOCK_TEXTURE_DIRS.iter().copied();
+        let dir = dirs
+            .clone()
+            .find(own)
+            .or_else(|| dirs.find(any))
             .ok_or_else(|| Error::MissingFile(BLOCK_TEXTURE_DIRS[0].to_string()))?;
         names.retain(|name| texture_stem(name, dir).is_some());
 

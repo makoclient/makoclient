@@ -439,3 +439,47 @@ fn item_models_of_a_newer_pack_draw_its_pictures() {
     };
     assert!(!quads.is_empty());
 }
+
+/// A pack made for old and new versions has both texture folders (#1446).
+#[test]
+fn a_pack_with_the_other_versions_folder_leaves_the_games_blocks_alone() {
+    const OLD: &str = "assets/minecraft/textures/blocks/";
+    const NEW: &str = "assets/minecraft/textures/block/";
+    for (own, other) in [(NEW, OLD), (OLD, NEW)] {
+        let temp = crate::tests::TempDir::new();
+        let minecraft = MinecraftDir::at(&temp.0);
+        let name = |dir: &str, stem: &str| format!("{dir}{stem}.png");
+        let game = [name(own, "end_stone"), name(own, "fire_0")];
+        crate::tests::write_jar(
+            &temp.0,
+            "test",
+            &game
+                .each_ref()
+                .map(|path| (path.as_str(), picture(16, 16, GAME))),
+        );
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let fire = picture(16, 32, PACK);
+        for (path, bytes) in [
+            ("pack.mcmeta", META),
+            (&name(own, "fire_0"), &fire),
+            (&name(other, "fire_layer_0"), &fire),
+        ] {
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let pack = ResourcePack::from_zip("Low fire".into(), zip).unwrap();
+        let mut jar = minecraft.version("test").unwrap().with_packs(vec![pack]);
+
+        let decoded = jar.decode_block_textures().unwrap();
+        assert_eq!(decoded.dir, own);
+        let mut tiles: Vec<(&str, [u8; 3])> = decoded
+            .tiles
+            .iter()
+            .map(|(stem, image)| (stem.as_str(), [0, 1, 2].map(|at| image.rgba[at])))
+            .collect();
+        tiles.sort_unstable();
+        assert_eq!(tiles, [("end_stone", GAME), ("fire_0", PACK)], "{own}");
+    }
+}
