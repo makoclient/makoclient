@@ -142,7 +142,7 @@ impl WorldMetaV774 {
             last_played: now_ms,
             game_mode,
             world_type,
-            time_of_day: 6000,
+            time_of_day: 0,
             difficulty: normal_difficulty(),
             generator: NEW_GENERATOR,
             weather: Default::default(),
@@ -1628,7 +1628,7 @@ mod tests {
         assert_eq!(folder, "My World");
         assert_eq!(meta.seed, 42);
         assert_eq!(meta.game_mode, GameMode::Survival);
-        assert_eq!(meta.time_of_day, 6000);
+        assert_eq!(meta.time_of_day, 0, "dawn, see `tests/v774_time.rs`");
         assert_eq!(meta.generator, 2);
         let (second, _) = saves
             .create("My World", 1, GameMode::Creative, WorldTypeV774::Flat, 2000)
