@@ -205,3 +205,17 @@ impl Tree {
         node.below += by;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deep_tree_is_no_problem() {
+        const DEPTH: usize = 20_000;
+        let parents: Vec<Option<usize>> = (0..DEPTH).map(|at| at.checked_sub(1)).collect();
+        let order: Vec<usize> = (0..DEPTH).collect();
+        let places = places(&parents, &order, &[true; DEPTH]);
+        assert_eq!(places[DEPTH - 1], Some([(DEPTH - 1) as f32, 0.0]));
+    }
+}

@@ -20,6 +20,8 @@ use mako_world_v774::block_sounds::use_event;
 use mako_world_v774::{BlockState, menu_index_to_player_inventory_slot};
 
 #[cfg(test)]
+mod advancement_tests;
+#[cfg(test)]
 mod chat_tests;
 mod farm;
 #[cfg(test)]
@@ -423,6 +425,7 @@ fn player_data(target: &SaveTarget, session: &Session) -> PlayerDataV774 {
     data.experience = session.experience_total();
     data.selected = i64::from(session.inventory().held_slot);
     data.recipes = session.unlocked_recipe_names();
+    data.advancements = session.saved_advancements();
     let mut budget = Budget::player();
     for (menu, slot) in session.inventory().player_slots.iter().enumerate() {
         let Some(player_slot) = menu_index_to_player_inventory_slot(menu) else {

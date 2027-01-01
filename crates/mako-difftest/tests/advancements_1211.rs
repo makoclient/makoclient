@@ -6,15 +6,23 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-use mako_integrated_server::v774::{Advancements, Progress};
+use mako_client_v774::v774_host;
+use mako_integrated_server::v774::{
+    Advancements, HostConfig, PlayerDataV774, Progress, read_player, write_player,
+};
 use mako_protocol::packet::Packet;
 use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::play::clientbound::SystemChat;
 use mako_protocol::v774::screens::clientbound::UpdateAdvancements;
+use mako_protocol::v774::screens::serverbound::AdvancementTab;
 use mako_protocol::v774::slot::Slot;
+use mako_protocol::v774::slot::serverbound::SetCreativeModeSlot;
+use mako_protocol::v774::{ConnectOptions, PlayEvent, PlaySession, connect};
 use mako_world_v774::ItemRegistry;
 use serde_json::{Value, json};
 
@@ -576,4 +584,185 @@ fn progress_outlives_the_visit() {
         .collect();
     assert_eq!(times.iter().flatten().count(), 2);
     assert!(times.contains(&None), "the third is listed as well");
+}
+
+fn temp(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mako-advancements-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn the_player_file_keeps_advancements_and_an_old_one_still_opens() {
+    let dir = temp("file");
+    write_player(&dir, 7, &PlayerDataV774::new()).unwrap();
+    let file = std::fs::read_dir(&dir)
+        .unwrap()
+        .flat_map(|entry| std::fs::read_dir(entry.unwrap().path()).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .next()
+        .unwrap();
+    let mut old: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("advancements");
+    std::fs::write(&file, old.to_string()).unwrap();
+    assert!(read_player(&dir, 7).unwrap().is_some());
+
+    let reached = json!({"minecraft:story/root": {"crafting_table": NOW}});
+    old["advancements"] = reached.clone();
+    std::fs::write(&file, old.to_string()).unwrap();
+    let data = read_player(&dir, 7).unwrap().unwrap();
+    write_player(&dir, 7, &data).unwrap();
+    let new: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(new["advancements"], reached);
+}
+
+/// A zip file without compression.
+fn jar(files: &[(&str, String)]) -> Vec<u8> {
+    let (mut out, mut list) = (Vec::new(), Vec::new());
+    for (name, text) in files {
+        let mut crc = flate2::Crc::new();
+        crc.update(text.as_bytes());
+        let size = u32::try_from(text.len()).unwrap();
+        let mut head = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        head.extend(crc.sum().to_le_bytes());
+        head.extend(size.to_le_bytes());
+        head.extend(size.to_le_bytes());
+        head.extend(u16::try_from(name.len()).unwrap().to_le_bytes());
+        head.extend([0, 0]);
+        let at = u32::try_from(out.len()).unwrap();
+        out.extend(b"PK\x03\x04");
+        out.extend(&head);
+        out.extend(name.as_bytes());
+        out.extend(text.as_bytes());
+        list.extend(b"PK\x01\x02\x14\x00");
+        list.extend(&head);
+        list.extend([0; 10]);
+        list.extend(at.to_le_bytes());
+        list.extend(name.as_bytes());
+    }
+    let at = u32::try_from(out.len()).unwrap();
+    let count = u16::try_from(files.len()).unwrap().to_le_bytes();
+    out.extend(&list);
+    out.extend(b"PK\x05\x06\x00\x00\x00\x00");
+    out.extend(count);
+    out.extend(count);
+    out.extend(u32::try_from(list.len()).unwrap().to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// The host reads the jar of the game, so it gets a made up one: our data pack under the names where
+/// the game has its own files.
+#[test]
+fn an_own_world_tells_what_the_player_reached() {
+    let dir = temp("jar");
+    let version = dir.join("versions/1.21.11");
+    std::fs::create_dir_all(version.join("reports")).unwrap();
+    let files: Vec<(String, String)> = inventory_files()
+        .into_iter()
+        .map(|(id, mut file)| {
+            if file["parent"].is_string() {
+                file["parent"] = "minecraft:inv/root".into();
+            }
+            let name = id.strip_prefix("mako:").unwrap();
+            (
+                format!("data/minecraft/advancement/{name}.json"),
+                file.to_string(),
+            )
+        })
+        .collect();
+    let files: Vec<(&str, String)> = files
+        .iter()
+        .map(|(name, file)| (name.as_str(), file.clone()))
+        .collect();
+    std::fs::write(version.join("1.21.11.jar"), jar(&files)).unwrap();
+    std::fs::write(version.join("1.21.11.json"), "{}").unwrap();
+    let names = ["air", "stone", "grass_block", "dirt", "bedrock"];
+    let blocks: serde_json::Map<String, Value> = (0..)
+        .zip(names)
+        .map(|(id, name)| {
+            let states = json!({"states": [{"id": id, "default": true}]});
+            (format!("minecraft:{name}"), states)
+        })
+        .collect();
+    let items: serde_json::Map<String, Value> = names
+        .iter()
+        .map(|name| (format!("minecraft:{name}"), json!({"components": {}})))
+        .collect();
+    let reports = version.join("reports");
+    std::fs::write(
+        reports.join("blocks.json"),
+        Value::Object(blocks).to_string(),
+    )
+    .unwrap();
+    std::fs::write(reports.join("items.json"), Value::Object(items).to_string()).unwrap();
+
+    let out = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "joins_the_made_up_game", "--ignored"])
+        .args(["--nocapture", "--test-threads=1"])
+        .env("MAKO_MINECRAFT_DIR", &dir)
+        .output()
+        .unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let said =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("1 passed"), "{said}");
+}
+
+fn wait<T>(session: &mut PlaySession, what: &str, pick: impl Fn(PlayEvent) -> Option<T>) -> T {
+    let options = ConnectOptions::default();
+    let end = Instant::now() + Duration::from_secs(8);
+    while Instant::now() < end {
+        if let Some(found) = pick(session.next_event(&options).unwrap()) {
+            return found;
+        }
+    }
+    panic!("{what}: nothing came");
+}
+
+fn update(event: PlayEvent) -> Option<UpdateAdvancements> {
+    match event {
+        PlayEvent::UpdateAdvancements(update) => Some(*update),
+        _ => None,
+    }
+}
+
+#[test]
+#[ignore = "an_own_world_tells_what_the_player_reached runs it with a made up game"]
+fn joins_the_made_up_game() {
+    let host = v774_host::start(HostConfig::localhost(0)).unwrap();
+    let port = host.address().port();
+    let options = ConnectOptions::default();
+    let joined = connect("127.0.0.1", port, "Guest", 7, None, &options).unwrap();
+    let mut session = joined.play().unwrap();
+    let first = wait(&mut session, "the join", update);
+    assert!(first.reset && first.added.is_empty());
+
+    let mut item = Slot::empty();
+    // The items report is read in the order of the names.
+    (item.item_id, item.count) = (4, 1);
+    session
+        .send(&SetCreativeModeSlot { slot: 36, item })
+        .unwrap();
+    let line = wait(&mut session, "the chat line", |event| match event {
+        PlayEvent::Chat { content, .. } => Some(content),
+        _ => None,
+    });
+    assert!(format!("{line:?}").contains("chat.type.advancement.task"));
+    let next = wait(&mut session, "the stone", update);
+    assert!(!next.reset && next.show);
+    let ids: BTreeSet<&str> = next.added.iter().map(|entry| entry.id.as_str()).collect();
+    let real = ["none", "one", "root", "two_same"].map(|name| format!("minecraft:inv/{name}"));
+    assert_eq!(ids, real.iter().map(String::as_str).collect());
+
+    let tab = "minecraft:inv/root".to_owned();
+    session.send(&AdvancementTab::Open(tab.clone())).unwrap();
+    let chosen = wait(&mut session, "the tab", |event| match event {
+        PlayEvent::SelectAdvancementsTab(tab) => Some(tab.id),
+        _ => None,
+    });
+    assert_eq!(chosen, Some(tab));
 }

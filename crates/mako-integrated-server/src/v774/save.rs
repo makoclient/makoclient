@@ -15,6 +15,7 @@ pub use crate::save::SaveLock;
 use crate::save::write_atomic;
 use crate::save::{GameMode, PlayerState, SaveError, clean_name, folder_name, valid_folder};
 
+use super::advancements::{SavedAdvancements, read_saved};
 use super::terrain_vanilla::VanillaFiles;
 use super::world::first_use_order;
 
@@ -290,6 +291,9 @@ pub struct PlayerDataV774 {
     /// The unlocked recipes (`minecraft:stick`); `None` in worlds saved before unlocks.
     #[serde(default)]
     pub recipes: Option<Vec<String>>,
+    /// What the player has reached; `None` in worlds saved before advancements.
+    #[serde(default, deserialize_with = "read_saved")]
+    pub advancements: Option<SavedAdvancements>,
 }
 
 impl Default for PlayerDataV774 {
@@ -313,6 +317,7 @@ impl PlayerDataV774 {
             score: 0,
             bed: None,
             recipes: None,
+            advancements: None,
         }
     }
 

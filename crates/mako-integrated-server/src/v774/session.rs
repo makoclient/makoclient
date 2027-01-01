@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{Direction, Spot};
 
+use super::advancements::Advancements;
 use super::drops;
 use super::game_data::{EntityIds, GameData};
 use super::guests::{Guest, goodbye};
@@ -45,7 +46,7 @@ use mako_protocol::v774::recipe_book::clientbound::{
 };
 use mako_protocol::v774::recipe_book::serverbound::{ChangeRecipeBookSettings, SeenRecipe};
 use mako_protocol::v774::recipe_book::{BOOK_SMOKER, BookSetting};
-use mako_protocol::v774::screens::serverbound::{EditBook, ProgramCommandBlock};
+use mako_protocol::v774::screens::serverbound::{AdvancementTab, EditBook, ProgramCommandBlock};
 use mako_protocol::v774::slot::Slot;
 use mako_protocol::v774::slot::clientbound::{
     ContainerSetContent, ContainerSetSlot, SetCursorItem,
@@ -101,6 +102,7 @@ const ACTION_PERFORM_RESPAWN: i32 = 0;
 const ACTION_RELEASE_USE_ITEM: i32 = 5;
 /// Player Abilities (minecraft.wiki/w/Java_Edition_protocol).
 const ABILITY_FLYING: i8 = 0x02;
+mod advancements;
 mod attributes;
 mod books;
 #[cfg(test)]
@@ -249,6 +251,7 @@ pub struct ServerConfig {
     pub items: Arc<ItemRegistry>,
     pub blocks: Arc<BlockRegistry>,
     pub recipes: Arc<RecipeBook>,
+    pub advancements: Arc<Advancements>,
     /// What may appear in each biome.
     pub spawns: Arc<SpawnLists>,
     /// What the real client has to be told of the game's own data. Without it only our own client
@@ -280,6 +283,7 @@ impl Default for ServerConfig {
             items: Arc::new(ItemRegistry::empty()),
             blocks: Arc::new(BlockRegistry::empty()),
             recipes: Arc::new(RecipeBook::empty()),
+            advancements: Arc::default(),
             spawns: Arc::default(),
             data: None,
             chests: Arc::new(Mutex::new(ChestStore::new())),
@@ -483,6 +487,7 @@ pub struct Session {
     /// The recipe names the player data holds; `None` for a world saved before unlocks
     /// existed (every recipe stays unlocked there).
     saved_recipes: Option<Vec<String>>,
+    reached: advancements::Reached,
     had_save: bool,
     /// Hash of the item ids in the inventory, to notice a change.
     inventory_signature: u64,
@@ -757,6 +762,7 @@ impl Session {
             book: [BookSetting::default(); 4],
             unlocked: Vec::new(),
             saved_recipes: None,
+            reached: Default::default(),
             had_save: false,
             inventory_signature: 0,
             chest: None,
@@ -1042,6 +1048,7 @@ impl Session {
         self.throw_haste = self.throw_haste.saturating_sub(1);
         if self.phase == Phase::Play {
             self.check_recipe_unlocks(out)?;
+            self.tick_advancements(out)?;
             self.tick_eating(out)?;
             self.close_far_window(out)?;
         }
@@ -1334,6 +1341,7 @@ impl Session {
             self.mode = mode;
         }
         self.saved_recipes = data.recipes.clone();
+        self.restore_advancements(data.advancements.clone());
         if let Some(position) = &data.position {
             self.position = [position.x, position.y, position.z];
             self.yaw = position.yaw;
@@ -2194,6 +2202,7 @@ impl Session {
                     payload: ping.payload,
                 })
             }
+            AdvancementTab::ID => self.open_tab(AdvancementTab::decode(payload)?, out),
             play_sb::KeepAlive::ID => {
                 let answer = play_sb::KeepAlive::decode(payload)?;
                 self.ping.answered(answer.id, Instant::now());

@@ -14,6 +14,7 @@ use mako_world_v774::ItemRegistry;
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::limits::Room;
 use super::place::places;
 use super::{Advancements, Entry, HavingItems};
 
@@ -106,10 +107,12 @@ impl Advancements {
         items: &ItemRegistry,
         read_tag: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     ) -> Self {
-        let mut read = Vec::new();
+        let mut read: Vec<Read> = Vec::new();
+        let mut room = Room::default();
         for (id, file) in files {
             match read_file(id, file, items) {
-                Ok(found) => read.push(found),
+                Ok(found) if room.take(id, &found.0.criteria) => read.push(found),
+                Ok(_) => log::warn!("the advancement {id} is left out: no player file has room"),
                 Err(error) => log::warn!("the advancement {id} is left out: {error}"),
             }
         }
@@ -132,6 +135,7 @@ impl Advancements {
         };
         let mut all = Self {
             order,
+            room,
             ..Self::default()
         };
         let mut unknown = Vec::new();
@@ -427,12 +431,12 @@ mod tests {
 
     #[test]
     fn a_long_line_of_entries_is_no_problem() {
-        let names: Vec<String> = (0..20_000).map(|number| format!("a:{number}")).collect();
+        let names: Vec<String> = (0..2_000).map(|number| format!("a:{number}")).collect();
         let parents = std::iter::once(None).chain(names.iter().map(|name| Some(name.as_str())));
         let files = names.iter().zip(parents);
         let files = files.map(|(id, parent)| (id.as_str(), file(parent, IMPOSSIBLE, Value::Null)));
         let all = read(files.collect(), None);
-        assert_eq!(all.place("a:19999"), Some([19_999.0, 0.0]));
+        assert_eq!(all.place("a:1999"), Some([1_999.0, 0.0]));
     }
 
     #[test]

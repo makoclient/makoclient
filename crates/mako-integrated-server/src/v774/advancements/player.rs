@@ -25,7 +25,8 @@ pub struct Earned {
 pub struct Progress {
     all: Arc<Advancements>,
     entries: Vec<State>,
-    /// What the save says of advancements and criteria that no file has today.
+    /// What the save says of advancements and criteria that no file has today, as far as there is room
+    /// for it beside all others.
     unknown: SavedAdvancements,
     started: bool,
     news: bool,
@@ -68,8 +69,13 @@ impl Progress {
                 changed: false,
             }
         });
+        let entries = entries.collect();
+        let left_out = all.room.trim(&mut unknown);
+        if left_out > 0 {
+            log::warn!("{left_out} criteria of advancements have no room in the player file");
+        }
         Self {
-            entries: entries.collect(),
+            entries,
             all,
             unknown,
             started: false,
