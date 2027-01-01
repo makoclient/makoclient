@@ -984,6 +984,9 @@ public final class Oracle {
 		if (scenario.blockReport.length > 0) {
 			writeExtra("blocks.json", blockReport(scenario.blockReport));
 		}
+		if (scenario.collisionProbe) {
+			writeExtra("collision-probe.json", CollisionProbe.run());
+		}
 		if (scenario.pistonProbe) {
 			writeExtra("piston-probe.json", PistonProbe.run(mc));
 		}
