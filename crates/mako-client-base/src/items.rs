@@ -94,6 +94,7 @@ pub struct ItemIcons {
     banners: Arc<Mutex<BannerSlots>>,
     skins: Arc<Skins>,
     icons: std::collections::HashMap<String, [f32; 3]>,
+    cit: mako_assets::CitIcons,
     block_models: OnceLock<std::collections::HashMap<u16, HeldModel>>,
 }
 
@@ -163,6 +164,7 @@ impl ItemIcons {
             banners: Arc::default(),
             skins: Arc::default(),
             icons: atlas.icons.clone(),
+            cit: atlas.cit_icons.clone(),
             block_models: OnceLock::new(),
         }
     }
@@ -245,7 +247,11 @@ impl ItemIcons {
         }
         let uv_shift = banner_shift.unwrap_or_else(|| match self.models.get(name) {
             Some(ItemModel::Flat(layers)) => layers.first().map_or([0.0; 2], |layer| {
-                let icon = self.needle_icon(worn.item, layer.icon);
+                let icon = self
+                    .cit
+                    .icon(worn.item, worn.damage)
+                    .filter(|cit| (cit[2] - layer.icon[2]).abs() < 0.5)
+                    .unwrap_or_else(|| self.needle_icon(worn.item, layer.icon));
                 [icon[0] - layer.icon[0], icon[1] - layer.icon[1]]
             }),
             _ => [0.0; 2],
@@ -336,19 +342,27 @@ impl ItemIcons {
         let glint = stack.glints() || self.shiny(stack.item);
         match model {
             ItemModel::Flat(layers) => {
-                let src = |layer: &Layer| {
-                    let icon = self.needle_icon(stack.item, layer.icon);
+                let cit_icon = self.cit.icon(stack.item, stack.damage);
+                let src = |index: usize, layer: &Layer| {
+                    let icon = if index == 0 {
+                        cit_icon.unwrap_or_else(|| self.needle_icon(stack.item, layer.icon))
+                    } else {
+                        self.needle_icon(stack.item, layer.icon)
+                    };
                     [icon[0], icon[1], icon[2], icon[2]]
                 };
-                for layer in layers {
+                for (index, layer) in layers.iter().enumerate() {
                     let color = shaded(self.tint(stack, layer.tint), 1.0);
-                    ui.sprite(x, y, ICON as f32, ICON as f32, src(layer), color);
+                    ui.sprite(x, y, ICON as f32, ICON as f32, src(index, layer), color);
                 }
                 // The client shines every layer over the whole item: a potion twice.
                 if glint && let Some(first) = layers.first() {
-                    let masks = [src(first), src(layers.get(1).unwrap_or(first))];
-                    for layer in layers {
-                        ui.glint_sprite(x, y, ICON as f32, ICON as f32, masks, src(layer));
+                    let second = layers
+                        .get(1)
+                        .map_or_else(|| src(0, first), |layer| src(1, layer));
+                    let masks = [src(0, first), second];
+                    for (index, layer) in layers.iter().enumerate() {
+                        ui.glint_sprite(x, y, ICON as f32, ICON as f32, masks, src(index, layer));
                     }
                 }
             }

@@ -197,7 +197,7 @@ pub(crate) fn place_icons_with_blocks(
     size: u32,
     top: u32,
     decoded_blocks: Option<&DecodedBlocks>,
-) -> Result<HashMap<String, [f32; 3]>> {
+) -> Result<(HashMap<String, [f32; 3]>, crate::CitIcons)> {
     let block_map: FxHashMap<&str, &Image> = decoded_blocks
         .map(|decoded| {
             decoded
@@ -335,7 +335,16 @@ pub(crate) fn place_icons_with_blocks(
         };
         pictures.push((texture, Cow::Owned(image)));
     }
-    Ok(pack_icons(rgba, size, top, &pictures))
+    let pending_cit = crate::cit::load_cit_icons(jar);
+    for (key, image) in &pending_cit.textures {
+        pictures.push((
+            key.clone(),
+            Cow::Owned(shrink(image.clone(), MAX_ICON_SIZE)),
+        ));
+    }
+    let icons = pack_icons(rgba, size, top, &pictures);
+    let cit_icons = pending_cit.finish(&icons);
+    Ok((icons, cit_icons))
 }
 
 /// Places every icon as fine as all of them fit together.

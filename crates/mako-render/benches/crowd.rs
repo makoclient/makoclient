@@ -54,6 +54,7 @@ fn player(i: usize) -> PlayerInstance {
             material: 4,
             dye: None,
             enchanted: false,
+            texture: None,
         }); ARMOUR_SLOTS],
     }
 }

@@ -4,6 +4,7 @@ mod animation;
 mod atlas;
 mod block_models;
 mod block_tints;
+mod cit;
 mod font_glyphs;
 mod install;
 mod item_definitions;
@@ -53,6 +54,7 @@ pub use item_definitions::{
 pub use trim_textures::{dyed_case, paint_trim, read_with_trims, trimmed_case};
 
 pub use block_tints::state_tint;
+pub use cit::{CitArmour, CitArmourRule, CitIconRule, CitIcons, DamageRange, MAX_ARMOUR_TEXTURES};
 pub use items::{
     ContextDisplays, Displays, FINEST, GuiQuad, HELD_ATLAS, HeldModel, HeldQuad, HeldSprite,
     HeldTexture, ICON, ItemDisplay, ItemModel, ItemModels, Layer, MorePart, SpecialItem, TINT_NONE,
@@ -725,6 +727,7 @@ const FOLIAGE_COLORMAP: &str = "assets/minecraft/textures/colormap/foliage.png";
 pub struct GuiAtlas {
     pub image: Image,
     pub icons: HashMap<String, [f32; 3]>,
+    pub cit_icons: CitIcons,
     pub grass: u32,
     pub foliage: u32,
 }
@@ -969,7 +972,7 @@ impl VersionJar {
         foliage_map: Option<&Image>,
     ) -> Result<GuiAtlas> {
         let mut image = self.gui_sheets()?;
-        let icons = items::place_icons_with_blocks(
+        let (icons, cit_icons) = items::place_icons_with_blocks(
             self,
             &mut image.rgba,
             GUI_ATLAS_SIZE,
@@ -987,6 +990,7 @@ impl VersionJar {
         Ok(GuiAtlas {
             image,
             icons,
+            cit_icons,
             grass,
             foliage,
         })
@@ -1301,6 +1305,10 @@ pub const ARMOUR_TEXTURES: usize = ARMOUR_MATERIALS.len() * 2 + 2;
 
 impl VersionJar {
     pub fn armour_textures(&mut self) -> Vec<Option<Image>> {
+        self.armour_textures_with_cit().0
+    }
+
+    pub fn armour_textures_with_cit(&mut self) -> (Vec<Option<Image>>, CitArmour) {
         let mut paths = Vec::with_capacity(ARMOUR_TEXTURES);
         for material in ARMOUR_MATERIALS {
             for layer in 1..=2 {
@@ -1314,7 +1322,7 @@ impl VersionJar {
                 "assets/minecraft/textures/models/armor/leather_layer_{layer}_overlay.png"
             ));
         }
-        paths
+        let mut textures: Vec<Option<Image>> = paths
             .iter()
             .map(|path| {
                 let image = match self.read(path).and_then(|bytes| decode_png(&bytes)) {
@@ -1326,7 +1334,10 @@ impl VersionJar {
                 };
                 fit_texture(image, ARMOUR_WIDTH, ARMOUR_HEIGHT)
             })
-            .collect()
+            .collect();
+        let (extra, cit) = cit::load_cit_armour(self);
+        textures.extend(extra);
+        (textures, cit)
     }
 }
 

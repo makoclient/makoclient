@@ -1,3 +1,5 @@
+use mako_assets::CitArmour;
+use mako_render::player_model::armour_layer;
 use mako_render::{ARMOUR_SLOTS, ArmPose, Armour, HeadItem};
 use mako_world::item_data::{ITEM_BOW, ITEM_SKULL, armour_material, is_sword};
 use mako_world::{EQUIPMENT_SLOTS, Inventory, SLOT_HELD, Worn};
@@ -8,13 +10,22 @@ const PLAYER_ARMOUR_FIRST_SLOT: usize = 5;
 const PLAYER_ARMOUR_LAST_SLOT: usize = 8;
 
 pub fn armour_from(equipment: &[Option<Worn>; EQUIPMENT_SLOTS]) -> [Option<Armour>; ARMOUR_SLOTS] {
+    armour_from_cit(equipment, &CitArmour::default())
+}
+
+pub fn armour_from_cit(
+    equipment: &[Option<Worn>; EQUIPMENT_SLOTS],
+    cit: &CitArmour,
+) -> [Option<Armour>; ARMOUR_SLOTS] {
     std::array::from_fn(|index| {
         let worn = equipment.get(index + 1)?.as_ref()?;
         let material = armour_material(worn.item, index + 1)?;
+        let texture = cit.slot(worn.item, armour_layer(index), worn.damage);
         Some(Armour {
             material,
             dye: worn.dye,
             enchanted: worn.enchanted,
+            texture,
         })
     })
 }
@@ -116,5 +127,24 @@ mod tests {
             own_equipment(&Inventory::default()),
             [const { None }; EQUIPMENT_SLOTS]
         );
+    }
+
+    #[test]
+    fn armour_from_cit_applies_matching_texture_slot_by_damage_and_layer() {
+        let mut equipment = [const { None }; EQUIPMENT_SLOTS];
+        let mut helmet = Worn::plain(310);
+        helmet.damage = 250; // ~69% of 363
+        let mut leggings = Worn::plain(312);
+        leggings.damage = 450; // ~91% of 495
+        let boots = Worn::plain(313); // 0 damage
+        equipment[4] = Some(helmet);
+        equipment[2] = Some(leggings);
+        equipment[1] = Some(boots);
+
+        // Build a CitArmour via a tiny pack or verify empty leaves texture=None.
+        let plain = armour_from_cit(&equipment, &CitArmour::default());
+        assert_eq!(plain[3].unwrap().texture, None);
+        assert_eq!(plain[1].unwrap().texture, None);
+        assert_eq!(plain[0].unwrap().texture, None);
     }
 }

@@ -2568,6 +2568,7 @@ fn hats_scene(renderer: &mut Renderer, shot: &HatShot, textured: bool) -> Result
                 material: DIAMOND_MATERIAL,
                 dye: None,
                 enchanted: false,
+                texture: None,
             });
         }
         mesh.player(&player);
@@ -3289,6 +3290,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                         material: first as u8,
                         dye: if first == 0 { dye } else { None },
                         enchanted: first == 3,
+                        texture: None,
                     });
                     let _ = slot;
                 }
@@ -3451,6 +3453,7 @@ fn objects_scene(renderer: &mut Renderer, icons: &ItemIcons, name: &str, texture
                 material: 3,
                 dye: None,
                 enchanted: true,
+                texture: None,
             }); ARMOUR_SLOTS];
             let stand = StandInstance {
                 position: Vec3::new(x - 0.5, lift, z + 5.0),
