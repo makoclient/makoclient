@@ -106,6 +106,7 @@ mod books;
 #[cfg(test)]
 mod command_block_tests;
 mod command_blocks;
+mod creative;
 mod food;
 mod held;
 #[cfg(test)]
@@ -509,6 +510,8 @@ pub struct Session {
     worn_out: Vec<usize>,
     digging: Option<(BlockPos, u64)>,
     eating: Option<food::Eating>,
+    /// Falls by one with every tick (`creative.rs`).
+    throw_haste: u32,
     rng: Rng,
 }
 
@@ -775,6 +778,7 @@ impl Session {
             worn_out: Vec::new(),
             digging: None,
             eating: None,
+            throw_haste: 0,
             window_kind: 0,
             drag: None,
             rng: Rng::new(0),
@@ -1035,6 +1039,7 @@ impl Session {
 
     pub fn tick(&mut self, out: &mut Output) -> Result<(), SessionError> {
         self.ticks += 1;
+        self.throw_haste = self.throw_haste.saturating_sub(1);
         if self.phase == Phase::Play {
             self.check_recipe_unlocks(out)?;
             self.tick_eating(out)?;
@@ -2052,7 +2057,9 @@ impl Session {
                 if self.mode != PlayerMode::Creative {
                     return Ok(());
                 }
-                if let Some(menu) = usize::try_from(set.slot)
+                if set.slot < 0 {
+                    self.throw_made(set.item, out);
+                } else if let Some(menu) = usize::try_from(set.slot)
                     .ok()
                     .filter(|&i| i < PLAYER_MENU_SLOTS)
                 {
