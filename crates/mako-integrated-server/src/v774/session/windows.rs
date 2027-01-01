@@ -45,6 +45,11 @@ const INPUT_SETS: [&str; 3] = [
     "minecraft:blast_furnace_input",
     "minecraft:smoker_input",
 ];
+const SMITHING_SETS: [&str; 3] = [
+    "minecraft:smithing_template",
+    "minecraft:smithing_base",
+    "minecraft:smithing_addition",
+];
 
 pub(super) fn still_dragging(click: &ContainerClick) -> bool {
     click.mode == MODE_QUICK_CRAFT && click.button & 3 != DRAG_END
@@ -64,12 +69,14 @@ impl Session {
     }
 
     pub(super) fn send_cooking_inputs(&mut self, out: &mut Output) -> Result<(), SessionError> {
-        let property_sets: Vec<PropertySet> = Cooker::ALL
-            .into_iter()
-            .zip(INPUT_SETS)
-            .map(|(cooker, name)| PropertySet {
+        let cooked = Cooker::ALL.map(|cooker| self.config.recipes.cooking_inputs(cooker));
+        let sets = INPUT_SETS.into_iter().zip(cooked);
+        let smithed = self.config.recipes.smithing_inputs();
+        let property_sets: Vec<PropertySet> = sets
+            .chain(SMITHING_SETS.into_iter().zip(smithed))
+            .map(|(name, items)| PropertySet {
                 name: name.into(),
-                items: self.config.recipes.cooking_inputs(cooker),
+                items,
             })
             .collect();
         let cuts = self.config.recipes.cuts();

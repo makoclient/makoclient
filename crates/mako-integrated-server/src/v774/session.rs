@@ -70,6 +70,7 @@ use super::placement;
 use super::recipes::{RecipeBook, UnlockEvent};
 use super::registries;
 use super::save::SaveTarget;
+use super::stations::smithing::with_patterns;
 use super::vitals::{Hazard, Vitals, VitalsChange};
 use super::world::ServerWorld;
 use crate::save::{GameMode, SaveError};
@@ -1524,7 +1525,7 @@ impl Session {
             return Ok(());
         }
         out.send(&RecipeBookAdd {
-            entries,
+            entries: with_patterns(entries, &self.config),
             replace: false,
         })
     }
@@ -1552,7 +1553,10 @@ impl Session {
         self.start_unlocks();
         out.send(&RecipeBookSettings { books: self.book })?;
         out.send(&RecipeBookAdd {
-            entries: self.config.recipes.entries_of(&self.unlocked, 0),
+            entries: with_patterns(
+                self.config.recipes.entries_of(&self.unlocked, 0),
+                &self.config,
+            ),
             replace: true,
         })
     }

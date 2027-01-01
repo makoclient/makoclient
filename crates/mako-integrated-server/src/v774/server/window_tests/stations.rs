@@ -3,6 +3,7 @@
 //! `tools/server-probe/stations.py` asked the real server.
 
 mod replay;
+mod smithing;
 mod stonecutter;
 
 use std::collections::{BTreeMap, HashMap};
