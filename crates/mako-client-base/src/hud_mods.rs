@@ -35,12 +35,15 @@ use crate::chat::{Span, Translations};
 use crate::debug_screen::MEGABYTE;
 use crate::font::{BitmapFont, Format};
 use crate::items::{ItemIcons, draw_durability_bar};
+use crate::now_playing::NowPlayingView;
 use crate::scoreboard_ui::Sidebar;
 use crate::server_ui::ServerUi;
 use crate::text::{StackText, draw_spans, spans_width};
 use crate::titles::ActionLine;
 use crate::ui_style::{BoardStyle, BossStyle, UiStyle};
 use crate::widgets::Rect;
+
+mod song;
 
 pub const MARGIN: f32 = 2.0;
 const PAD: f32 = 3.0;
@@ -151,6 +154,7 @@ pub struct HudFrame<'a> {
     pub speed: Option<(f32, f32)>,
     pub saturation: Option<f32>,
     pub action_bar: Option<ActionLine<'a>>,
+    pub now_playing: Option<NowPlayingView<'a>>,
     pub doll: bool,
     /// 1.21.11 items for the widgets that show stacks; `None` reads `inventory` (1.8.9).
     pub modern: Option<&'a ModernItems>,
@@ -924,6 +928,7 @@ fn content(id: &str, config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> O
                 return None;
             }
         }
+        mako_mods::NOW_PLAYING => song::draw(config, frame, p)?,
         mako_mods::CLOCK => {
             let mut buffer = [0; 16];
             let time = clock_text(
@@ -1931,27 +1936,33 @@ fn shift_conflicting_defaults(
             .find(|(entry, ..)| *entry == id)
             .map(|entry| entry.1)
     });
-    if reserved.iter().all(Option::is_none) {
-        return;
-    }
+    // The box of the song comes and goes with the music: nothing makes room for it, and it takes a
+    // place that the others leave free.
+    let guest = |id: &str| id == mako_mods::NOW_PLAYING;
     let mut pending = [false; BUILTIN.len()];
     for (index, &(id, rect, _)) in entries.iter().enumerate() {
-        pending[index] = !is_server_widget(id)
-            && id != mako_mods::TRADE_INDICATOR
-            && reserved
-                .iter()
-                .flatten()
-                .any(|&blocked| overlaps(rect, blocked))
-            && config.saved_placement(id).is_none();
+        pending[index] = guest(id)
+            || !is_server_widget(id)
+                && id != mako_mods::TRADE_INDICATOR
+                && reserved
+                    .iter()
+                    .flatten()
+                    .any(|&blocked| overlaps(rect, blocked))
+                && config.saved_placement(id).is_none();
     }
-    let area = |rect: Rect| rect.w * rect.h;
-    while let Some((index, &(_, rect, _))) = entries
+    let turn = |&(id, rect, _): &(&str, Rect, f32)| {
+        if guest(id) { 0.0 } else { rect.w * rect.h }
+    };
+    while let Some((index, &(id, rect, _))) = entries
         .iter()
         .enumerate()
         .filter(|(index, _)| pending[*index])
-        .max_by(|(_, a), (_, b)| area(a.1).total_cmp(&area(b.1)))
+        .max_by(|(_, a), (_, b)| turn(a).total_cmp(&turn(b)))
     {
         pending[index] = false;
+        if config.saved_placement(id).is_some() {
+            continue;
+        }
         let others = entries
             .iter()
             .enumerate()
@@ -1959,8 +1970,9 @@ fn shift_conflicting_defaults(
             .map(|(_, &(_, rect, _))| rect);
         if let Some(candidate) = nearest_clear_rect(rect, screen, others) {
             entries[index].1 = candidate;
-        } else if let Some((candidate, neighbor, moved)) =
-            make_room_at_edge(config, screen, entries, &pending, index, reserved)
+        } else if !guest(id)
+            && let Some((candidate, neighbor, moved)) =
+                make_room_at_edge(config, screen, entries, &pending, index, reserved)
         {
             entries[index].1 = candidate;
             entries[neighbor].1 = moved;
@@ -2071,7 +2083,7 @@ mod tests {
     use super::*;
     use mako_render::Kept;
 
-    fn frame<'a>(
+    pub(super) fn frame<'a>(
         font: &'a BitmapFont,
         items: &'a ItemIcons,
         inventory: &'a Inventory,
@@ -2110,6 +2122,7 @@ mod tests {
             speed: None,
             saturation: None,
             action_bar: None,
+            now_playing: None,
             doll: false,
             modern: None,
             sample,
@@ -2303,6 +2316,49 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn the_song_box_takes_a_free_place_and_moves_nothing() {
+        let font = BitmapFont::from_atlas(&[]);
+        let items = ItemIcons::default();
+        let inventory = Inventory::default();
+        let lang = Translations::default();
+        let mut config = ModConfig::default();
+        let song = mako_mods::NOW_PLAYING;
+        let sample = frame(&font, &items, &inventory, &lang, true);
+        for screen in [(320.0, 240.0), (427.0, 240.0), (640.0, 360.0)] {
+            config.gui_height = mako_mods::GuiHeight(screen.1);
+            let places = |config: &ModConfig, with_song: bool| {
+                let mut rects = Vec::new();
+                let active = |id: &str| with_song || id != song;
+                layout(config, active, &sample, (screen, 2.0), &mut rects);
+                let of_song = rects.iter().position(|(id, ..)| *id == song);
+                (of_song.map(|index| rects.remove(index).1), rects)
+            };
+            let (none, silent) = places(&config, false);
+            let (place, playing) = places(&config, true);
+            assert_eq!(none, None);
+            assert_eq!(silent, playing, "{screen:?}");
+            let place = place.unwrap();
+            assert!(playing.iter().all(|(_, other, _)| !overlaps(place, *other)));
+
+            let own = placement_at((60.0, 40.0), place, screen, 1.0);
+            config.set_placement(song, Some(own));
+            let (kept, others) = places(&config, true);
+            assert_eq!(others, silent);
+            assert_eq!(kept.map(|rect| (rect.x, rect.y)), Some((60.0, 40.0)));
+            config.set_placement(song, None);
+        }
+        let mut alone = Vec::new();
+        layout(
+            &config,
+            |id| id == song,
+            &sample,
+            ((640.0, 360.0), 2.0),
+            &mut alone,
+        );
+        assert_eq!((alone[0].1.x, alone[0].1.y), (MARGIN, MARGIN));
     }
 
     #[test]

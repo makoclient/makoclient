@@ -1,6 +1,6 @@
 use mako_mods::{HEALTH_INDICATOR, SettingValue};
 use mako_render::objects::{tnt_flash, tnt_swell};
-use mako_render::{rgb, rgba};
+use mako_render::{Weight, rgb, rgba};
 
 use super::stage::{
     BLOCK, Figure, GREY, Region, SKY_LOW, SKY_TOP, Stage, WHITE, YELLOW, color, cycle, sample,
@@ -9,7 +9,9 @@ use crate::border_view;
 use crate::crosshair::Crosshair;
 use crate::keybinds::bind_label;
 use crate::mods::Mods;
+use crate::now_playing::ACCENT;
 use crate::preview_art::Tex;
+use crate::visual::{SkyLyrics, SkyLyricsColor, lyrics_places, sky_lyrics};
 
 pub const W: f32 = 120.0;
 pub const H: f32 = 80.0;
@@ -22,6 +24,7 @@ const WEATHER_NAMES: [&str; 4] = ["Server", "Clear", "Rain", "Thunder"];
 const NIGHT: u32 = 0x0b1030;
 const DUSK: u32 = 0xe8763a;
 const FOG: u32 = 0xc8d0dc;
+const SKY_WORDS: &str = "The words show up here";
 
 pub fn number(mods: &Mods, id: &str, key: &str, fallback: f32) -> f32 {
     match mods.config.value(id, key) {
@@ -1017,6 +1020,96 @@ pub fn block_info(s: &mut Stage, mods: &Mods) {
     if let Some((w, _)) = s.element_size(id, mods) {
         let scale = 1.2_f32.min((W - 4.0) / w);
         s.element(id, mods, (W - w * scale) / 2.0, 3.0, scale);
+    }
+}
+
+pub fn now_playing(s: &mut Stage, mods: &Mods) {
+    let id = mako_mods::NOW_PLAYING;
+    let sky = lyrics_places(&mods.config)
+        .1
+        .then(|| sky_lyrics(&mods.config));
+    s.sky(NIGHT, 0x8350a8, 70.0);
+    let area = s.bleed;
+    for star in 0..48 {
+        let star = star as f32;
+        let x = area.x + (star * 47.3).rem_euclid(area.w);
+        let y = area.y + (star * 23.9).rem_euclid(60.0 - area.y);
+        let light = 0.45 + 0.35 * (s.t * 1.3 + star * 2.1).sin();
+        s.rect(x, y, 0.7, 0.7, rgba(WHITE, light));
+    }
+    s.ground(70.0, 0.35);
+    if let Some(look) = &sky {
+        words_in_the_sky(s, look);
+    }
+    match s.element_size(id, mods) {
+        Some((w, h)) => {
+            let scale = 0.72;
+            let y = if sky.is_some() {
+                77.0 - h * scale
+            } else {
+                (H - h * scale) / 2.0
+            };
+            s.element(id, mods, (W - w * scale) / 2.0, y, scale);
+        }
+        None if sky.is_none() => s.chip(W / 2.0, 34.0, "Box off"),
+        None => {}
+    }
+}
+
+fn sky_text_width(s: &mut Stage, text: &str, size: f32, pixels: bool) -> f32 {
+    if pixels {
+        (s.width(text) - 1.0) * size / 10.0
+    } else {
+        s.ui.text_width(text, size, Weight::SemiBold)
+    }
+}
+
+fn words_in_the_sky(s: &mut Stage, look: &SkyLyrics) {
+    let beat = cycle(s.t + 2.0, 5.0) * 5.0;
+    let shown = beat.min((5.0 - beat) * 1.5).clamp(0.0, 0.5) * 2.0;
+    let [r, g, b] = match look.color {
+        SkyLyricsColor::Sky => [0.62, 0.30, 1.0],
+        SkyLyricsColor::Cover => {
+            let [r, g, b, _] = rgb(ACCENT);
+            [r, g, b]
+        }
+        SkyLyricsColor::Own(color) => color,
+    };
+    let light = |c: f32| c + (1.0 - c) * 0.72;
+    let ink = [light(r), light(g), light(b), shown];
+    let size = 9.0 * look.size;
+    let pixel = size / 10.0;
+    let rows: &[&str] = if sky_text_width(s, SKY_WORDS, size, look.pixels) <= W - 8.0 {
+        &[SKY_WORDS]
+    } else {
+        &["The words", "show up here"]
+    };
+    let above = (rows.len() - 1) as f32 / 2.0;
+    for (row, text) in rows.iter().enumerate() {
+        let w = sky_text_width(s, text, size, look.pixels);
+        let x = (W - w) / 2.0;
+        let middle = 19.0 + (row as f32 - above) * size * 1.2 - (1.0 - shown) * 1.5;
+        for (spread, strength) in [(0.25, 0.3), (0.9, 0.2)] {
+            let edge = size * spread;
+            s.ui.soft_rect(
+                s.ox + x,
+                s.oy + middle - size * 0.2,
+                w,
+                size * 0.4,
+                [r, g, b, strength * shown],
+                size * 0.2,
+                edge,
+            );
+        }
+        if look.pixels {
+            let origin = (s.ox + x, s.oy + middle - 3.5 * pixel);
+            let font = s.frame.font;
+            font.draw_scaled(s.ui, origin, text, ink, pixel, false);
+        } else {
+            let lower = s.ui.cap_middle(0.0, size, Weight::SemiBold);
+            let y = s.oy + middle - lower;
+            s.ui.text(s.ox + x, y, text, size, Weight::SemiBold, ink);
+        }
     }
 }
 

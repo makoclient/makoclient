@@ -148,6 +148,7 @@ pub const SCROLL_TOOLTIPS: &str = "scroll_tooltips";
 pub const WAVY_CAPE: &str = "wavy_cape";
 pub const ENVIRONMENT: &str = "environment";
 pub const CUSTOM_SKY: &str = "custom_sky";
+pub const NOW_PLAYING: &str = "now_playing";
 pub const SPEEDOMETER: &str = "speedometer";
 pub const SATURATION: &str = "saturation";
 pub const COMPASS: &str = "compass";

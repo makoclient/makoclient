@@ -69,7 +69,8 @@ pub fn size(id: &str) -> Option<(f32, f32)> {
         | mako_mods::TOGGLE_SNEAK
         | mako_mods::TRADE_INDICATOR
         | mako_mods::COMBO
-        | mako_mods::BLOCK_INFO => (scenes::W, scenes::H),
+        | mako_mods::BLOCK_INFO
+        | mako_mods::NOW_PLAYING => (scenes::W, scenes::H),
         _ => return None,
     })
 }
@@ -130,6 +131,7 @@ pub fn paint(
         mako_mods::TRADE_INDICATOR => scenes::trade(&mut s, mods),
         mako_mods::COMBO => scenes::combo(&mut s, mods),
         mako_mods::BLOCK_INFO => scenes::block_info(&mut s, mods),
+        mako_mods::NOW_PLAYING => scenes::now_playing(&mut s, mods),
         _ => {}
     }
     ui.restore_clip(clip);
@@ -488,7 +490,7 @@ mod tests {
                 _ => {}
             }
         }
-        assert_eq!(scenes, 40);
+        assert_eq!(scenes, 41);
     }
 
     #[test]
@@ -529,6 +531,7 @@ mod tests {
             speed: None,
             saturation: None,
             action_bar: None,
+            now_playing: None,
             doll: false,
             modern: None,
             sample: true,

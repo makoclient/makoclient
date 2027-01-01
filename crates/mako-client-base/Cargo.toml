@@ -19,6 +19,7 @@ mako-audio.workspace = true
 mako-auth.workspace = true
 mako-inventory.workspace = true
 mako-mods.workspace = true
+mako-now-playing.workspace = true
 mako-physics.workspace = true
 mako-protocol.workspace = true
 mako-render.workspace = true

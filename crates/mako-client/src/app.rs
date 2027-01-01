@@ -111,6 +111,7 @@ use crate::mod_menu::{Handled, Held, ModMenu, Viewport};
 use crate::mods::{Mods, Potions, mods_path};
 use crate::needles::{NeedleView, Needles};
 use crate::net::{EntityEvent, NetSession, PlayerUpdate, Target, drop_packets, parse_uuid};
+use crate::now_playing::NowPlaying;
 use crate::options_menu::OptionsMenu;
 use crate::pack_browser::{BrowserAction, PackBrowser};
 use crate::pack_change::{PackChange, PackChanges, ServerPack};
@@ -407,6 +408,7 @@ pub struct App {
     label_scratch: LabelLayout,
     mob_crowd: MobCrowd,
     pack_sky: PackSky,
+    now_playing: NowPlaying,
     own_death: f32,
     animator: Animator,
     projectiles: Projectiles,
@@ -2009,6 +2011,7 @@ impl App {
             label_scratch: LabelLayout::default(),
             mob_crowd: MobCrowd::default(),
             pack_sky: PackSky::new(Vec::new()),
+            now_playing: NowPlaying::default(),
             own_death: 0.0,
             animator: Animator::default(),
             projectiles: Projectiles::default(),
@@ -7035,6 +7038,7 @@ impl App {
             speed: hud_speed,
             saturation: hud_saturation,
             action_bar: None,
+            now_playing: self.now_playing.view(),
             doll: hud_doll,
             modern: None,
             sample: false,
@@ -10459,6 +10463,11 @@ impl App {
                 gfx.renderer.set_pack_sky(&layers);
             }
             gfx.renderer.set_custom_sky(sky);
+            self.now_playing.update(
+                self.mods.visual.now_playing.filter(|_| self.in_game),
+                &self.font,
+                &mut gfx.renderer,
+            );
             let wants = MenuPictureWants::read(
                 &self.mods,
                 &mut self.theme_file_path,
@@ -10915,6 +10924,7 @@ impl App {
             speed: hud_speed,
             saturation: hud_saturation,
             action_bar: self.hud.server_ui.moved_action_line(),
+            now_playing: self.now_playing.view(),
             doll: hud_doll,
             modern: None,
             sample: false,

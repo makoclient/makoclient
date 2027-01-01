@@ -17,7 +17,7 @@ use mako_physics_v774::{Input, InteractionPacket};
 use mako_protocol::play::ClientPacket;
 use mako_protocol::v774::play::serverbound::PluginMessage;
 use mako_protocol::v774::slot::{DataComponent, Slot};
-use mako_render::{McFont, Ui};
+use mako_render::{McFont, Renderer, Ui};
 use mako_world::Inventory;
 use mako_world_v774::{InventoryState, ItemRegistry, RegistryLookups};
 
@@ -30,13 +30,14 @@ use crate::hud_mods::{
 use crate::items::ItemIcons;
 use crate::keybinds::Action;
 use crate::mods::Mods;
+use crate::now_playing::NowPlaying;
 use crate::titles::ActionLine;
 use crate::v774_hud::{IconResolver, SlotIcon, effect_icon, effect_src};
 use crate::v774_player::ActiveEffect;
 use crate::widgets::Rect;
 
 /// The widgets that work from 1.21.11 data.
-pub const SUPPORTED: [&str; 30] = [
+pub const SUPPORTED: [&str; 31] = [
     mako_mods::KEYSTROKES,
     mako_mods::CPS,
     mako_mods::FPS,
@@ -65,6 +66,7 @@ pub const SUPPORTED: [&str; 30] = [
     mako_mods::PACK_DISPLAY,
     mako_mods::SATURATION,
     mako_mods::ACTION_BAR,
+    mako_mods::NOW_PLAYING,
     mako_mods::BOSS_BAR,
     mako_mods::SCOREBOARD,
 ];
@@ -229,6 +231,7 @@ pub struct ModHud {
     sample_pending: bool,
     doll: bool,
     packs: Vec<String>,
+    now_playing: NowPlaying,
 }
 
 fn empty_items() -> ItemIcons {
@@ -263,6 +266,7 @@ impl ModHud {
             modern: ModernItems::default(),
             sample_pending: false,
             packs: Vec::new(),
+            now_playing: NowPlaying::default(),
         }
     }
 
@@ -481,6 +485,12 @@ impl ModHud {
         );
     }
 
+    /// The song that plays, once a frame.
+    pub fn update_song(&mut self, in_world: bool, renderer: &mut Renderer) {
+        let look = self.mods.visual.now_playing.filter(|_| in_world);
+        self.now_playing.update(look, &self.font, renderer);
+    }
+
     pub fn wants_ping(&self) -> bool {
         self.mods.active(mako_mods::PING)
     }
@@ -635,6 +645,7 @@ impl ModHud {
             speed: input.speed,
             saturation: input.saturation,
             action_bar: input.action_bar,
+            now_playing: self.now_playing.view(),
             doll,
             modern: Some(&self.modern),
             sample: false,

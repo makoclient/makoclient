@@ -2,8 +2,8 @@ use glam::{Mat4, Vec3};
 use mako_mods::{
     BLOCK_OUTLINE, CUSTOM_SKY, FOV_CHANGER, FULLBRIGHT, GLINT_COLOR, GlintStyle, HIT_COLOUR,
     HURT_CAM, HitParticles, LOW_FIRE, LOW_HEALTH, MENU_BLUR, MOTION_BLUR, MenuBlur, ModConfig,
-    OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SHADERS, SettingValue, ShaderSettings,
-    VIEW_MODEL,
+    NOW_PLAYING, OLD_ANIMATIONS, OldAnimations, PARTICLE_CHANGER, SHADERS, SettingValue,
+    ShaderSettings, VIEW_MODEL,
 };
 use mako_physics::{SLOWNESS_POTION_UUID, SPEED_POTION_UUID, SPRINT_UUID};
 use mako_render::BlurLook;
@@ -36,6 +36,30 @@ pub struct Visual {
     pub low_health: Option<LowHealth>,
     pub swap: Option<crate::hand::SwapStyle>,
     pub custom_sky: Option<CustomSkyLook>,
+    pub now_playing: Option<NowPlayingLook>,
+}
+
+/// Where the lyrics of the song that plays are shown. Without any place nobody is asked for them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NowPlayingLook {
+    pub box_lyrics: bool,
+    pub sky_lyrics: Option<SkyLyrics>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkyLyrics {
+    /// 1 is the normal size.
+    pub size: f32,
+    pub color: SkyLyricsColor,
+    /// In the letters of the game's font.
+    pub pixels: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SkyLyricsColor {
+    Sky,
+    Cover,
+    Own([f32; 3]),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -83,6 +107,7 @@ impl Default for Visual {
             low_health: None,
             swap: None,
             custom_sky: None,
+            now_playing: None,
         }
     }
 }
@@ -142,6 +167,9 @@ impl Visual {
             depth: number(config, mako_mods::SMOOTH_SWAP, "depth", 60.0) / 100.0,
         });
         visual.custom_sky = active(CUSTOM_SKY).then(|| custom_sky(config));
+        if active(NOW_PLAYING) {
+            visual.now_playing = now_playing(config);
+        }
         if active(FULLBRIGHT) {
             visual.fullbright = number(config, FULLBRIGHT, "brightness", 100.0) / 100.0;
         }
@@ -194,6 +222,37 @@ pub fn custom_sky(config: &ModConfig) -> CustomSkyLook {
         sun: config.flag(CUSTOM_SKY, "sun"),
         moon: config.flag(CUSTOM_SKY, "moon"),
         stars: config.flag(CUSTOM_SKY, "stars"),
+    }
+}
+
+/// Nothing when neither the box nor the sky shows anything.
+fn now_playing(config: &ModConfig) -> Option<NowPlayingLook> {
+    let (in_box, in_sky) = lyrics_places(config);
+    let shows_box = config.flag(NOW_PLAYING, "box");
+    (shows_box || in_sky).then(|| NowPlayingLook {
+        box_lyrics: shows_box && in_box,
+        sky_lyrics: in_sky.then(|| sky_lyrics(config)),
+    })
+}
+
+/// Whether the lyrics go into the box and into the sky.
+pub fn lyrics_places(config: &ModConfig) -> (bool, bool) {
+    let places = config.choice(NOW_PLAYING, "lyrics");
+    (matches!(places, 1 | 3), matches!(places, 2 | 3))
+}
+
+pub fn sky_lyrics(config: &ModConfig) -> SkyLyrics {
+    SkyLyrics {
+        size: number(config, NOW_PLAYING, "sky_size", 100.0).clamp(50.0, 170.0) / 100.0,
+        color: match config.choice(NOW_PLAYING, "sky_color") {
+            1 => SkyLyricsColor::Cover,
+            2 => {
+                let [r, g, b, _] = rgba(config.color(NOW_PLAYING, "sky_own_color"));
+                SkyLyricsColor::Own([r, g, b])
+            }
+            _ => SkyLyricsColor::Sky,
+        },
+        pixels: config.choice(NOW_PLAYING, "sky_font") == 1,
     }
 }
 
@@ -255,6 +314,53 @@ mod tests {
         let on = Visual::from_config(&config, |id| id == PARTICLE_CHANGER || id == MENU_BLUR);
         assert_eq!((on.hit_particles.crits, on.hit_particles.size), (4, 2.0));
         assert!(on.menu_blur.is_some());
+    }
+
+    #[test]
+    fn lyrics_are_off_until_the_player_picks_a_place_for_them() {
+        let look = |settings: &[(&str, SettingValue)]| {
+            let config = configured(NOW_PLAYING, settings);
+            assert_eq!(Visual::from_config(&config, |_| false).now_playing, None);
+            Visual::from_config(&config, |id| id == NOW_PLAYING).now_playing
+        };
+        let lyrics = |place| ("lyrics", SettingValue::Choice(place));
+        let no_box = ("box", SettingValue::Bool(false));
+        let nothing = NowPlayingLook {
+            box_lyrics: false,
+            sky_lyrics: None,
+        };
+        assert_eq!(look(&[]), Some(nothing));
+        assert_eq!(look(&[no_box]), None);
+        assert_eq!(look(&[no_box, lyrics(1)]), None);
+        assert!(look(&[lyrics(1)]).unwrap().box_lyrics);
+        let usual = SkyLyrics {
+            size: 1.0,
+            color: SkyLyricsColor::Sky,
+            pixels: false,
+        };
+        let only_sky = NowPlayingLook {
+            box_lyrics: false,
+            sky_lyrics: Some(usual),
+        };
+        assert_eq!(look(&[lyrics(2)]), Some(only_sky));
+        assert_eq!(look(&[lyrics(3), no_box]), Some(only_sky));
+        let own = [
+            lyrics(3),
+            ("sky_size", SettingValue::Number(150.0)),
+            ("sky_color", SettingValue::Choice(2)),
+            ("sky_own_color", SettingValue::Color(0xff00_33ff)),
+            ("sky_font", SettingValue::Choice(1)),
+        ];
+        let chosen = SkyLyrics {
+            size: 1.5,
+            color: SkyLyricsColor::Own([1.0, 0.0, 0.2]),
+            pixels: true,
+        };
+        let both = NowPlayingLook {
+            box_lyrics: true,
+            sky_lyrics: Some(chosen),
+        };
+        assert_eq!(look(&own), Some(both));
     }
 
     #[test]

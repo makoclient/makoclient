@@ -70,6 +70,7 @@ const ICONS: &[(&str, &[u8])] = table!(
     WAVY_CAPE => "wavy-cape",
     ENVIRONMENT => "environment",
     CUSTOM_SKY => "custom-sky",
+    NOW_PLAYING => "now-playing",
     FULLBRIGHT => "fullbright",
     WAYPOINTS => "waypoints",
     SMOOTH_SWAP => "smooth-swap",
