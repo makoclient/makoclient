@@ -1286,6 +1286,12 @@ mod tests {
         assert_eq!(lines[2].id, 12);
         assert_eq!(lines[2].ticks, ENDLESS_TICKS);
         assert!(lines.iter().all(|line| line.sprite.is_some()));
+        for &(_, key, _) in &MODERN_EFFECTS {
+            assert!(
+                mako_mods::modern_potion_effect_key(key).is_some(),
+                "missing potion filter key for {key}"
+            );
+        }
     }
 
     #[test]

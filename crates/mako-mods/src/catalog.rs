@@ -86,6 +86,10 @@ const fn toggle(
     }
 }
 
+const fn potion_effect(key: &'static str, label: &'static str, help: &'static str) -> SettingDef {
+    toggle(key, label, help, true)
+}
+
 const fn color(
     key: &'static str,
     label: &'static str,
@@ -353,6 +357,12 @@ pub const BUILTIN: &[ModInfo] = &[
                 "Keeps the player inventory centered when potion effects are active.",
                 false,
             ),
+            toggle(
+                "hide_permanent",
+                "Hide permanent effects",
+                "Hides potion effects that have no timer.",
+                false,
+            ),
             NO_BACKGROUND,
             BLUR,
             BACKGROUND_COLOR,
@@ -360,6 +370,201 @@ pub const BUILTIN: &[ModInfo] = &[
             BORDER,
             BORDER_COLOR,
             MATCH_THEME,
+            potion_effect(
+                "effect_speed",
+                "Speed",
+                "Shows Speed in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_slowness",
+                "Slowness",
+                "Shows Slowness in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_haste",
+                "Haste",
+                "Shows Haste in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_mining_fatigue",
+                "Mining Fatigue",
+                "Shows Mining Fatigue in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_strength",
+                "Strength",
+                "Shows Strength in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_instant_health",
+                "Instant Health",
+                "Shows Instant Health in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_instant_damage",
+                "Instant Damage",
+                "Shows Instant Damage in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_jump_boost",
+                "Jump Boost",
+                "Shows Jump Boost in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_nausea",
+                "Nausea",
+                "Shows Nausea in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_regeneration",
+                "Regeneration",
+                "Shows Regeneration in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_resistance",
+                "Resistance",
+                "Shows Resistance in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_fire_resistance",
+                "Fire Resistance",
+                "Shows Fire Resistance in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_water_breathing",
+                "Water Breathing",
+                "Shows Water Breathing in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_invisibility",
+                "Invisibility",
+                "Shows Invisibility in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_blindness",
+                "Blindness",
+                "Shows Blindness in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_night_vision",
+                "Night Vision",
+                "Shows Night Vision in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_hunger",
+                "Hunger",
+                "Shows Hunger in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_weakness",
+                "Weakness",
+                "Shows Weakness in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_poison",
+                "Poison",
+                "Shows Poison in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_wither",
+                "Wither",
+                "Shows Wither in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_health_boost",
+                "Health Boost",
+                "Shows Health Boost in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_absorption",
+                "Absorption",
+                "Shows Absorption in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_saturation",
+                "Saturation",
+                "Shows Saturation in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_levitation",
+                "Levitation",
+                "Shows Levitation in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_glowing",
+                "Glowing",
+                "Shows Glowing in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_luck",
+                "Luck",
+                "Shows Luck in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_unluck",
+                "Bad Luck",
+                "Shows Bad Luck in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_slow_falling",
+                "Slow Falling",
+                "Shows Slow Falling in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_conduit_power",
+                "Conduit Power",
+                "Shows Conduit Power in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_dolphins_grace",
+                "Dolphin's Grace",
+                "Shows Dolphin's Grace in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_bad_omen",
+                "Bad Omen",
+                "Shows Bad Omen in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_hero_of_the_village",
+                "Hero of the Village",
+                "Shows Hero of the Village in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_darkness",
+                "Darkness",
+                "Shows Darkness in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_trial_omen",
+                "Trial Omen",
+                "Shows Trial Omen in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_raid_omen",
+                "Raid Omen",
+                "Shows Raid Omen in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_wind_charged",
+                "Wind Charged",
+                "Shows Wind Charged in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_weaving",
+                "Weaving",
+                "Shows Weaving in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_oozing",
+                "Oozing",
+                "Shows Oozing in the Potion status HUD.",
+            ),
+            potion_effect(
+                "effect_infested",
+                "Infested",
+                "Shows Infested in the Potion status HUD.",
+            ),
         ],
     },
     ModInfo {

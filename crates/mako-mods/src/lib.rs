@@ -23,6 +23,7 @@ mod particle_pool;
 mod paths;
 pub mod picture_contrast;
 pub mod picture_meta;
+mod potions;
 mod save_behind;
 pub mod shaders;
 mod sneak;
@@ -75,6 +76,11 @@ pub use nick::{
 pub use old_animations::{OldAnimations, block_hit_swing, use_swing_active};
 pub use particle_pool::{DEFAULT_DENSITY, DEFAULT_SPEED, Drift, ParticlePool};
 pub use paths::{config_dir, config_dir_from, player_file};
+pub use potions::{
+    LEGACY_POTION_EFFECT_KEYS, MODERN_POTION_EFFECT_KEYS, POTION_EFFECT_PREFIX,
+    is_modern_potion_effect_key, is_potion_effect_key, modern_potion_effect_key, potion_effect_key,
+    potion_shown, set_all_potion_effects,
+};
 
 pub const MAX_SERVERS: usize = 4096;
 pub const MAX_SERVERS_FILE_BYTES: u64 = MAX_SERVERS as u64 * (80 << 10);
