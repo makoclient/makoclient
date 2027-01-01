@@ -32,6 +32,7 @@ fn places(temp: &tempfile::TempDir) -> Places {
     Places {
         manifest: temp.path().join("launcher").join("modrinth-packs.json"),
         pack_dir: temp.path().join("minecraft").join("resourcepacks"),
+        game_version: "1.8.9",
     }
 }
 
@@ -66,7 +67,7 @@ fn sha512_hex(bytes: &[u8]) -> String {
 fn net_for(url: &str, filename: &str, sha512: &str, body: &[u8]) -> FakeNet {
     FakeNet::default()
         .with(
-            &versions_url(PACK_ID),
+            &versions_url("1.8.9", PACK_ID),
             versions_json(url, filename, sha512, body.len() as u64),
         )
         .with(url, body)
@@ -143,16 +144,19 @@ fn ids_are_checked() {
 
 #[test]
 fn the_search_url_is_fixed_to_1_8_9_resource_packs() {
-    let url = search_url("  faithful 32x ", "downloads", 40);
+    let url = search_url("1.8.9", "  faithful 32x ", "downloads", 40);
     let parsed = url::Url::parse(&url).unwrap();
     assert_eq!(parsed.host_str(), Some(API_HOST));
     let pairs: HashMap<_, _> = parsed.query_pairs().into_owned().collect();
     assert_eq!(pairs["query"], "faithful 32x");
-    assert_eq!(pairs["facets"], FACETS);
+    assert_eq!(
+        pairs["facets"],
+        r#"[["project_type:resourcepack"],["versions:1.8.9"]]"#
+    );
     assert_eq!(pairs["index"], "downloads");
     assert_eq!(pairs["limit"], "20");
     assert_eq!(pairs["offset"], "40");
-    let odd: HashMap<_, _> = url::Url::parse(&search_url("", "evil&x=1", 999_999))
+    let odd: HashMap<_, _> = url::Url::parse(&search_url("1.8.9", "", "evil&x=1", 999_999))
         .unwrap()
         .query_pairs()
         .into_owned()
@@ -161,7 +165,7 @@ fn the_search_url_is_fixed_to_1_8_9_resource_packs() {
     assert_eq!(odd["index"], "relevance");
     assert_eq!(odd["offset"], "10000");
     assert_eq!(
-        versions_url("AbCd1234"),
+        versions_url("1.8.9", "AbCd1234"),
         "https://api.modrinth.com/v2/project/AbCd1234/version?game_versions=%5B%221.8.9%22%5D"
     );
 }
@@ -173,15 +177,18 @@ fn search_maps_hits_and_marks_installed_packs() {
     fs::create_dir_all(&places.pack_dir).unwrap();
     fs::write(places.pack_dir.join("Cool.zip"), b"x").unwrap();
     let mut manifest = Manifest::default();
-    manifest.add(InstalledPack {
-        id: PACK_ID.into(),
-        title: "Cool".into(),
-        file: "Cool.zip".into(),
-        dir: places.pack_dir.clone(),
-        version: "1".into(),
-        license_id: String::new(),
-        license: String::new(),
-    });
+    manifest.add(
+        "1.8.9",
+        InstalledPack {
+            id: PACK_ID.into(),
+            title: "Cool".into(),
+            file: "Cool.zip".into(),
+            dir: places.pack_dir.clone(),
+            version: "1".into(),
+            license_id: String::new(),
+            license: String::new(),
+        },
+    );
     manifest.save(&places.manifest).unwrap();
     let body = serde_json::json!({
         "hits": [
@@ -194,7 +201,7 @@ fn search_maps_hits_and_marks_installed_packs() {
         ],
         "total_hits": 41, "offset": 0, "limit": 20
     });
-    let url = search_url("", "relevance", 0);
+    let url = search_url("1.8.9", "", "relevance", 0);
     let net = FakeNet::default().with(&url, body.to_string());
     let page = search(&net, &places, "", "relevance", 0);
     assert_eq!(page.reach, Reach::Fresh);
@@ -229,7 +236,7 @@ fn install_checks_the_hash_writes_the_file_and_records_it() {
     let name = install(&net, &places, PACK_ID, "Cool Pack", "MIT").unwrap();
     assert_eq!(name, "Cool Pack.zip");
     assert_eq!(fs::read(places.pack_dir.join(&name)).unwrap(), PACK_BYTES);
-    let present = Manifest::load(&places.manifest).present();
+    let present = Manifest::load(&places.manifest).present("1.8.9");
     assert_eq!(present.len(), 1);
     assert_eq!(present[0].version, "2.0");
     assert_eq!(present[0].license, "MIT");
@@ -282,7 +289,7 @@ fn a_wrong_hash_keeps_nothing() {
     let error = install(&net, &places, PACK_ID, "Cool Pack", "MIT").unwrap_err();
     assert!(format!("{error:#}").contains("checksum"));
     assert_eq!(fs::read_dir(&places.pack_dir).unwrap().count(), 0);
-    assert!(Manifest::load(&places.manifest).present().is_empty());
+    assert!(Manifest::load(&places.manifest).present("1.8.9").is_empty());
 }
 
 #[test]
@@ -307,7 +314,7 @@ fn size_is_capped_by_the_listing_and_while_streaming() {
     let temp = tempfile::tempdir().unwrap();
     let places = places(&temp);
     let net = FakeNet::default().with(
-        &versions_url(PACK_ID),
+        &versions_url("1.8.9", PACK_ID),
         versions_json(FILE_URL, "Big.zip", &sha512_hex(b"x"), MAX_PACK_BYTES + 1),
     );
     let error = install(&net, &places, PACK_ID, "Big", "MIT").unwrap_err();
@@ -368,32 +375,62 @@ fn the_manifest_adds_removes_and_forgets_deleted_files() {
     fs::write(places.pack_dir.join("a.zip"), b"a").unwrap();
     let mut manifest = Manifest::default();
     for (id, file) in [("a", "a.zip"), ("b", "b.zip")] {
-        manifest.add(InstalledPack {
-            id: id.into(),
-            title: id.into(),
-            file: file.into(),
-            dir: places.pack_dir.clone(),
-            version: "1".into(),
-            license_id: String::new(),
-            license: String::new(),
-        });
+        manifest.add(
+            "1.8.9",
+            InstalledPack {
+                id: id.into(),
+                title: id.into(),
+                file: file.into(),
+                dir: places.pack_dir.clone(),
+                version: "1".into(),
+                license_id: String::new(),
+                license: String::new(),
+            },
+        );
     }
     manifest.save(&places.manifest).unwrap();
     let loaded = Manifest::load(&places.manifest);
     assert_eq!(
         loaded
-            .present()
+            .present("1.8.9")
             .iter()
             .map(|p| p.id.as_str())
             .collect::<Vec<_>>(),
         ["a"]
     );
     let mut loaded = loaded;
-    assert!(loaded.remove("a").is_some());
-    assert!(loaded.remove("a").is_none());
+    assert!(loaded.remove("1.8.9", "a").is_some());
+    assert!(loaded.remove("1.8.9", "a").is_none());
     assert!(
         Manifest::load(&temp.path().join("missing.json"))
-            .present()
+            .present("1.8.9")
             .is_empty()
     );
+}
+
+#[test]
+fn each_game_version_keeps_its_own_install_of_a_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let places = places(&temp);
+    fs::create_dir_all(&places.pack_dir).unwrap();
+    fs::write(places.pack_dir.join("old.zip"), b"a").unwrap();
+    fs::write(places.pack_dir.join("new.zip"), b"b").unwrap();
+    let mut manifest = Manifest::default();
+    for (version, file) in [("1.8.9", "old.zip"), ("1.21.11", "new.zip")] {
+        manifest.add(
+            version,
+            InstalledPack {
+                id: PACK_ID.into(),
+                title: "Cool".into(),
+                file: file.into(),
+                dir: places.pack_dir.clone(),
+                version: "1".into(),
+                license_id: String::new(),
+                license: String::new(),
+            },
+        );
+    }
+    assert_eq!(manifest.present("1.8.9")[0].file, "old.zip");
+    assert_eq!(manifest.present("1.21.11")[0].file, "new.zip");
+    assert!(search_url("1.21.11", "", "relevance", 0).contains("versions%3A1.21.11"));
 }

@@ -2,11 +2,11 @@ use std::io::{BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use mako_auth::GameSession;
-use mako_auth::channel::LINK_ENV;
+use mako_auth::channel::{LINK_ENV, SPAWNED_AT_ENV};
 use serde::Serialize;
 
 use crate::client_log::{self, ClientLog};
@@ -326,6 +326,7 @@ impl ClientProcess {
             provider,
             log: Box::new(writer.try_clone()?),
         };
+        let mut own = writer.try_clone()?;
         let mut command = Command::new(executable);
         command
             .args(args)
@@ -347,7 +348,17 @@ impl ClientProcess {
             const CREATE_NO_WINDOW: u32 = 0x08000000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        self.start(&mut command, session, Some(link))
+        if let Ok(now) = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH) {
+            command.env(SPAWNED_AT_ENV, now.as_millis().to_string());
+        }
+        let begun = Instant::now();
+        let started = self.start(&mut command, session, Some(link))?;
+        let _ = writeln!(
+            own,
+            "launcher: the system took {} ms to start the game process",
+            begun.elapsed().as_millis()
+        );
+        Ok(started)
     }
 
     /// Asks the game to quit, which saves the world, and returns at once. False when nothing could be asked. The

@@ -12,6 +12,7 @@ mod merge;
 mod mods;
 mod nbt;
 mod options;
+mod packs;
 mod pe_icon;
 mod plan;
 mod reader;
@@ -41,6 +42,7 @@ pub use detect::detect;
 pub use env::Env;
 pub use hint::{HINT_FILE, HintState, load_hint, mark_hint};
 pub use icon::{IconSearch, cached_client_icon, client_icon};
+pub use packs::{PackDirs, PackImport};
 pub use plan::{Group, ImportPlan, ItemValue, PlanGroup, PlanItem};
 pub use report::{
     Client, ImportReport, Install, ModChange, Reason, ServerImport, Support, Unmapped,
@@ -60,7 +62,7 @@ pub fn import(install: &Install) -> ImportReport {
     }
     match install.client {
         Client::Lunar => lunar::import(install, &mut report),
-        Client::Dawn => dawn::import(install, &mut report),
+        Client::Dawn | Client::Feather => dawn::import(install, &mut report),
         Client::Vanilla | Client::Badlion | Client::Labymod => import_vanilla(install, &mut report),
     }
     report
@@ -77,6 +79,12 @@ fn import_vanilla(install: &Install, report: &mut ImportReport) {
         scan.unmapped.extend(mapped.unmapped);
     }
     report.servers = servers::read_first(&mut scan, &[(&install.game_dir, "servers.dat")]);
+    packs::scan(
+        &install.game_dir,
+        packs::Reads::Both,
+        &mut report.packs,
+        &mut scan.unmapped,
+    );
     if install.client != Client::Vanilla {
         scan.unmapped.push(note(
             &format!("{} mod settings", install.client.name()),

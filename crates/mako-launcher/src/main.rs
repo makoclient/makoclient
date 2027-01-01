@@ -421,8 +421,11 @@ fn remove_server(
 async fn version_pictures(
     state: State<'_, Mutex<Launcher>>,
 ) -> std::result::Result<HashMap<String, String>, String> {
-    let offers = with_launcher(state, |launcher| Ok(launcher.offers.clone()))?;
+    let (offers, own_dir) = with_launcher(state, |launcher| {
+        Ok((launcher.offers.clone(), launcher.minecraft_dir.clone()))
+    })?;
     tauri::async_runtime::spawn_blocking(move || {
+        offers.take_game_picture(&download::game_dir(&own_dir, versions::DEFAULT));
         offers.refresh();
         offers.view().picture_urls()
     })
@@ -490,6 +493,7 @@ fn resolve_pack_places(own_dir: &std::path::Path) -> packs::Places {
     packs::Places {
         manifest: own_dir.with_file_name("modrinth-packs.json"),
         pack_dir: mako_assets::MinecraftDir::at(game_dir).resource_pack_dir(),
+        game_version: versions::DEFAULT,
     }
 }
 

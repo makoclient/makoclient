@@ -9,7 +9,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use mako_assets::MinecraftDir;
-pub use mako_client_base::startup::{begin, mark};
+pub use mako_client_base::startup::{begin, mark, since_spawn};
 use mako_protocol::ProtocolVersion;
 
 use crate::game_options::GameOptions;

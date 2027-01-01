@@ -17,6 +17,7 @@ use crate::v774_containers::{ContainerTextures, Sprite};
 use crate::v774_edit::{Field, Mods};
 use crate::v774_frames::{self, Behind};
 use crate::v774_options::{Lang, compose, draw_button, draw_text_at, shadowed};
+use crate::v774_pack_shop::{self, ShopView};
 use crate::v774_packs;
 use crate::v774_pause::Pause;
 use crate::v774_recipe_book::{HINT, HINT_SHADOW};
@@ -567,6 +568,7 @@ pub struct PackScreen {
     typing: bool,
     default_icon: Option<Arc<Image>>,
     default_slot: Option<u16>,
+    shop: Option<ShopView>,
 }
 
 /// How far one notch of the wheel scrolls; half a notch scrolls half as far (run 51050048165,
@@ -772,6 +774,7 @@ impl PackScreen {
             typing: true,
             default_icon: read("pack.png"),
             default_slot: None,
+            shop: None,
         }
     }
 
@@ -802,10 +805,35 @@ impl PackScreen {
             .default_icon
             .as_ref()
             .and_then(|image| resolve("pack:vanilla", Some(image)));
+        if let Some(name) = self.shop.as_mut().and_then(ShopView::poll) {
+            self.list_installed(&name);
+        }
+    }
+
+    fn list_installed(&mut self, name: &str) {
+        let Ok(pack) = ResourcePack::open(&self.folder.join(name)) else {
+            return;
+        };
+        let entry = Entry::folder(&pack);
+        let known = self
+            .available
+            .iter()
+            .chain(&self.selected)
+            .any(|other| other.option_id() == entry.option_id());
+        if !known {
+            self.available.push(entry);
+            sort_available(&mut self.available);
+        }
     }
 
     /// Typing into the search box.
     pub fn key(&mut self, code: winit::keyboard::KeyCode, text: Option<&str>, mods: Mods) {
+        if let Some(shop) = &mut self.shop {
+            if code != winit::keyboard::KeyCode::Escape {
+                shop.key(code, text, mods);
+            }
+            return;
+        }
         if self.dialog.is_none() && self.typing && self.search.key(code, text, mods) {
             self.scroll = [0.0, 0.0];
         }
@@ -817,7 +845,7 @@ impl PackScreen {
 
     /// Escape on a question goes back to the lists. False when there is none.
     pub fn escape(&mut self) -> bool {
-        self.dialog.take().is_some()
+        self.shop.take().is_some() || self.dialog.take().is_some()
     }
 
     /// The folder to name, once, after a dropped pack could not be copied into it.
@@ -827,6 +855,7 @@ impl PackScreen {
 
     /// A file dropped on the window; the files of one drop arrive one by one.
     pub fn dropped(&mut self, path: PathBuf) {
+        self.shop = None;
         match &mut self.dialog {
             Some(Dialog::Drop(paths)) => paths.push(path),
             _ => {
@@ -962,6 +991,11 @@ impl PackScreen {
         (left, top)
     }
 
+    fn download_button(size: (f32, f32)) -> Rect {
+        let search = Self::search_box(size);
+        Rect::new(search.x + search.w + 6.0, 27.0, 60.0, BUTTON_H)
+    }
+
     fn footer(size: (f32, f32)) -> [Rect; 2] {
         let y = size.1 - 26.0;
         let left = (size.0 / 2.0).floor() - 154.0;
@@ -1022,6 +1056,10 @@ impl PackScreen {
     }
 
     pub fn scroll(&mut self, cursor: (f32, f32), size: (f32, f32), notches: i32) {
+        if let Some(shop) = &mut self.shop {
+            shop.scroll(size, notches);
+            return;
+        }
         if self.dialog.is_some() {
             return;
         }
@@ -1031,8 +1069,18 @@ impl PackScreen {
     }
 
     pub fn press(&mut self, cursor: (f32, f32), size: (f32, f32)) -> PackAction {
+        if let Some(shop) = &mut self.shop {
+            if shop.press(cursor, size) {
+                self.shop = None;
+            }
+            return PackAction::None;
+        }
         if self.dialog.is_some() {
             self.answer(cursor, size);
+            return PackAction::None;
+        }
+        if v774_pack_shop::available() && Self::download_button(size).contains(cursor) {
+            self.shop = ShopView::open(self.folder.clone());
             return PackAction::None;
         }
         if Self::search_box(size).contains(cursor) {
@@ -1152,6 +1200,10 @@ impl PackScreen {
         let (w, h) = ui.size();
         let size = (w, h);
         Pause::draw_shade(ui);
+        if let Some(shop) = &self.shop {
+            shop.draw(ui, cursor);
+            return;
+        }
         if let Some(dialog) = &self.dialog {
             self.asked.set(dialog.draw(ui, cursor, &self.words));
             return;
@@ -1175,6 +1227,11 @@ impl PackScreen {
             }
         } else {
             self.search.draw(ui, inside, TEXT, 0x000000, self.typing);
+        }
+        if v774_pack_shop::available() {
+            let button = Self::download_button(size);
+            let hover = button.contains(cursor);
+            draw_button(ui, button, "Download", true, hover, TEXT);
         }
         let bottom = Self::bottom(size);
         for (column, title) in ["pack.available.title", "pack.selected.title"]
@@ -1492,6 +1549,7 @@ mod tests {
             typing: true,
             default_icon: None,
             default_slot: None,
+            shop: None,
         }
     }
 

@@ -7,6 +7,7 @@ use mako_mods::{MAX_CONFIG_BYTES, ModConfig};
 use serde::{Deserialize, Serialize};
 
 use crate::merge::{merge_options, option_value, same_value};
+use crate::packs::{self, CreatedPack};
 use crate::plan::{Action, ImportPlan, build};
 use crate::reader::MAX_FILE_BYTES;
 use crate::report::{ImportReport, ServerImport};
@@ -21,6 +22,7 @@ const MANIFEST: &str = "manifest.json";
 const MANIFEST_VERSION: u32 = 1;
 const MAX_ID_CHARS: usize = 48;
 const MAX_BACKUP_FILES: usize = 8;
+const MAX_BACKUP_PACKS: usize = packs::MAX_PACKS * 2;
 const MAX_FILE_NAME_CHARS: usize = 64;
 const STAMP_CHARS: usize = 16;
 const MAX_SAVED_BYTES: u64 = mako_mods::MAX_SERVERS_FILE_BYTES;
@@ -101,6 +103,8 @@ struct Manifest {
     created_ms: u64,
     files: Vec<ManifestFile>,
     items: Vec<String>,
+    #[serde(default)]
+    packs: Vec<CreatedPack>,
 }
 
 impl Manifest {
@@ -255,6 +259,37 @@ struct Pending {
     config: ModConfig,
     sounds: Vec<(String, f32)>,
     servers: Vec<ServerImport>,
+    packs: Vec<PackCopy>,
+}
+
+struct PackCopy {
+    id: String,
+    from: PathBuf,
+    created: CreatedPack,
+}
+
+fn copy_packs(pending: &mut Pending) {
+    let mut copied: Vec<String> = Vec::new();
+    for pack in &pending.packs {
+        if packs::copy(&pack.from, &pack.created.path).is_ok() {
+            copied.push(pack.id.clone());
+        }
+    }
+    let failed: Vec<&String> = pending
+        .packs
+        .iter()
+        .map(|pack| &pack.id)
+        .filter(|id| !copied.contains(id))
+        .collect();
+    pending.applied.retain(|id| !failed.contains(&id));
+}
+
+fn created_packs(pending: &Pending) -> Vec<CreatedPack> {
+    pending
+        .packs
+        .iter()
+        .map(|pack| pack.created.clone())
+        .collect()
 }
 
 fn pending_changes(
@@ -269,6 +304,7 @@ fn pending_changes(
         config: current.clone(),
         sounds: Vec::new(),
         servers: Vec::new(),
+        packs: Vec::new(),
     };
     for item in plan.pending() {
         let changed = match &item.action {
@@ -298,6 +334,26 @@ fn pending_changes(
                     pending.servers.push(server.clone());
                 }
                 fresh
+            }
+            Action::Pack { from, to } => {
+                let before = pending.packs.len();
+                if let Some(size) = packs::size_of(from) {
+                    for path in to {
+                        let taken = path.exists()
+                            || pending.packs.iter().any(|pack| pack.created.path == *path);
+                        if !taken {
+                            pending.packs.push(PackCopy {
+                                id: item.id.clone(),
+                                from: from.clone(),
+                                created: CreatedPack {
+                                    path: path.clone(),
+                                    size,
+                                },
+                            });
+                        }
+                    }
+                }
+                pending.packs.len() > before
             }
             action => {
                 let before = pending.config.clone();
@@ -384,7 +440,7 @@ pub(crate) fn apply_live_at(
     now: SystemTime,
 ) -> Result<LiveApplied, ApplyError> {
     let config_dir = checked_dir(config_dir)?;
-    let pending = pending_changes(plan, options, config, saved);
+    let mut pending = pending_changes(plan, options, config, saved);
     let options_path = config_dir.join(OPTIONS_FILE);
     let file_name = player.file_name();
     let mods_path = config_dir.join(MODS_DIR).join(&file_name);
@@ -417,7 +473,7 @@ pub(crate) fn apply_live_at(
         .collect();
     let settings_before = Some(merge_sound(saved.settings.as_deref(), &live_sound));
     saved_changes(config_dir, saved, &pending, settings_before, &mut changes);
-    if changes.is_empty() {
+    if changes.is_empty() && pending.packs.is_empty() {
         return Ok(LiveApplied {
             applied: Applied {
                 backup: None,
@@ -429,7 +485,9 @@ pub(crate) fn apply_live_at(
             servers_changed: false,
         });
     }
-    let backup = create_backup(config_dir, plan, &changes, &pending.applied, now)?;
+    let mut backup = create_backup(config_dir, plan, &changes, &pending, now)?;
+    copy_packs(&mut pending);
+    backup.items.clone_from(&pending.applied);
     let servers_changed = !pending.servers.is_empty();
     for change in &changes {
         if change.relative == SERVERS_FILE {
@@ -488,7 +546,7 @@ pub(crate) fn apply_at(
     let config_dir = checked_dir(config_dir)?;
     let current = load_current(config_dir, player)?;
     let options = current.options_text();
-    let pending = pending_changes(plan, &options, &current.config, &current.saved);
+    let mut pending = pending_changes(plan, &options, &current.config, &current.saved);
     let mut changes = Vec::new();
     if !pending.updates.is_empty() {
         changes.push(Change {
@@ -514,16 +572,18 @@ pub(crate) fn apply_at(
         &mut changes,
     );
     changes.retain(|change| change.before.as_deref() != Some(change.after.as_slice()));
-    if changes.is_empty() {
+    if changes.is_empty() && pending.packs.is_empty() {
         return Ok(Applied {
             backup: None,
             applied: Vec::new(),
         });
     }
-    let backup = create_backup(config_dir, plan, &changes, &pending.applied, now)?;
+    let mut backup = create_backup(config_dir, plan, &changes, &pending, now)?;
     for change in &changes {
         write_atomic(&change.path, &change.after)?;
     }
+    copy_packs(&mut pending);
+    backup.items.clone_from(&pending.applied);
     rotate(config_dir)?;
     Ok(Applied {
         backup: Some(backup),
@@ -586,7 +646,7 @@ fn create_backup(
     config_dir: &Path,
     plan: &ImportPlan,
     changes: &[Change],
-    applied: &[String],
+    pending: &Pending,
     now: SystemTime,
 ) -> Result<Backup, ApplyError> {
     let root = backup_root(config_dir);
@@ -630,7 +690,8 @@ fn create_backup(
                 existed: change.before.is_some(),
             })
             .collect(),
-        items: applied.to_vec(),
+        items: pending.applied.clone(),
+        packs: created_packs(pending),
     };
     let text = serde_json::to_string_pretty(&manifest)
         .map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -642,7 +703,10 @@ fn read_manifest(dir: &Path) -> Result<Manifest, ApplyError> {
     let bytes =
         read_limited(&dir.join(MANIFEST), MAX_FILE_BYTES)?.ok_or(ApplyError::BackupMissing)?;
     let manifest: Manifest = serde_json::from_slice(&bytes).map_err(|_| ApplyError::BadBackup)?;
-    if manifest.version != MANIFEST_VERSION || manifest.files.len() > MAX_BACKUP_FILES {
+    if manifest.version != MANIFEST_VERSION
+        || manifest.files.len() > MAX_BACKUP_FILES
+        || manifest.packs.len() > MAX_BACKUP_PACKS
+    {
         return Err(ApplyError::BadBackup);
     }
     Ok(manifest)
@@ -738,6 +802,7 @@ fn undo_at(
             },
         }
     }
+    manifest.packs.iter().for_each(packs::remove_created);
     std::fs::remove_dir_all(&dir)?;
     Ok(backup)
 }

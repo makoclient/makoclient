@@ -1286,7 +1286,9 @@ impl ServerScreens {
                 ClickEvent::ShowDialog(dialog) => {
                     self.run_action(Action::ShowDialog(dialog), lang, now, out, false);
                 }
-                ClickEvent::ChangePage(_) | ClickEvent::OpenFile(_) => {}
+                ClickEvent::ChangePage(_)
+                | ClickEvent::OpenFile(_)
+                | ClickEvent::CopyScreenshot(_) => {}
             },
         }
     }
@@ -2025,7 +2027,9 @@ fn click_action(click: ClickEvent) -> Option<Action> {
         ClickEvent::CopyToClipboard(text) => Action::CopyToClipboard(text),
         ClickEvent::Custom { id, payload } => Action::Custom { id, payload },
         ClickEvent::ShowDialog(dialog) => Action::ShowDialog(dialog),
-        ClickEvent::OpenFile(_) | ClickEvent::ChangePage(_) => return None,
+        ClickEvent::OpenFile(_) | ClickEvent::CopyScreenshot(_) | ClickEvent::ChangePage(_) => {
+            return None;
+        }
     })
 }
 

@@ -55,6 +55,62 @@ fn jitter(rng: &mut Rng, input: [f64; 3], keep: f64, spread: f64) -> [f64; 3] {
     ]
 }
 
+pub fn spread_motion(rng: &mut Rng, given: [f64; 3]) -> [f64; 3] {
+    let mut motion = given.map(|v| v + rng.signed() * 0.4);
+    let speed = (rng.unit() + rng.unit() + 1.0) * 0.15;
+    let length = motion.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if length > 0.0 {
+        motion = motion.map(|v| v / length * speed * 0.4);
+    }
+    motion[1] += 0.1;
+    motion
+}
+
+pub fn spell_motion(rng: &mut Rng, sent: [f64; 3]) -> [f64; 3] {
+    let start = [0.5 - rng.unit(), sent[1], 0.5 - rng.unit()];
+    let mut motion = spread_motion(rng, start);
+    motion[1] *= 0.2;
+    if sent[0] == 0.0 && sent[2] == 0.0 {
+        motion[0] *= 0.1;
+        motion[2] *= 0.1;
+    }
+    motion
+}
+
+pub fn sent_motion(id: i32, particle: &mut Particle, sent: [f64; 3], rng: &mut Rng) {
+    let motion = &mut particle.vel;
+    match id {
+        SMOKE | SMOKE_LARGE | SNOW_SHOVEL => {
+            for (v, sent) in motion.iter_mut().zip(sent) {
+                *v = sent + (*v - sent) * 0.1;
+            }
+        }
+        FLAME => {
+            for (v, sent) in motion.iter_mut().zip(sent) {
+                *v += sent * 0.99;
+            }
+        }
+        CLOUD => {
+            for (v, sent) in motion.iter_mut().zip(sent) {
+                *v += sent * 0.9;
+            }
+        }
+        SPELL | SPELL_INSTANT | SPELL_MOB | SPELL_MOB_AMBIENT | SPELL_WITCH => {
+            *motion = spell_motion(rng, sent);
+        }
+        WATER_SPLASH if sent[1] == 0.0 && (sent[0] != 0.0 || sent[2] != 0.0) => {
+            *motion = [sent[0], 0.1, sent[2]];
+        }
+        WATER_SPLASH | DROPLET => {
+            motion[0] -= sent[0] * 0.3;
+            motion[2] -= sent[2] * 0.3;
+        }
+        BLOCK_CRACK => *motion = spread_motion(rng, sent),
+        BLOCK_DUST => *motion = sent,
+        _ => {}
+    }
+}
+
 fn base(pos: [f64; 3], vel: [f64; 3], rng: &mut Rng, behaviour: Behaviour) -> Particle {
     let mut p = Particle::new(pos, vel, behaviour);
     let mut kick = [rng.signed() * 0.4, rng.signed() * 0.4, rng.signed() * 0.4];
@@ -106,6 +162,7 @@ fn breaking(pos: [f64; 3], texture: Option<Sprite>, rng: &mut Rng) -> Option<Par
     let texture = texture?;
     let mut p = base(pos, [0.0; 3], rng, Behaviour::Falling);
     p.sprite = quarter_sprite(texture, rng)?;
+    p.vel[1] += 0.1;
     p.gravity = 1.0;
     p.scale /= 2.0;
     Some(p)
@@ -266,21 +323,25 @@ pub fn make(
             p.set_index(113);
             p
         }
-        VILLAGER_ANGRY | VILLAGER_HAPPY => {
+        VILLAGER_ANGRY => {
             let mut p = base(pos, [0.0; 3], rng, drift(0.86, false, true));
             p.vel = jitter(rng, vel, 0.01, 0.02);
             p.vel[1] += 0.1;
-            p.set_index(if id == VILLAGER_ANGRY { 81 } else { 82 });
+            p.set_index(81);
             p.max_age = 16;
             p.scale *= 1.5;
             p
         }
-        TOWN_AURA => {
+        TOWN_AURA | VILLAGER_HAPPY => {
             let mut p = base(pos, [0.0; 3], rng, Behaviour::Countdown { drag: 0.99 });
             p.vel = jitter(rng, [0.0; 3], 0.0, 0.002);
             p.colour = [(rng.unit() * 0.2 + 0.2) as f32; 3];
             p.max_age = lifetime(rng, 16.0) + 40;
             p.set_index(0);
+            if id == VILLAGER_HAPPY {
+                p.colour = [1.0; 3];
+                p.set_index(82);
+            }
             p
         }
         NOTE => {
@@ -368,7 +429,7 @@ pub fn make(
         }
         REDSTONE => {
             let mut p = base(pos, [0.0; 3], rng, drift(0.96, true, true));
-            p.vel = jitter(rng, [0.0; 3], 0.0, 0.04);
+            p.vel = spread_motion(rng, [0.0; 3]).map(|v| v * 0.1);
             let shade = (rng.unit() * 0.4 + 0.6) as f32;
             p.colour = if vel == [0.0; 3] {
                 [shade, 0.0, 0.0]
@@ -462,8 +523,9 @@ pub fn from_packet(
     if packet.count == 0 {
         let vel = packet.offset.map(|o| f64::from(o * packet.speed));
         if (forced || system.allowed())
-            && let Some(p) = make(packet.id, at, vel, texture, &mut system.rng)
+            && let Some(mut p) = make(packet.id, at, vel, texture, &mut system.rng)
         {
+            sent_motion(packet.id, &mut p, vel, &mut system.rng);
             system.push(p);
         }
         return;
@@ -483,7 +545,8 @@ pub fn from_packet(
             rng.gaussian() * speed,
             rng.gaussian() * speed,
         ];
-        if let Some(p) = make(packet.id, pos, vel, texture, rng) {
+        if let Some(mut p) = make(packet.id, pos, vel, texture, rng) {
+            sent_motion(packet.id, &mut p, vel, rng);
             system.push(p);
         }
     }

@@ -36,6 +36,8 @@ fn sample() -> ImportReport {
             settings: Vec::new(),
         }],
         unmapped: Vec::new(),
+        packs: Vec::new(),
+        pack_dirs: Default::default(),
     }
 }
 

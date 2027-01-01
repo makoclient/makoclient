@@ -33,6 +33,7 @@ use crate::clipboard::SystemClipboard;
 use crate::font::Format;
 use crate::game_options::{ChatVisibility, GameOptions};
 use crate::keybinds::Action;
+use crate::screenshot_actions;
 use crate::text_field;
 use crate::titles::ActionLine;
 use crate::tooltip::TooltipScroll;
@@ -1117,6 +1118,7 @@ pub struct ClickOutcome {
     /// Ask whether to run this command.
     pub ask_command: Option<(Doubt, String)>,
     pub open_file: Option<PathBuf>,
+    pub copy_file: Option<PathBuf>,
     pub custom: Option<CustomClickAction>,
     pub dialog: Option<Nbt>,
 }
@@ -2186,9 +2188,28 @@ impl ChatOverlay {
         );
     }
 
+    pub fn screenshot_notice(&mut self, notice: &str, now: Instant) {
+        let mut chars = notice.chars();
+        let (color, text) = match (chars.next(), chars.next()) {
+            (Some('\u{a7}'), Some('a')) => (0x55ff55, chars.as_str()),
+            (Some('\u{a7}'), Some('c')) => (0xff5555, chars.as_str()),
+            (Some('\u{a7}'), Some('7')) => (0xaaaaaa, chars.as_str()),
+            _ => (WHITE, notice),
+        };
+        let span = FlatSpan {
+            events: None,
+            text: text.to_string(),
+            color,
+            bold: false,
+            marks: 0,
+            look: None,
+        };
+        self.push_now(vec![span], false, now);
+    }
+
     /// The line that says a screenshot was saved: the file name underlined, a click
-    /// opens the file.
-    pub fn screenshot_saved(&mut self, path: &Path, now: Instant) {
+    /// opens the file. `copy` adds a button that puts the image on the clipboard.
+    pub fn screenshot_saved(&mut self, path: &Path, copy: bool, now: Instant) {
         let name = path.file_name().unwrap_or(path.as_os_str());
         let name = name.to_string_lossy();
         let template = self.lang.get("screenshot.success");
@@ -2211,6 +2232,24 @@ impl ChatOverlay {
         link.marks = MARK_UNDERLINE;
         link.events = Some(events);
         let mut spans = vec![plain(before), link, plain(after)];
+        if copy {
+            let action = screenshot_actions::Action::Copy;
+            let gray = |text: &str| FlatSpan {
+                color: 0xaaaaaa,
+                ..plain(text)
+            };
+            let mut button = plain(action.label());
+            button.color = action.color();
+            button.events = Some(Arc::new(SpanEvents {
+                click: Some(ClickEvent::CopyScreenshot(path.to_path_buf())),
+                hover: Some(HoverEvent {
+                    lines: vec![vec![plain(action.hover())]],
+                    item: None,
+                }),
+                insertion: None,
+            }));
+            spans.extend([plain(" "), gray("["), button, gray("]")]);
+        }
         spans.retain(|span| !span.text.is_empty());
         self.push_now(spans, false, now);
     }
@@ -2801,6 +2840,7 @@ impl ChatOverlay {
                 log::warn!("refusing to open {}", mako_auth::redact(url));
             }
             Some(ClickEvent::OpenFile(path)) => outcome.open_file = Some(path.clone()),
+            Some(ClickEvent::CopyScreenshot(path)) => outcome.copy_file = Some(path.clone()),
             Some(ClickEvent::Custom { id, payload }) => {
                 outcome.custom = Some(CustomClickAction {
                     id: id.clone(),
@@ -3501,13 +3541,38 @@ mod tests {
     fn a_saved_screenshot_is_an_underlined_link_to_the_file() {
         let mut overlay = ChatOverlay::new(lang());
         let path = Path::new("/tmp/shots/2026-01-01_10.00.00.png");
-        overlay.screenshot_saved(path, Instant::now());
+        overlay.screenshot_saved(path, false, Instant::now());
         let spans = &overlay.messages.back().unwrap().spans;
         assert_eq!(spans[0].text, "Saved screenshot as ");
         assert_eq!(spans[1].text, "2026-01-01_10.00.00.png");
         assert_eq!(spans[1].marks, MARK_UNDERLINE);
         let click = spans[1].events.as_ref().unwrap().click.clone();
         assert_eq!(click, Some(ClickEvent::OpenFile(path.to_path_buf())));
+    }
+
+    #[test]
+    fn a_saved_screenshot_can_be_copied_with_a_click() {
+        let mut overlay = ChatOverlay::new(lang());
+        let path = Path::new("/tmp/shots/2026-01-01_10.00.00.png");
+        overlay.screenshot_saved(path, true, Instant::now());
+        let spans = overlay.messages.back().unwrap().spans.clone();
+        let line: String = spans.iter().map(|span| span.text.as_str()).collect();
+        assert_eq!(line, "Saved screenshot as 2026-01-01_10.00.00.png [Copy]");
+        let button = spans.iter().find(|span| span.text == "Copy").unwrap();
+        overlay.open("", Instant::now());
+        overlay.hover = button.events.clone();
+        let outcome = overlay.press((0.0, 0.0), false);
+        assert_eq!(outcome.copy_file.as_deref(), Some(path));
+        assert_eq!(outcome.open_file, None);
+    }
+
+    #[test]
+    fn a_screenshot_notice_takes_its_colour_from_the_code() {
+        let mut overlay = ChatOverlay::new(lang());
+        overlay.screenshot_notice("\u{a7}aCopied to the clipboard", Instant::now());
+        let span = &overlay.messages.back().unwrap().spans[0];
+        assert_eq!(span.text, "Copied to the clipboard");
+        assert_eq!(span.color, 0x55ff55);
     }
 
     #[test]

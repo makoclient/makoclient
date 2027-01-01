@@ -985,6 +985,8 @@ mod tests {
             sounds: Vec::new(),
             servers: Vec::new(),
             unmapped: Vec::new(),
+            packs: Vec::new(),
+            pack_dirs: Default::default(),
         };
         let player = mako_import::Player {
             uuid: None,

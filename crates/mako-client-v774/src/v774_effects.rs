@@ -4,6 +4,7 @@
 //! `mako-particles`; the sprites come from a sheet built from the player's own
 //! 1.21.11 particle textures.
 
+use crate::v774_sent;
 use mako_mods::{HitParticles, OwnHits};
 use mako_particles::firework;
 use mako_particles::spawn::{
@@ -413,8 +414,22 @@ impl Effects {
         data: &ParticleData,
         item: Option<&ItemTexture>,
     ) {
+        if let Some(particle) = self.make_kind(kind, pos, vel, sprite, data, item) {
+            self.system.push(particle);
+        }
+    }
+
+    fn make_kind(
+        &mut self,
+        kind: Kind,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        sprite: Option<Sprite>,
+        data: &ParticleData,
+        item: Option<&ItemTexture>,
+    ) -> Option<Particle> {
         let rng = &mut self.system.rng;
-        let particle = match kind {
+        match kind {
             Kind::More(kind) => more::make(kind, pos, vel, data, item, rng).map(|mut p| {
                 // Falling dust takes the colour the game found for its block.
                 if let (More::FallingDust, Some(Sprite::Block { tint, .. })) = (kind, sprite) {
@@ -475,9 +490,6 @@ impl Effects {
                 })
             }
             Kind::ExplosionEmitter | Kind::Gusts(_) => None,
-        };
-        if let Some(particle) = particle {
-            self.system.push(particle);
         }
     }
 
@@ -564,7 +576,7 @@ impl Effects {
             let vel = [0, 1, 2].map(|axis| f64::from(packet.offset[axis] * packet.speed));
             if self.admit(id, at, long, always) {
                 let data = &packet.particle.data;
-                self.spawn_packet(kind, at, vel, sprite_at(at), data, item.as_ref());
+                self.spawn_sent(id, kind, at, vel, sprite_at(at), data, item.as_ref());
             }
             return;
         }
@@ -581,8 +593,28 @@ impl Effects {
             ];
             if self.admit(id, pos, long, always) {
                 let data = &packet.particle.data;
-                self.spawn_packet(kind, pos, vel, sprite_at(pos), data, item.as_ref());
+                self.spawn_sent(id, kind, pos, vel, sprite_at(pos), data, item.as_ref());
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_sent(
+        &mut self,
+        id: i32,
+        kind: Kind,
+        pos: [f64; 3],
+        sent: [f64; 3],
+        sprite: Option<Sprite>,
+        data: &ParticleData,
+        item: Option<&ItemTexture>,
+    ) {
+        let given = v774_sent::given(id, sent);
+        if matches!(kind, Kind::ExplosionEmitter | Kind::Gusts(_)) {
+            self.spawn_packet(kind, pos, given, sprite, data, item);
+        } else if let Some(mut particle) = self.make_kind(kind, pos, given, sprite, data, item) {
+            v774_sent::adjust(id, &mut particle, sent, &mut self.system.rng);
+            self.system.push(particle);
         }
     }
 

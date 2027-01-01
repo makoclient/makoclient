@@ -76,6 +76,7 @@ fn keyword(client: Client) -> Option<&'static str> {
     match client {
         Client::Lunar => Some("lunar"),
         Client::Dawn => Some("dawn"),
+        Client::Feather => Some("feather"),
         Client::Badlion => Some("badlion"),
         Client::Labymod => Some("labymod"),
         Client::Vanilla => Some("minecraft"),

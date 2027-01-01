@@ -847,3 +847,11 @@ The first start of 1.21.11 builds a list of blocks and items with Mojang's own g
 - **Sign-in code.** "Copy code" beside the code puts it into the clipboard.
 - **Retry** after a failed download starts what was asked for, also a server.
 - **Screenshots.** `--light` draws the light launcher theme, and `--game crashed` or another state of Play shows its notice on any page.
+
+## Import without the official launcher, packs and pictures: 2026-12-31
+
+- **Sources.** Lunar, Dawn, Feather, Badlion, LabyMod and a plain `.minecraft`. Dawn takes the profile that has settings (1.8.9 first, then the newest). Lunar falls back to its newer profiles when 1.8 has no `options.txt`. Feather is `%APPDATA%\.feather` (its `mcPath`) or a `feather` folder in `.minecraft`, read like Dawn. Badlion and LabyMod give game options, servers and packs only.
+- **Resource packs.** `.zip` files are copied into the folder each version reads. A pack from a 1.8 profile goes to 1.8.9, one from a newer profile to 1.21.11, one from a plain game folder to both. Existing files are kept. Undo removes the copies.
+- **Packs page.** It lists packs for the version chosen on the Play page. The old web launcher stays on 1.8.9.
+- **1.8.9 picture.** See `version_offers.rs`: the game's own panorama until the server has a picture.
+- `import_detect` can also return `feather`.

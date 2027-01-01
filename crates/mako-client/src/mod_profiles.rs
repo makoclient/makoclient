@@ -501,10 +501,12 @@ fn strip_local(config: &mut ModConfig) {
     config.set_theme_file(None);
     config.set_shader_pack(None);
     config.set_kill_sound_file(None);
+    config.copy_screenshots = false;
 }
 
 pub fn keep_local(shared: &mut ModConfig, own: &ModConfig) {
     shared.set_nick_text(own.nick_text());
+    shared.copy_screenshots = own.copy_screenshots;
     shared.set_shader_pack(own.shader_pack());
     shared.set_kill_sound_file(own.kill_sound_file());
     shared.set_theme_file(own.theme_file());
@@ -812,6 +814,16 @@ mod tests {
         assert!(!code.contains("RealName"));
         config.set_nick_text("");
         assert_eq!(read, config);
+    }
+
+    #[test]
+    fn a_share_code_cannot_change_copying_screenshots() {
+        let mut config = live();
+        config.copy_screenshots = true;
+        let (_, mut read) = read_share_code(&share_code("PvP", &config)).unwrap();
+        assert!(!read.copy_screenshots);
+        keep_local(&mut read, &config);
+        assert!(read.copy_screenshots);
     }
 
     #[test]

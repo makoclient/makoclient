@@ -23,6 +23,7 @@ pub(super) mod item_cells;
 pub(crate) mod kinds;
 mod laid;
 mod leash;
+mod locker;
 mod loose;
 mod mob_textures;
 mod outline;
@@ -1680,6 +1681,8 @@ pub struct PreviewHands {
     pub hidden: bool,
     /// The outer layers of the skin that are on in Skin Customization.
     pub layers: u8,
+    /// Nothing of the inventory is shown, only the skin and the Mako cosmetics.
+    pub bare: bool,
 }
 
 /// The local player as the entity pass sees it: one entity of its own, so it moves, turns,
@@ -2770,15 +2773,18 @@ impl EntitiesV774Client {
         let Some(model) = mob_model(name) else {
             return;
         };
+        let slots: &[Slot] = if hands.bare {
+            &[]
+        } else {
+            &world.inventory.player_slots
+        };
         let held = |menu: usize, main: bool| {
             let place = if main == hands.left_handed {
                 Place::ThirdPersonLeft
             } else {
                 Place::ThirdPersonRight
             };
-            world
-                .inventory
-                .player_slots
+            slots
                 .get(menu)
                 .filter(|stack| !stack.is_empty())
                 .and_then(|stack| {
@@ -2793,10 +2799,10 @@ impl EntitiesV774Client {
             items.swap(0, 1);
         }
         let worn_item = |menu: usize| {
-            let stack = world.inventory.player_slots.get(menu)?;
+            let stack = slots.get(menu)?;
             world.item_name(Some(stack).filter(|stack| !stack.is_empty())?.item_id)
         };
-        let chest = world.inventory.player_slots.get(6);
+        let chest = slots.get(6);
         let wings =
             !hands.hidden && chest.is_some_and(|stack| armour::wears_wings(worn_item(6), stack));
         let cape = self
@@ -2859,11 +2865,16 @@ impl EntitiesV774Client {
             }
             place(&mut self.accessory_quads);
             let alpha = if wings { 1.0 } else { SOLID_ALPHA };
-            self.show_hd_cape(uuid, cell, mesh);
-            let quads = &self.accessory_quads;
-            mesh.push_alpha(quads, false, cell, size, 1.0, false, [1.0; 3], alpha);
+            if self.show_hd_cape(uuid, cell, 1.0, alpha, mesh) {
+                let quads = &self.accessory_quads;
+                mesh.push_alpha(quads, false, cell, size, 1.0, false, [1.0; 3], alpha);
+            }
         }
-        let hat = (!hands.hidden).then(|| self.own_hat(world, uuid)).flatten();
+        let hat = match (hands.hidden, hands.bare) {
+            (true, _) => None,
+            (false, true) => self.bare_hat(world, uuid),
+            (false, false) => self.own_hat(world, uuid),
+        };
         for piece in ArmourPiece::ALL {
             if hats::off(piece, &hat) {
                 continue;
@@ -2874,12 +2885,7 @@ impl EntitiesV774Client {
                 ArmourPiece::Legs => 7,
                 ArmourPiece::Feet => 8,
             };
-            let Some(stack) = world
-                .inventory
-                .player_slots
-                .get(menu)
-                .filter(|stack| !stack.is_empty())
-            else {
+            let Some(stack) = slots.get(menu).filter(|stack| !stack.is_empty()) else {
                 continue;
             };
             let item = world.item_name(stack.item_id);
@@ -2971,7 +2977,8 @@ impl EntitiesV774Client {
         if let Some(hat) = &hat {
             self.draw_hat(hat, model, matrix, 1.0, Vec3::ZERO, mesh);
         }
-        if let (Some(stack), Some(part)) = (own_head(world), model.part_index("head")) {
+        let crown = own_head(world).filter(|_| !hands.bare);
+        if let (Some(stack), Some(part)) = (crown, model.part_index("head")) {
             let head = matrix * self.part_mats.0[part];
             self.draw_worn_head(world, uuid, stack, head, 1.0, mesh);
         }
@@ -4890,23 +4897,25 @@ impl EntitiesV774Client {
             } else {
                 1.0
             };
-            self.show_hd_cape(entity.uuid, cell, mesh);
+            let drawn = self.show_hd_cape(entity.uuid, cell, brightness, alpha, mesh);
             let wings = accessories & 2 != 0;
             if wings {
                 mesh.toggle_worn();
             }
-            mesh.push_alpha(
-                &self.accessory_quads,
-                false,
-                cell,
-                size,
-                brightness,
-                // Neither a cape nor wings take the hurt flash (`1.21.11-shots-flash4`, a
-                // black cape stays black).
-                false,
-                [1.0; 3],
-                alpha,
-            );
+            if drawn {
+                mesh.push_alpha(
+                    &self.accessory_quads,
+                    false,
+                    cell,
+                    size,
+                    brightness,
+                    // Neither a cape nor wings take the hurt flash (`1.21.11-shots-flash4`, a
+                    // black cape stays black).
+                    false,
+                    [1.0; 3],
+                    alpha,
+                );
+            }
             if wings {
                 mesh.toggle_worn();
             }
@@ -6299,12 +6308,6 @@ mod tests {
                 run(shot_objects::first_cell(), shot_objects::CELLS.into()),
             ),
             (
-                "hd capes",
-                [0, COLUMNS]
-                    .map(|row| run(Area::HdCapes.start() + row, cosmetics::HD_COLUMNS.into()))
-                    .concat(),
-            ),
-            (
                 "hats",
                 run(
                     cosmetics::hat_cells(),
@@ -6703,6 +6706,7 @@ mod tests {
                 left_handed: false,
                 hidden: false,
                 layers: 0x7f,
+                bare: false,
             };
             let look = mako_render::player_model::InventoryLook::new(0.0, 0.0);
             let mut mesh = EntityMeshV774::default();

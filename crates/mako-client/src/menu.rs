@@ -96,7 +96,7 @@ const TIP_SIZE: f32 = 6.0;
 const DANGER: u32 = 0xe5484d;
 const BAR: [(&str, Action); 4] = [
     ("Mods", Action::Mods),
-    ("Locker", Action::Locker),
+    ("Cosmetics", Action::Locker),
     ("Options", Action::Options),
     ("Quit Game", Action::Quit),
 ];
@@ -379,7 +379,7 @@ impl NoticeCard {
             Self::Item(news) => news,
         };
         let title = format!("{} unlocked", news.name);
-        let texts = (&*title, "Open the Locker to wear it.");
+        let texts = (&*title, "Open Cosmetics to wear it.");
         let (w, h) = if news.cape.is_some() {
             (10.5, 17.0)
         } else {
@@ -4433,7 +4433,7 @@ mod tests {
                         "Store",
                         "Themes",
                         "Mods",
-                        "Locker",
+                        "Cosmetics",
                         "Options",
                         "Quit Game"
                     ]
@@ -4472,7 +4472,7 @@ mod tests {
             ("Store", MenuEvent::Store),
             ("Themes", MenuEvent::Themes),
             ("Mods", MenuEvent::Mods),
-            ("Locker", MenuEvent::Locker),
+            ("Cosmetics", MenuEvent::Locker),
             ("Options", MenuEvent::Options),
             ("Quit Game", MenuEvent::Quit),
         ] {

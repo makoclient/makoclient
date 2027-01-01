@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use serde_json::Value;
 
 use crate::env::Env;
+use crate::packs::Reads;
 use crate::reader::{read_text, valid_name};
 use crate::report::{Client, Install, Support};
 
@@ -20,6 +21,7 @@ pub fn detect(env: &Env) -> Vec<Install> {
     let mut found = Vec::new();
     found.extend(lunar(env));
     found.extend(dawn(env));
+    found.extend(feather(env));
     found.extend(badlion(env));
     found.extend(labymod(env));
     found.extend(vanilla(env));
@@ -34,6 +36,7 @@ fn install(client: Client, game_dir: PathBuf) -> Install {
         profile: None,
         minecraft_version: None,
         support: Support::Supported,
+        other_games: Vec::new(),
     }
 }
 
@@ -106,22 +109,50 @@ fn dawn(env: &Env) -> Option<Install> {
     let root = env.config_base()?.join(".dawn");
     let profiles = root.join("profiles");
     let all = dawn_profiles(&profiles);
-    let legacy: Vec<&DawnProfile> = all
-        .iter()
-        .filter(|profile| profile.version.as_deref() == Some(LEGACY_VERSION))
-        .collect();
-    let pool = if legacy.is_empty() {
-        all.iter().collect()
-    } else {
-        legacy
+    let rank = |profile: &DawnProfile| {
+        (
+            has_settings(&dawn_game_dir(&root, profile)),
+            profile.version.as_deref() == Some(LEGACY_VERSION),
+            profile.modified,
+        )
     };
-    let best = pool
-        .into_iter()
-        .max_by(|a, b| a.modified.cmp(&b.modified).then_with(|| a.id.cmp(&b.id)))?;
+    let best = all
+        .iter()
+        .max_by(|a, b| rank(a).cmp(&rank(b)).then_with(|| a.id.cmp(&b.id)))?;
     let mut found = install(Client::Dawn, dawn_game_dir(&root, best));
     found.profile = Some(best.id.clone());
     found.minecraft_version = best.version.clone();
+    found.other_games = all
+        .iter()
+        .filter(|profile| profile.id != best.id)
+        .map(|profile| {
+            (
+                dawn_game_dir(&root, profile),
+                Reads::of_version(profile.version.as_deref()),
+            )
+        })
+        .collect();
     Some(found)
+}
+
+fn has_settings(game_dir: &Path) -> bool {
+    game_dir.join("options.txt").is_file() || game_dir.join("feather").is_dir()
+}
+
+fn feather_game_dir(launcher: &Path) -> Option<PathBuf> {
+    let text = read_text(&launcher.join("settings.json")).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let path = PathBuf::from(value.get("mcPath")?.as_str()?.trim());
+    path.is_absolute().then_some(path)
+}
+
+fn feather(env: &Env) -> Option<Install> {
+    let launcher = env.config_base()?.join(".feather");
+    let vanilla = env.vanilla_minecraft();
+    let game_dir = feather_game_dir(&launcher)
+        .filter(|_| launcher.is_dir())
+        .or_else(|| vanilla.filter(|dir| launcher.is_dir() || dir.join("feather").is_dir()))?;
+    has_settings(&game_dir).then(|| install(Client::Feather, game_dir))
 }
 
 fn badlion(env: &Env) -> Option<Install> {

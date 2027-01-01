@@ -563,6 +563,26 @@ fn settings_path() -> Option<std::path::PathBuf> {
     config_dir().map(|dir| dir.join("settings.json"))
 }
 
+pub(crate) type Outfit = (crate::cosmetics::CapeChoice, Option<std::sync::Arc<str>>);
+
+pub(crate) fn outfit() -> Outfit {
+    (crate::cosmetics::current(), crate::model_cosmetics::hat())
+}
+
+/// Saves what the player wears now, for a game that has no [`App`] to save it.
+pub(crate) fn remember_worn() {
+    save_worn(settings_path().as_deref(), outfit());
+}
+
+fn save_worn(path: Option<&std::path::Path>, (cape, hat): Outfit) {
+    let mut settings = Settings::load(path);
+    settings.cape = cape;
+    settings.hat = hat.map(|hat| hat.to_string());
+    if let Err(error) = settings.save(path) {
+        log::warn!("cannot save settings: {error}");
+    }
+}
+
 /// Puts on the cape and the hat the player chose last.
 fn wear(settings: &Settings) {
     crate::cosmetics::set(settings.cape);
@@ -8684,9 +8704,9 @@ impl App {
                 if !hide_skin
                     && self.mods.cosmetics_allowed()
                     && let Some(choice) = self.cosmetics_sync.cape(uuid)
-                    && let Some(slot) = self.cosmetic_cape(choice)
+                    && let Some(cape) = self.cosmetic_cape(choice)
                 {
-                    look.cape = Some(slot);
+                    look.cape = cape;
                 }
                 let cape = look
                     .cape
@@ -9068,19 +9088,22 @@ impl App {
         let mut look = self.own_skin_look();
         if !self.mods.nick_hides_skin()
             && self.mods.cosmetics_allowed()
-            && let Some(slot) = self.cosmetic_cape(crate::cosmetics::effective())
+            && let Some(cape) = self.cosmetic_cape(crate::cosmetics::effective())
         {
-            look.cape = Some(slot);
+            look.cape = cape;
         }
         look
     }
 
-    fn cosmetic_cape(&self, choice: crate::cosmetics::CapeChoice) -> Option<u16> {
-        if let Some(slot) = crate::cosmetics::hd_slot(choice) {
-            return Some(slot);
+    fn cosmetic_cape(&self, choice: crate::cosmetics::CapeChoice) -> Option<Option<u16>> {
+        match crate::cosmetics::hd_worn(choice) {
+            crate::cosmetics::Hd::Ready(index) => Some(Some(mako_render::hd_cape_slot(index))),
+            crate::cosmetics::Hd::Pending => Some(None),
+            crate::cosmetics::Hd::None => {
+                let (key, png) = choice.texture()?;
+                self.skins.embedded_cape(&key, &png).map(Some)
+            }
         }
-        let (key, png) = choice.texture()?;
-        self.skins.embedded_cape(&key, &png)
     }
 
     fn own_skin_look(&self) -> Look {
@@ -9878,6 +9901,12 @@ impl App {
                 let pieces = screenshot_actions::line(pattern, &path, upload);
                 self.hud.push_chat_styled(&pieces, 1, now);
                 log::info!("saved screenshot {}", path.display());
+                if self.mods.config.copy_screenshots {
+                    let update = self
+                        .screenshot_actions
+                        .run(screenshot_actions::Action::Copy, &path);
+                    self.apply_screenshot_update(update);
+                }
             }
             Some(Outcome::Failed(error)) => {
                 let text = format!("\u{a7}cFailed to save screenshot: {error}");
@@ -11096,7 +11125,7 @@ impl App {
             gui_models.clear();
             if let Some(preview) = self.mod_menu.locker_preview() {
                 let look = self.own_skin_look();
-                let cape = self.cosmetic_cape(preview.cape()).or(look.cape);
+                let cape = self.cosmetic_cape(preview.cape()).unwrap_or(look.cape);
                 crate::model_cosmetics::wear(&mut gui_models, self.mod_menu.preview_hat(), 0);
                 preview.draw(&mut gui_models, &look, cape, self.skins_loaded);
             }
@@ -12439,6 +12468,21 @@ mod tests {
     use mako_mods::{ModConfig, SettingValue};
     use mako_render::first_person::hand_projection;
     use mako_world::Entities;
+
+    #[test]
+    fn what_a_game_without_the_app_wears_is_saved_beside_the_other_settings() {
+        let dir = std::env::temp_dir().join(format!("mako-worn-{}", std::process::id()));
+        let path = dir.join("settings.json");
+        let cape = crate::cosmetics::CapeChoice::MAKO_BETA;
+        save_worn(Some(&path), (cape, Some("hat_cap".into())));
+        let saved = Settings::load(Some(&path));
+        assert_eq!((saved.cape, saved.hat.as_deref()), (cape, Some("hat_cap")));
+        save_worn(Some(&path), (crate::cosmetics::CapeChoice::NONE, None));
+        let saved = Settings::load(Some(&path));
+        assert_eq!(saved.cape, crate::cosmetics::CapeChoice::NONE);
+        assert_eq!(saved.hat, None);
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn only_a_swing_of_our_own_arm_is_echoed() {

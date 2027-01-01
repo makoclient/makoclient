@@ -1,4 +1,4 @@
-//! The Packs page: resource packs for Minecraft 1.8.9 from Modrinth's public API. The launcher searches, downloads
+//! The Packs page: resource packs for the chosen Minecraft version from Modrinth's public API. The launcher searches, downloads
 //! and removes packs here; the page never talks to Modrinth itself. Downloads come only from Modrinth's CDN, are
 //! size-capped and hash-checked, and land in the resource pack folder the game reads. A small manifest in the
 //! launcher's own folder remembers which files the launcher wrote, so Remove never touches the player's own packs.
@@ -16,6 +16,7 @@ use sha1::Sha1;
 use sha2::{Digest, Sha512};
 
 use crate::download::hex_lower;
+use crate::versions;
 
 const API: &str = "https://api.modrinth.com/v2";
 const API_HOST: &str = "api.modrinth.com";
@@ -25,8 +26,6 @@ const USER_AGENT: &str = concat!(
     env!("MAKO_RELEASE_VERSION"),
     " (+https://makoclient.com)"
 );
-const GAME_VERSION: &str = "1.8.9";
-const FACETS: &str = r#"[["project_type:resourcepack"],["versions:1.8.9"]]"#;
 pub const PAGE_SIZE: u32 = 20;
 const MAX_OFFSET: u32 = 10_000;
 const MAX_QUERY_CHARS: usize = 100;
@@ -46,6 +45,20 @@ const PART_SUFFIX: &str = ".mako-part";
 pub struct Places {
     pub manifest: PathBuf,
     pub pack_dir: PathBuf,
+    pub game_version: &'static str,
+}
+
+fn manifest_key(id: &str, game_version: &str) -> String {
+    if game_version == versions::DEFAULT {
+        id.to_string()
+    } else {
+        format!("{id}@{game_version}")
+    }
+}
+
+fn key_version(key: &str) -> &str {
+    key.split_once('@')
+        .map_or(versions::DEFAULT, |(_, version)| version)
 }
 
 /// The one way this module reaches the network, so tests can hand in canned answers.
@@ -222,20 +235,21 @@ impl Manifest {
         fs::rename(&temp, path).context("Could not save the list of installed packs.")
     }
 
-    pub fn add(&mut self, pack: InstalledPack) -> Option<InstalledPack> {
-        self.packs.insert(pack.id.clone(), pack)
+    pub fn add(&mut self, game_version: &str, pack: InstalledPack) -> Option<InstalledPack> {
+        self.packs
+            .insert(manifest_key(&pack.id, game_version), pack)
     }
 
-    pub fn remove(&mut self, id: &str) -> Option<InstalledPack> {
-        self.packs.remove(id)
+    pub fn remove(&mut self, game_version: &str, id: &str) -> Option<InstalledPack> {
+        self.packs.remove(&manifest_key(id, game_version))
     }
 
     /// Packs whose file is still where the launcher put it. A pack the player deleted by hand drops out.
-    pub fn present(&self) -> Vec<InstalledPack> {
+    pub fn present(&self, game_version: &str) -> Vec<InstalledPack> {
         self.packs
-            .values()
-            .filter(|pack| pack.path().is_file())
-            .cloned()
+            .iter()
+            .filter(|(key, pack)| key_version(key) == game_version && pack.path().is_file())
+            .map(|(_, pack)| pack.clone())
             .collect()
     }
 
@@ -461,7 +475,8 @@ fn get_json<T: for<'de> Deserialize<'de>>(net: &dyn Net, url: &str) -> Result<T>
 
 // ---- Search ----
 
-pub fn search_url(query: &str, sort: &str, offset: u32) -> String {
+pub fn search_url(game_version: &str, query: &str, sort: &str, offset: u32) -> String {
+    let facets = format!(r#"[["project_type:resourcepack"],["versions:{game_version}"]]"#);
     let query: String = query.trim().chars().take(MAX_QUERY_CHARS).collect();
     let sort = if SORTS.contains(&sort) {
         sort
@@ -475,7 +490,7 @@ pub fn search_url(query: &str, sort: &str, offset: u32) -> String {
         pairs.append_pair("query", &query);
     }
     pairs
-        .append_pair("facets", FACETS)
+        .append_pair("facets", &facets)
         .append_pair("index", sort)
         .append_pair("limit", &limit)
         .append_pair("offset", &offset);
@@ -484,9 +499,9 @@ pub fn search_url(query: &str, sort: &str, offset: u32) -> String {
 
 pub fn search(net: &dyn Net, places: &Places, query: &str, sort: &str, offset: u32) -> Page {
     let manifest = Manifest::load(&places.manifest);
-    let installed = manifest.present();
+    let installed = manifest.present(places.game_version);
     let offset = offset.min(MAX_OFFSET);
-    match get_json::<SearchAnswer>(net, &search_url(query, sort, offset)) {
+    match get_json::<SearchAnswer>(net, &search_url(places.game_version, query, sort, offset)) {
         Ok(answer) => Page {
             reach: Reach::Fresh,
             message: None,
@@ -531,8 +546,8 @@ pub fn search(net: &dyn Net, places: &Places, query: &str, sort: &str, offset: u
 
 // ---- Install and remove ----
 
-fn versions_url(id: &str) -> String {
-    let game_versions = format!(r#"["{GAME_VERSION}"]"#);
+fn versions_url(game_version: &str, id: &str) -> String {
+    let game_versions = format!(r#"["{game_version}"]"#);
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("game_versions", &game_versions)
         .finish();
@@ -586,9 +601,9 @@ pub fn install(
         title
     };
     let license_id: String = license_id.trim().chars().take(64).collect();
-    let versions: Vec<Version> = get_json(net, &versions_url(id))?;
-    let (version, file) =
-        pick(versions).with_context(|| format!("{title} has no download for {GAME_VERSION}."))?;
+    let versions: Vec<Version> = get_json(net, &versions_url(places.game_version, id))?;
+    let (version, file) = pick(versions)
+        .with_context(|| format!("{title} has no download for {}.", places.game_version))?;
     if !is_cdn_url(&file.url) {
         bail!(
             "{title} is not hosted on Modrinth's own servers, so the launcher will not download it."
@@ -613,7 +628,10 @@ pub fn install(
     }
 
     let mut manifest = Manifest::load(&places.manifest);
-    let previous = manifest.packs.get(id).cloned();
+    let previous = manifest
+        .packs
+        .get(&manifest_key(id, places.game_version))
+        .cloned();
     let ours = previous.as_ref().map(InstalledPack::path);
     let name = match free_name(dir, &wanted, ours.as_deref()) {
         Ok(name) => name,
@@ -630,18 +648,27 @@ pub fn install(
     if let Some(old) = previous
         && old.path() != target
         && old.path().is_file()
+        && manifest
+            .packs
+            .values()
+            .filter(|pack| pack.path() == old.path())
+            .count()
+            == 1
     {
         let _ = fs::remove_file(old.path());
     }
-    manifest.add(InstalledPack {
-        id: id.to_string(),
-        title,
-        file: name.clone(),
-        dir: dir.clone(),
-        version: version.version_number,
-        license: license_name(&license_id),
-        license_id,
-    });
+    manifest.add(
+        places.game_version,
+        InstalledPack {
+            id: id.to_string(),
+            title,
+            file: name.clone(),
+            dir: dir.clone(),
+            version: version.version_number,
+            license: license_name(&license_id),
+            license_id,
+        },
+    );
     manifest.save(&places.manifest)?;
     Ok(name)
 }
@@ -649,7 +676,7 @@ pub fn install(
 /// Removes a pack this launcher installed. Files it did not write are never touched.
 pub fn remove(places: &Places, id: &str) -> Result<()> {
     let mut manifest = Manifest::load(&places.manifest);
-    let Some(pack) = manifest.remove(id) else {
+    let Some(pack) = manifest.remove(places.game_version, id) else {
         bail!("The launcher did not install that pack, so it will not remove it.");
     };
     let path = pack.path();

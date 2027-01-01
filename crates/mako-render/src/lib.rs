@@ -87,10 +87,10 @@ pub use cosmetic_model::{Attach, CosmeticModel, ModelError};
 pub use daylight::{DayClock, Dimension, Lamp, Lighting, SkyState, TorchFlicker, WeatherView};
 pub use entities::{
     Armour, COSMETIC_TEXTURE_SIZE, COSMETIC_TEXTURES, Cape, EntityMesh, FrameContent,
-    HD_CAPE_FRONT, HD_CAPE_HEIGHT, HD_CAPE_SCALE, HD_CAPE_WIDTH, HD_CAPES, HandArm, HeadItem,
-    HealthLabel, HeldItem, LEATHER_DEFAULT, LabelInk, LabelLine, LabelPiece, LabelStamp,
-    LabelStyle, MAP_PIXELS, MAP_SLOTS, MapCard, MapCardIcon, PlayerInstance, SKIN_SLOTS,
-    WorldTextPlane, WornModel, hd_cape_slot, skull_gui_uv_shift,
+    HD_CAPE_FRONT, HD_CAPE_SCALE, HD_CAPES, HandArm, HeadItem, HealthLabel, HeldItem,
+    LEATHER_DEFAULT, LabelInk, LabelLine, LabelPiece, LabelStamp, LabelStyle, MAP_PIXELS,
+    MAP_SLOTS, MapCard, MapCardIcon, PlayerInstance, SKIN_SLOTS, WorldTextPlane, WornModel,
+    hd_cape_slot, skull_gui_uv_shift,
 };
 pub use frustum::{Frustum, OriginFrustum};
 pub use glsl::ShaderPlayer;
@@ -126,8 +126,8 @@ pub use shadows::{ShadowCaster, ShadowRenderer, Shadows};
 pub use tile_mesh::{StaticMesh, TileBuilder, TileVertex};
 pub use tile_worker::TileMesher;
 pub use ui::{
-    Color, Kept, Motion, Particle, Picture, Pictures, Scaling, TextStyle, Ui, Weight, mc_factor,
-    resized, rgb, rgba,
+    CAPE_FACES, Color, Kept, Motion, Particle, Picture, Pictures, Scaling, TextStyle, Ui, Weight,
+    mc_factor, resized, rgb, rgba,
 };
 pub use vertex::PackedVertex;
 pub use weather::{Bolt, RainColumn, WeatherState};

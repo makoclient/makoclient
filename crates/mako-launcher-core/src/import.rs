@@ -1,11 +1,16 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use base64::Engine;
 use mako_import::{
-    Applied, Backup, Client, Env, HintState, IconSearch, ImportPlan, Install, Player, Support,
+    Applied, Backup, Client, Env, HintState, IconSearch, ImportPlan, Install, PackDirs, Player,
+    Support,
 };
 use serde::Serialize;
+
+use crate::download;
+
+const MODERN_VERSION: &str = "1.21.11";
 
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct Source {
@@ -80,8 +85,23 @@ fn find(source: &str) -> Result<Install, String> {
         .ok_or_else(|| format!("{} was not found on this computer.", client.name()))
 }
 
+fn pack_dir(own_dir: &Path, version_id: &str) -> PathBuf {
+    download::game_dir(own_dir, version_id).resource_pack_dir()
+}
+
+fn pack_dirs() -> PackDirs {
+    let Some(own_dir) = LAUNCHER_MINECRAFT_DIR.get() else {
+        return PackDirs::default();
+    };
+    PackDirs {
+        legacy: Some(pack_dir(own_dir, mako_assets::GAME_VERSION)),
+        modern: Some(pack_dir(own_dir, MODERN_VERSION)),
+    }
+}
+
 pub fn preview(source: &str, player: &Player) -> Result<ImportPlan, String> {
-    let report = mako_import::import(&find(source)?);
+    let mut report = mako_import::import(&find(source)?);
+    report.pack_dirs = pack_dirs();
     mako_import::preview(&report, &config_dir()?, player).map_err(|error| error.to_string())
 }
 

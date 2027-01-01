@@ -336,7 +336,8 @@ pub struct EntityMeshV774 {
     glow: glow::GlowMesh,
     gui_lamps: bool,
     fine: FineCells,
-    hd_fronts: hd_capes::ShownFronts,
+    hd_capes: hd_capes::Shown,
+    hd_vertices: Vec<EntityVertex>,
 }
 
 impl EntityMeshV774 {
@@ -491,7 +492,8 @@ impl EntityMeshV774 {
         self.starfield.clear();
         self.glow.clear();
         self.fine.near = 0;
-        self.hd_fronts = Default::default();
+        self.hd_capes = Default::default();
+        self.hd_vertices.clear();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -505,6 +507,7 @@ impl EntityMeshV774 {
             && self.charge_vertices.is_empty()
             && self.mask_vertices.is_empty()
             && self.map_vertices.is_empty()
+            && self.hd_vertices.is_empty()
             && self.glow.vertices.is_empty()
     }
 
@@ -671,7 +674,8 @@ impl EntityMeshV774 {
         let loose = self.see_through_vertices.len()
             + self.translucent_vertices.len()
             + self.layer_vertices.len()
-            + self.map_vertices.len();
+            + self.map_vertices.len()
+            + self.hd_vertices.len();
         self.opaque.quad_count() + self.worn.quad_count() + self.still.quad_count() + loose / 4
     }
 
@@ -846,6 +850,7 @@ impl EntityMeshV774 {
             (&mut self.charge_vertices, &kept.charge_vertices),
             (&mut self.mask_vertices, &kept.mask_vertices),
             (&mut self.map_vertices, &kept.map_vertices),
+            (&mut self.hd_vertices, &kept.hd_vertices),
             (&mut self.glow.vertices, &kept.glow.vertices),
         ] {
             list.extend(kept.iter().map(|vertex| vertex.moved(by)));
@@ -1208,6 +1213,10 @@ pub struct EntitiesV774 {
     gui_charge: Batch,
     glowing: Batch,
     maps: Batch,
+    hd_sheet: Option<wgpu::TextureView>,
+    hd_bind_groups: OnceLock<BindGroups>,
+    hd: Batch,
+    gui_hd: Batch,
 }
 
 impl EntitiesV774 {
@@ -1388,6 +1397,10 @@ impl EntitiesV774 {
             layout,
             bind_groups: OnceLock::new(),
             map_sheet: OnceLock::new(),
+            hd_sheet: None,
+            hd_bind_groups: OnceLock::new(),
+            hd: Batch::EMPTY,
+            gui_hd: Batch::EMPTY,
             uniforms: uniforms.buffer().clone(),
             fog,
             hand_fog,
@@ -1470,6 +1483,25 @@ impl EntitiesV774 {
             .get_or_init(|| create_sheet(&self.device, "v774 entity sheet", SHEET_HEIGHT))
     }
 
+    pub(crate) fn set_hd_sheet(&mut self, view: wgpu::TextureView) {
+        self.hd_sheet = Some(view);
+        self.hd_bind_groups = OnceLock::new();
+    }
+
+    fn hd_bind_groups(&self) -> Option<&BindGroups> {
+        let view = self.hd_sheet.as_ref()?;
+        Some(self.hd_bind_groups.get_or_init(|| self.groups_of(view)))
+    }
+
+    fn groups_of(&self, view: &wgpu::TextureView) -> BindGroups {
+        let group = |slot: Slot, fog: &wgpu::Buffer| self.bind_group(view, slot, fog);
+        BindGroups {
+            world: group(Slot::EntitiesV774, &self.fog),
+            hand: group(Slot::HandV774, &self.hand_fog),
+            gui: group(Slot::GuiV774, &self.gui_fog),
+        }
+    }
+
     fn map_sheet(&self) -> &(wgpu::Texture, wgpu::BindGroup) {
         self.map_sheet.get_or_init(|| {
             let sheet = create_sheet(&self.device, "v774 maps", MAP_SHEET_HEIGHT);
@@ -1538,15 +1570,8 @@ impl EntitiesV774 {
     }
 
     fn bind_groups(&self) -> &BindGroups {
-        self.bind_groups.get_or_init(|| {
-            let view = self.sheet_view();
-            let group = |slot: Slot, fog: &wgpu::Buffer| self.bind_group(&view, slot, fog);
-            BindGroups {
-                world: group(Slot::EntitiesV774, &self.fog),
-                hand: group(Slot::HandV774, &self.hand_fog),
-                gui: group(Slot::GuiV774, &self.gui_fog),
-            }
-        })
+        self.bind_groups
+            .get_or_init(|| self.groups_of(&self.sheet_view()))
     }
 
     pub fn write_texture(
@@ -1618,6 +1643,7 @@ impl EntitiesV774 {
         self.mask = Batch::EMPTY;
         self.glowing = Batch::EMPTY;
         self.maps = Batch::EMPTY;
+        self.hd = Batch::EMPTY;
         if mesh.is_empty() {
             return;
         }
@@ -1638,6 +1664,7 @@ impl EntitiesV774 {
             .max(self.mask.prepare(arena, &mesh.mask_vertices))
             .max(self.glowing.prepare(arena, &mesh.glow.vertices))
             .max(self.maps.prepare(arena, &mesh.map_vertices))
+            .max(self.hd.prepare(arena, &mesh.hd_vertices))
             .max(self.still.prepare(&self.device, &mesh.still, mesh.origin()));
         self.quad_indices.ensure(&self.device, quads);
     }
@@ -1677,6 +1704,7 @@ impl EntitiesV774 {
     ) {
         self.gui.runs.clear();
         self.gui_charge = Batch::EMPTY;
+        self.gui_hd = Batch::EMPTY;
         if mesh.is_empty() {
             return;
         }
@@ -1684,7 +1712,8 @@ impl EntitiesV774 {
         let quads = self
             .gui
             .prepare(arena, &mesh.opaque)
-            .max(self.gui_charge.prepare(arena, &mesh.charge_vertices));
+            .max(self.gui_charge.prepare(arena, &mesh.charge_vertices))
+            .max(self.gui_hd.prepare(arena, &mesh.hd_vertices));
         self.quad_indices.ensure(&self.device, quads);
     }
 
@@ -1717,6 +1746,13 @@ impl EntitiesV774 {
             };
             pass.set_scissor_rect(x, y, width, height);
         }
+        if self.gui_hd.quads > 0
+            && let Some(groups) = self.hd_bind_groups()
+        {
+            self.begin(pass, &groups.gui);
+            pass.set_pipeline(&self.pipelines.opaque);
+            self.gui_hd.draw(pass);
+        }
         self.begin(pass, &self.bind_groups().gui);
         self.gui.draw(pass, &self.pipelines);
         if self.gui_charge.quads > 0 {
@@ -1742,6 +1778,7 @@ impl EntitiesV774 {
             && self.glint.quads == 0
             && self.charge.quads == 0
             && self.maps.quads == 0
+            && self.hd.quads == 0
         {
             return;
         }
@@ -1750,6 +1787,13 @@ impl EntitiesV774 {
             self.begin(pass, &self.map_sheet().1);
             pass.set_pipeline(&self.pipelines.opaque);
             self.maps.draw(pass);
+        }
+        if self.hd.quads > 0
+            && let Some(groups) = self.hd_bind_groups()
+        {
+            self.begin(pass, &groups.world);
+            pass.set_pipeline(&self.pipelines.opaque);
+            self.hd.draw(pass);
         }
         self.begin(pass, &self.bind_groups().world);
         self.world.draw(pass, &self.pipelines);

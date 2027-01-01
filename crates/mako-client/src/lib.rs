@@ -22,8 +22,8 @@ use mako_client_v774::{
     v774_creative, v774_death, v774_debug, v774_effects, v774_end_roll, v774_game, v774_hand,
     v774_host, v774_hud, v774_hud_mods, v774_hurt, v774_icons, v774_item_name, v774_join,
     v774_level_events, v774_loading, v774_mod_menu, v774_motion_sounds, v774_music, v774_options,
-    v774_overlay, v774_particles, v774_pause, v774_recipe_book, v774_server_hud, v774_shell,
-    v774_sounds, v774_weather, v774_worlds,
+    v774_overlay, v774_pack_shop, v774_particles, v774_pause, v774_recipe_book, v774_server_hud,
+    v774_shell, v774_sounds, v774_weather, v774_worlds,
 };
 pub use mako_client_v774::{v774_item_use, v774_player};
 
@@ -183,6 +183,15 @@ fn run_client() -> Result<()> {
     )))
     .init();
 
+    if let Some(took) = std::env::var(mako_auth::channel::SPAWNED_AT_ENV)
+        .ok()
+        .and_then(|sent| startup::since_spawn(&sent, std::time::SystemTime::now()))
+    {
+        log::info!(
+            "startup: the program ran {} ms after the launcher started it",
+            took.as_millis()
+        );
+    }
     crash::install();
     // Here and nowhere else: both game versions come through this function.
     mako_sysmem::start_returning_memory();
@@ -284,6 +293,7 @@ fn run_client() -> Result<()> {
     };
     telemetry::set_game(game_version.game_version());
     v774_mod_menu::set_mod_menu_host(v774_mod_menu_host::host);
+    v774_pack_shop::set_pack_shop(pack_browser::v774_shop);
     v774_shell::set_load_gate(startup::wait_on_few_cores);
     v774_game::set_activity_hook(|code| {
         telemetry::heartbeat(telemetry::Activity::from_code(code));

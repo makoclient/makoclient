@@ -1018,6 +1018,17 @@ pub fn resolve_version(
     }
 }
 
+pub fn game_dir(own_dir: &Path, version_id: &str) -> MinecraftDir {
+    let existing = MinecraftDir::locate().ok();
+    match (
+        resolve_version(existing.as_ref(), own_dir, version_id),
+        existing,
+    ) {
+        (GameFiles::Existing, Some(dir)) => dir,
+        _ => MinecraftDir::at(own_dir),
+    }
+}
+
 /// The version to download next into the launcher's own folder when `resolve_version` found files missing.
 pub fn next_download<'a>(own_dir: &Path, version_id: &'a str) -> &'a str {
     if version_id != mako_assets::GAME_VERSION && is_version_installed(own_dir, version_id) {

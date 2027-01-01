@@ -1,9 +1,8 @@
 //! Mako's HD capes. The side of a cape that is seen behind its wearer shows the current picture of the HD
-//! cape. The other sides have nothing finer to show and keep the cape's small picture.
+//! cape, which lies on the entity sheet of 1.8.9. The other sides keep the cape's small picture.
 
-use super::{EntitiesV774, EntityMeshV774, sheet_cell};
+use super::{Cell, EntityMeshV774, SHEET_HEIGHT, SHEET_SIZE, light_behind, quad_vertices};
 use crate::entities::{HD_CAPE_FRONT, HD_CAPE_SCALE, HD_CAPES};
-use crate::queue_gate::GatedQueue;
 use crate::v774::mob_models::MobQuad;
 
 /// The size of a cape's cell in texels of its small picture.
@@ -17,17 +16,9 @@ const FRONT: [[f32; 2]; 2] = [
     ],
 ];
 
-/// The place of an HD cape's current picture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct HdFront {
-    /// Which of the renderer's HD capes it is.
-    pub index: u16,
-    /// Its first texel on the sheet, where [`HD_CAPE_FRONT`] texels are kept free for it.
-    pub at: [u32; 2],
-}
-
-/// Where the HD capes a mesh shows have their pictures.
-pub(super) type ShownFronts = [Option<[u32; 2]>; HD_CAPES as usize];
+/// One bit for each of the renderer's HD capes a mesh shows.
+pub(super) type Shown = u16;
+const _: () = assert!(HD_CAPES as u32 <= Shown::BITS);
 
 fn is_front(quad: &MobQuad) -> bool {
     quad.uvs.iter().all(|uv| {
@@ -38,77 +29,104 @@ fn is_front(quad: &MobQuad) -> bool {
     })
 }
 
-impl EntityMeshV774 {
-    /// Makes `quads`, a cape with its small picture in the cell `slot`, show `front`. They are pushed from
-    /// that cell all the same.
-    pub fn show_hd_front(&mut self, quads: &mut [MobQuad], slot: u16, front: HdFront) {
-        let Some(shown) = self.hd_fronts.get_mut(usize::from(front.index)) else {
-            return;
-        };
-        *shown = Some(front.at);
-        let cell = sheet_cell(slot, CELL);
-        for quad in quads.iter_mut().filter(|quad| is_front(quad)) {
-            for uv in &mut quad.uvs {
-                *uv = [0, 1].map(|i| {
-                    let from_corner = uv[i] * cell.size[i] - FRONT[0][i];
-                    let texel = front.at[i] as f32 + from_corner * HD_CAPE_SCALE as f32;
-                    (texel - cell.origin[i]) / cell.size[i]
-                });
-            }
-        }
-    }
-
-    /// Where the picture of an HD cape belongs, if this mesh shows it.
-    pub(crate) fn hd_front(&self, index: u16) -> Option<[u32; 2]> {
-        *self.hd_fronts.get(usize::from(index))?
+fn front_cell(index: u16) -> Cell {
+    let (x, y) = crate::entities::hd_front_origin(index);
+    let scale = HD_CAPE_SCALE as f32;
+    Cell {
+        origin: [
+            x as f32 - FRONT[0][0] * scale,
+            y as f32 - FRONT[0][1] * scale,
+        ],
+        size: CELL.map(|texels| texels as f32 * scale),
     }
 }
 
-impl EntitiesV774 {
-    pub(crate) fn write_hd_front(&self, queue: &GatedQueue, at: [u32; 2], face: &[u8]) -> bool {
-        self.write_rect(queue, at, HD_CAPE_FRONT.into(), face)
+impl EntityMeshV774 {
+    /// Takes the side seen from behind out of `quads`, a cape with its small picture, and draws it with
+    /// the picture of the HD cape `index`. What is left in `quads` is pushed as it was.
+    pub fn push_hd_cape(
+        &mut self,
+        quads: &mut Vec<MobQuad>,
+        index: u16,
+        brightness: f32,
+        alpha: f32,
+    ) {
+        if index >= HD_CAPES {
+            return;
+        }
+        self.hd_capes |= 1 << index;
+        let shading = self.lit(brightness);
+        let [r, g, b] = self.light_tint.unwrap_or([1.0; 3]);
+        let cell = front_cell(index);
+        let front: Vec<MobQuad> = quads.iter().copied().filter(is_front).collect();
+        quads.retain(|quad| !is_front(quad));
+        for quad in &*self.posed(&front) {
+            let shade = shading.of(quad.normal);
+            let color = [shade * r, shade * g, shade * b, alpha];
+            let Some(mut vertices) = quad_vertices(quad, cell, [color; 4], [0; 4]) else {
+                continue;
+            };
+            light_behind(&mut vertices, quad, |normal| self.shade(normal));
+            for vertex in &mut vertices {
+                vertex.uv = on_classic_sheet(vertex.uv);
+            }
+            self.hd_vertices.extend(vertices);
+        }
     }
+
+    pub(crate) fn uses_hd_cape(&self, index: u16) -> bool {
+        index < HD_CAPES && self.hd_capes & (1 << index) != 0
+    }
+}
+
+fn on_classic_sheet([u, v]: [f32; 2]) -> [f32; 2] {
+    [
+        u * SHEET_SIZE as f32 / crate::entities::SHEET_WIDTH as f32,
+        v * SHEET_HEIGHT as f32 / crate::entities::SHEET_HEIGHT as f32,
+    ]
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use super::super::EntityVertex;
     use super::*;
-    use crate::v774::cell_origin;
     use crate::v774::mob_models::{MobPose, mob_model};
 
-    /// The corners of a player's cape on the sheet in texels, drawn with `front` or without.
-    fn cape(front: Option<HdFront>) -> Vec<[f32; 2]> {
+    fn cloak() -> Vec<MobQuad> {
         let pose = MobPose {
             accessories: 1,
             ..MobPose::default()
         };
         let mut quads = mob_model("minecraft:player").unwrap().quads(&pose);
         quads.retain(|quad| quad.part == "cloak");
-        let mut mesh = EntityMeshV774::default();
-        if let Some(front) = front {
-            mesh.show_hd_front(&mut quads, 200, front);
-        }
-        mesh.push(&quads, false, 200, CELL, 1.0, false);
-        assert_eq!(mesh.opaque.boxes().len(), 1, "still one box");
-        let size = [super::super::SHEET_SIZE, super::super::SHEET_HEIGHT];
+        quads
+    }
+
+    fn texels(vertices: &[EntityVertex], size: [u32; 2]) -> Vec<[f32; 2]> {
         let texels = |uv: [f32; 2]| [0, 1].map(|i| (uv[i] * size[i] as f32 * 16.0).round() / 16.0);
-        mesh.vertices().iter().map(|v| texels(v.uv)).collect()
+        vertices.iter().map(|v| texels(v.uv)).collect()
     }
 
     #[test]
     fn only_the_side_seen_from_behind_shows_the_hd_picture_and_the_same_way_round() {
-        let at = [1536, 3456];
-        let small = cape(None);
-        let hd = cape(Some(HdFront { index: 1, at }));
-        let origin = cell_origin(200).map(|texel| texel as f32);
-        let moved: Vec<_> = small.iter().zip(&hd).filter(|(a, b)| a != b).collect();
-        assert_eq!(moved.len(), 4);
-        for (small, hd) in moved {
-            for i in 0..2 {
-                let far = small[i] - origin[i] - 1.0;
-                assert!(far == 0.0 || far == [10.0, 16.0][i]);
-                assert_eq!(hd[i], at[i] as f32 + far * 15.0);
+        let mut quads = cloak();
+        let front: Vec<MobQuad> = quads.iter().copied().filter(is_front).collect();
+        assert_eq!(front.len(), 1);
+        let mut small = EntityMeshV774::default();
+        small.push(&front, false, 0, CELL, 1.0, false);
+        let mut mesh = EntityMeshV774::default();
+        mesh.push_hd_cape(&mut quads, 1, 1.0, 1.0);
+        assert_eq!(quads.len(), 5);
+        let small = texels(&small.vertices(), [SHEET_SIZE, SHEET_HEIGHT]);
+        let hd = texels(
+            &mesh.hd_vertices,
+            [crate::entities::SHEET_WIDTH, crate::entities::SHEET_HEIGHT],
+        );
+        let (x, y) = crate::entities::hd_front_origin(1);
+        for (small, hd) in small.iter().zip(&hd) {
+            for (i, at) in [x, y].into_iter().enumerate() {
+                assert_eq!(hd[i], at as f32 + (small[i] - 1.0) * 15.0);
             }
         }
     }
@@ -116,15 +134,11 @@ mod tests {
     #[test]
     fn a_mesh_knows_which_hd_capes_it_shows_until_it_is_cleared() {
         let mut mesh = EntityMeshV774::default();
-        let front = |index| HdFront {
-            index,
-            at: [150 * u32::from(index), 0],
-        };
-        mesh.show_hd_front(&mut [], 0, front(2));
-        mesh.show_hd_front(&mut [], 0, front(HD_CAPES));
-        let shown = |mesh: &EntityMeshV774| [0, 1, 2, 3].map(|index| mesh.hd_front(index));
-        assert_eq!(shown(&mesh), [None, None, Some([300, 0]), None]);
+        mesh.push_hd_cape(&mut Vec::new(), 2, 1.0, 1.0);
+        mesh.push_hd_cape(&mut Vec::new(), HD_CAPES, 1.0, 1.0);
+        let shown: Vec<u16> = (0..=HD_CAPES).filter(|&i| mesh.uses_hd_cape(i)).collect();
+        assert_eq!(shown, [2]);
         mesh.clear();
-        assert_eq!(shown(&mesh), [None; 4]);
+        assert!(!mesh.uses_hd_cape(2));
     }
 }

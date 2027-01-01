@@ -205,9 +205,6 @@ impl Renderer {
 
     pub fn free_modern_sheets(&mut self) {
         self.entities_v774_renderer.free_sheets();
-        for (_, cape) in &mut self.hd_capes {
-            cape.shown_v774 = None;
-        }
     }
 }
 

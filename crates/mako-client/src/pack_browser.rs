@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use mako_assets::{GUI_BACKGROUND, Image};
+use mako_client_v774::v774_pack_shop::{PackShop, ShopRow};
 use mako_inventory::text_edit::Clipboard;
 use mako_render::{Ui, rgb, rgba};
 use winit::keyboard::KeyCode;
@@ -747,6 +748,81 @@ impl PackBrowser {
             self.cursor,
         );
     }
+}
+
+impl PackShop for PackBrowser {
+    fn search(&mut self, query: &str) {
+        self.field = Field::new(query, QUERY_MAX);
+        self.offset = 0;
+        self.search();
+    }
+
+    fn len(&self) -> usize {
+        self.hits.len()
+    }
+
+    fn row(&self, row: usize) -> Option<ShopRow<'_>> {
+        self.hits.get(row).map(|hit| ShopRow {
+            title: &hit.title,
+            author: &hit.author,
+            downloads: &hit.downloads,
+            installed: self.installed.contains(&hit.id),
+        })
+    }
+
+    fn installing(&self) -> Option<usize> {
+        let install = self.install.as_ref()?;
+        self.hits.iter().position(|hit| hit.id == install.id)
+    }
+
+    fn install(&mut self, row: usize) {
+        if self.install.is_none() || PackShop::installing(self) == Some(row) {
+            self.selected = Some(row);
+            self.press_install();
+        }
+    }
+
+    fn sort_label(&self) -> &str {
+        self.sort.label()
+    }
+
+    fn next_sort(&mut self) {
+        self.sort = self.sort.next();
+        self.offset = 0;
+        self.search();
+    }
+
+    fn page_text(&self) -> &str {
+        &self.page_text
+    }
+
+    fn turn_page(&mut self, forward: bool) {
+        PackBrowser::turn_page(self, forward);
+    }
+
+    fn status(&self) -> Option<(&str, bool)> {
+        if self.install.is_some() {
+            Some((&self.progress_text, false))
+        } else if let Some(error) = &self.error {
+            Some((error, true))
+        } else if let Some(notice) = &self.notice {
+            Some((notice, false))
+        } else if self.searching {
+            Some(("Searching...", false))
+        } else if self.hits.is_empty() {
+            Some(("No packs found.", false))
+        } else {
+            None
+        }
+    }
+
+    fn poll(&mut self) -> Option<String> {
+        PackBrowser::poll(self)
+    }
+}
+
+pub fn v774_shop(dir: PathBuf) -> Box<dyn PackShop> {
+    Box::new(PackBrowser::new("1.21.11", Some(dir)))
 }
 
 fn next_line<'a>(font: &BitmapFont, text: &'a str, max: f32) -> (&'a str, &'a str) {

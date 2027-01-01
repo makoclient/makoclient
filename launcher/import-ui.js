@@ -1,6 +1,7 @@
 export const CLIENT_ICONS = {
   lunar: "moon",
   dawn: "sunrise",
+  feather: "cube",
   badlion: "shield",
   labymod: "blocks",
   vanilla: "cube",
