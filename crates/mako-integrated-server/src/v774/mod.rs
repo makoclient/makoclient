@@ -1,3 +1,4 @@
+mod advancements;
 mod announce;
 mod around;
 mod block_data;
@@ -37,6 +38,7 @@ mod weather;
 mod world;
 pub mod worldgen;
 
+pub use advancements::{Advancements, Earned, Progress, SavedAdvancements};
 pub use announce::{LAN_GROUP, LAN_PORT, LanAnnouncement};
 pub use chests::{CHEST_SLOTS, ChestStore};
 pub use game_data::{BUILT_IN, DATA_DIR, EntityIds, GameData};
