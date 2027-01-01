@@ -177,10 +177,21 @@ jobs:
         env:
           WGPU_BACKEND: vulkan
           DIR: ${{ inputs.scenario_dir }}
+          PACKS: ${{ inputs.packs }}
         run: |
           set -euo pipefail
           case "$DIR" in *[!A-Za-z0-9._-]*|*..*) echo "bad scenario_dir"; exit 1 ;; esac
           bash tools/fetch-minecraft-files.sh "$HOME/.minecraft"
+          if [ -n "$PACKS" ]; then
+            case "$PACKS" in
+              blocks:16|blocks:64|blocks:256|blocks:1024) size="${PACKS#blocks:}" ;;
+              *) echo "packs of a 1.8.9 run must be blocks:SIZE"; exit 1 ;;
+            esac
+            export MAKO_CONFIG_DIR="$RUNNER_TEMP/config"
+            mkdir -p "$MAKO_CONFIG_DIR" "$HOME/.minecraft/resourcepacks"
+            python3 tools/make-hd-pack.py "$size" "$HOME/.minecraft/versions/1.8.9/1.8.9.jar" "$HOME/.minecraft/resourcepacks/blocks-$size.zip"
+            printf 'resourcePacks:["blocks-%s.zip"]\n' "$size" > "$MAKO_CONFIG_DIR/options.txt"
+          fi
           mkdir -p real/traces
           for sc in "crates/mako-difftest/scenarios/$DIR"/*.json; do
             find real -mindepth 2 -name "$(basename "$sc")" -exec cp {} real/traces/ \;
@@ -188,7 +199,11 @@ jobs:
           export SCENE_STATE_DIR="$PWD/real/traces"
           VK_DRIVER_FILES="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
           export VK_DRIVER_FILES
-          bash tools/scene-shots-189.sh "crates/mako-difftest/scenarios/$DIR" "$PWD/out" "$PWD/target/release/mako-client"
+          mkdir -p out
+          /usr/bin/time -f "$DIR: peak %M KiB, %e s for all scenes" -o out/cost.txt \
+            bash tools/scene-shots-189.sh "crates/mako-difftest/scenarios/$DIR" "$PWD/out" "$PWD/target/release/mako-client"
+          cat out/cost.txt
+          grep -h -E "block atlas|do not fit|made smaller|panicked" out/*.client.log || true
           [ -z "$(grep -l FAILED out/*.log || true)" ]
           ls out/*.png >/dev/null
       - uses: actions/upload-artifact@v7

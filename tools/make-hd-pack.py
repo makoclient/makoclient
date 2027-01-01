@@ -96,11 +96,13 @@ def sheet(side, colour, frames):
 
 def block_files(side, jar):
     """A texture of `side` for every block texture the jar names."""
-    yield "pack.mcmeta", FILES["pack.mcmeta"]
     with zipfile.ZipFile(jar) as game:
         names = set(game.namelist())
+        old = any(name.startswith("assets/minecraft/textures/blocks/") for name in names)
+        yield "pack.mcmeta", b'{"pack":{"pack_format":1,"description":"Mako HD test pack"}}' if old else FILES["pack.mcmeta"]
+        folder = "assets/minecraft/textures/blocks/" if old else "assets/minecraft/textures/block/"
         for name in sorted(names):
-            if not name.startswith("assets/minecraft/textures/block/") or not name.endswith(".png"):
+            if not name.startswith(folder) or not name.endswith(".png"):
                 continue
             width, height = struct.unpack(">II", game.read(name)[16:24])
             frames = height // width if name + ".mcmeta" in names else 1

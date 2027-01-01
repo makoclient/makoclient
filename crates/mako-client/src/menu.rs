@@ -411,6 +411,15 @@ impl NoticeCard {
     }
 }
 
+/// The notice for a pack whose textures of `wanted` are shown at `kept`.
+pub fn shrunk_notice(wanted: u32, kept: u32) -> [String; 3] {
+    [
+        "Resource pack made smaller".to_string(),
+        format!("It has {wanted}x textures. This computer"),
+        format!("can show them at {kept}x."),
+    ]
+}
+
 pub struct Menu {
     pub page: Page,
     worlds: Option<WorldScreen>,

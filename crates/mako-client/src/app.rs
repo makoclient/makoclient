@@ -2487,11 +2487,8 @@ impl App {
         ) = assets.apply(renderer, self.skins.clone());
         self.skins.redraw_faces(renderer);
         if let Some([wanted, kept]) = renderer.atlas_shrunk() {
-            self.menu.show_notice(&[
-                "Resource pack made smaller".to_string(),
-                format!("It has {wanted}x textures. This computer"),
-                format!("can show them at {kept}x."),
-            ]);
+            self.menu
+                .show_notice(&crate::menu::shrunk_notice(wanted, kept));
         }
         self.particles.set_items(self.item_icons.clone());
         self.hud.set_font(self.font.clone());
