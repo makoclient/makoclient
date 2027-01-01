@@ -207,19 +207,12 @@ impl Stage {
             .filter(|shown| shown.gone.is_none());
         if let Some(shown) = current {
             if line.is_some_and(|line| Arc::ptr_eq(line, &shown.picture)) {
-                let half = shown.picture.half_height();
-                let corners = shown.corners(view, [shown.picture.wide / 2.0, -half, half]);
-                shown.unseen = if out_of_sight(&corners) {
-                    shown.unseen + passed
-                } else {
-                    0.0
-                };
-                if shown.unseen >= LOST_SECONDS {
-                    shown.place = view.ahead;
-                    shown.age = 0.0;
-                    self.place = Some(view.ahead);
+                let middle = shown.corners(view, [0.0; 3]);
+                let lost = out_of_sight(&middle) && !shown.place.near(view.ahead);
+                shown.unseen = if lost { shown.unseen + passed } else { 0.0 };
+                if shown.unseen < LOST_SECONDS {
+                    return None;
                 }
-                return None;
             }
             shown.gone = Some(0.0);
         }
@@ -804,22 +797,40 @@ mod tests {
     }
 
     #[test]
-    fn words_out_of_sight_come_up_again_where_the_player_looks() {
-        let mut stage = Stage::default();
+    fn words_that_cannot_be_read_come_up_again_where_the_player_looks() {
         let line = words(1, 5.0);
-        let (ahead, back) = (view(0.0, 0.0), view(180.0, 0.0));
-        stage.step(Some(&line), &ahead, 0.1);
-        stage.step(Some(&line), &ahead, 2.0);
-        assert_eq!(stage.step(Some(&line), &back, LOST_SECONDS / 2.0), None);
-        let shown = |stage: &Stage| {
-            let shown = stage.shown[stage.current].as_ref().unwrap();
-            (shown.place, shown.age)
-        };
-        assert_eq!(shown(&stage), (ahead.ahead, 2.0 + LOST_SECONDS / 2.0));
-        assert_eq!(stage.step(Some(&line), &back, LOST_SECONDS / 2.0), None);
-        assert_eq!(shown(&stage), (back.ahead, 0.0));
-        stage.step(Some(&line), &back, 0.25);
-        assert_eq!(shown(&stage), (back.ahead, 0.25));
+        let ahead = view(0.0, 0.0);
+        for yaw in [60.0, 180.0] {
+            let mut stage = Stage::default();
+            let aside = view(yaw, 0.0);
+            stage.step(Some(&line), &ahead, 0.1);
+            stage.step(Some(&line), &ahead, 2.0);
+            let first = stage.shown[1].as_ref().unwrap();
+            let gone = out_of_sight(&first.corners(&aside, [2.5, -0.5, 0.5]));
+            assert_eq!(gone, yaw == 180.0);
+            let half = LOST_SECONDS / 2.0;
+            assert_eq!(stage.step(Some(&line), &aside, half), None);
+            assert_eq!(stage.step(Some(&line), &aside, half), Some(0));
+            let places = stage.shown.each_ref().map(|shown| {
+                let shown = shown.as_ref().unwrap();
+                (shown.place, shown.gone)
+            });
+            assert_eq!(places, [(aside.ahead, None), (ahead.ahead, Some(0.0))]);
+            assert_eq!(stage.step(Some(&line), &aside, 2.0), None);
+            assert!(stage.shown[0].is_some() && stage.shown[1].is_none());
+        }
+    }
+
+    #[test]
+    fn words_wait_above_a_player_who_looks_down() {
+        let mut stage = Stage::default();
+        let (line, down) = (words(1, 5.0), view(0.0, -50.0));
+        assert_eq!(stage.step(Some(&line), &down, 0.1), Some(1));
+        let shown = stage.shown[1].as_ref().unwrap();
+        assert!(out_of_sight(&shown.corners(&down, [0.0; 3])));
+        for _ in 0..30 {
+            assert_eq!(stage.step(Some(&line), &down, 0.1), None);
+        }
     }
 
     fn play(stage: &mut Stage, line: Option<&Arc<WordsPicture>>, view: &View, seconds: f32) {
