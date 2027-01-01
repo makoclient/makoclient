@@ -137,12 +137,15 @@ const SETS: &[&str] = &[
     "1.21.11-flying-targets",
     "1.21.11-mixed-moves",
     "1.21.11-reach-limit",
+    BELL_SET,
     SPRINT_WALL_SET,
 ];
 /// A sprint the server ends late, against a wall, with the sprint key held.
 const SPRINT_WALL_SET: &str = "1.21.11-sprint-wall";
+/// Clicks on every side of every hanging of a bell, with a bow in hand.
+const BELL_SET: &str = "1.21.11-bell";
 /// Sets whose scenes hold blocks that `block_list` does not know.
-const FULL_BLOCK_SETS: [&str; 1] = [SPRINT_WALL_SET];
+const FULL_BLOCK_SETS: [&str; 2] = [SPRINT_WALL_SET, BELL_SET];
 /// Pistons beside the player, with every block of the scene and every block under way.
 const PISTON_SETS: [&str; 4] = [
     "1.21.11-pistons",
