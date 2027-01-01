@@ -4,7 +4,7 @@ use mako_physics::Aabb;
 use mako_world::{Entities, Entity, EntityKind, FixedPos};
 
 const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
-const FIRST_ID: i32 = 0x5000_0000;
+const FIRST_ID: i32 = 0x5800_0000;
 const DESPAWN_TICKS: u32 = 6000;
 const GRAB_WIDTH: f64 = 1.0;
 const GRAB_HEIGHT: f64 = 0.5;
