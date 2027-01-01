@@ -103,6 +103,7 @@ function catalog() {
     },
     call(name, args) {
       if (name === "toggle") return [args[0], "t", args[1], args[3]];
+      if (name === "potion_effect") return [args[0], "t", args[1], true];
       if (name === "color") return [args[0], "o", args[1], args[3].toString(16).padStart(8, "0"), args[4]];
       if (name === "key") return ["key", "k", args[0], args[2]];
       if (name === "range") return [args[0], "r", args[1], ...args[3], args[4]];

@@ -16,7 +16,7 @@ use crate::{
 };
 
 pub const ICON: u32 = 16;
-const MAX_ICON_SIZE: u32 = 128;
+pub(crate) const MAX_ICON_SIZE: u32 = 128;
 /// The longest side of an item icon and of any other icon, tried in order until all of them fit.
 const ICON_LIMITS: [[u32; 2]; 5] = [
     [MAX_ICON_SIZE, MAX_ICON_SIZE],
@@ -335,12 +335,9 @@ pub(crate) fn place_icons_with_blocks(
         };
         pictures.push((texture, Cow::Owned(image)));
     }
-    let pending_cit = crate::cit::load_cit_icons(jar);
-    for (key, image) in &pending_cit.textures {
-        pictures.push((
-            key.clone(),
-            Cow::Owned(shrink(image.clone(), MAX_ICON_SIZE)),
-        ));
+    let mut pending_cit = crate::cit::load_cit_icons(jar);
+    for (key, image) in pending_cit.textures.drain(..) {
+        pictures.push((key, Cow::Owned(image)));
     }
     let icons = pack_icons(rgba, size, top, &pictures);
     let cit_icons = pending_cit.finish(&icons);
@@ -428,7 +425,7 @@ fn trim_icon(image: Image, animated: bool) -> Image {
     }
 }
 
-fn shrink(image: Image, side: u32) -> Image {
+pub(crate) fn shrink(image: Image, side: u32) -> Image {
     if image.width <= side {
         return image;
     }

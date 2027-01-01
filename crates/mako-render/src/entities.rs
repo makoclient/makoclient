@@ -1229,6 +1229,13 @@ impl EntityMesh {
             .flat_map(|b| b.vertices.iter().map(|v| Vec3::from(v.pos)))
     }
 
+    #[cfg(test)]
+    pub(crate) fn uvs(&self) -> impl Iterator<Item = [f32; 2]> + '_ {
+        self.batches
+            .iter()
+            .flat_map(|b| b.vertices.iter().map(|v| v.uv))
+    }
+
     pub fn quad_count(&self) -> usize {
         std::iter::once(self)
             .chain(self.parts().iter().map(Arc::as_ref))

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use rustc_hash::FxHashMap;
 
+use crate::items::{MAX_ICON_SIZE, shrink};
 use crate::{
     ARMOUR_HEIGHT, ARMOUR_TEXTURES, ARMOUR_WIDTH, Image, VersionJar, decode_png, fit_texture,
 };
@@ -10,6 +11,9 @@ use crate::{
 /// Slots `0..ARMOUR_TEXTURES` hold the 12 vanilla layers; slots `ARMOUR_TEXTURES..MAX_ARMOUR_TEXTURES`
 /// hold deduplicated CIT armour overrides with no extra GPU memory.
 pub const MAX_ARMOUR_TEXTURES: usize = 64;
+
+/// A server can send a pack, so the number of pictures held in memory has an end.
+const MAX_CIT_ICONS: usize = 1024;
 
 const CIT_ROOTS: [&str; 2] = [
     "assets/minecraft/optifine/cit/",
@@ -376,7 +380,7 @@ fn parse_bound(token: &str, max_dmg: u16, upper: bool) -> Option<i16> {
         if max_dmg == 0 {
             return None;
         }
-        let pct = pct_str.parse::<u32>().ok()?;
+        let pct = pct_str.parse::<u32>().ok()?.min(100);
         let max_u32 = u32::from(max_dmg);
         if upper {
             if pct >= 100 {
@@ -623,6 +627,10 @@ pub(crate) fn load_cit_icons(jar: &VersionJar) -> PendingCitIcons {
         let key = if let Some(existing) = key_cache.get(&cache_key) {
             existing.clone()
         } else {
+            if textures.len() >= MAX_CIT_ICONS {
+                log::warn!("CIT item texture limit ({MAX_CIT_ICONS}) reached");
+                break;
+            }
             let pack = &jar.packs[pack_idx];
             let Ok(image) = pack.read(tex_path).and_then(|bytes| decode_png(&bytes)) else {
                 log::warn!("skipping CIT item texture {tex_path}");
@@ -646,7 +654,7 @@ pub(crate) fn load_cit_icons(jar: &VersionJar) -> PendingCitIcons {
                 rgba,
             };
             let key = format!("items/cit/{}", textures.len());
-            textures.push((key.clone(), square));
+            textures.push((key.clone(), shrink(square, MAX_ICON_SIZE)));
             key_cache.insert(cache_key, key.clone());
             key
         };
