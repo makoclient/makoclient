@@ -4408,7 +4408,9 @@ impl LocalPlayer {
         };
         // A block that takes a stick reacts to whatever is held; sneaking skips that, and the
         // item then does what it would do on plain stone.
-        let reacts = taken(Some("stick")).is_some() && faces_front(view.registry, state, hit.face);
+        let height = hit.hit[1] - f64::from(y);
+        let reacts =
+            taken(Some("stick")).is_some() && faces_front(view.registry, state, hit.face, height);
         // One more candle goes into the block like any placement.
         let own_kind = item_name.is_some_and(|item| {
             view.registry
@@ -4433,7 +4435,7 @@ impl LocalPlayer {
         let how = BlockClick {
             item: item_name,
             yaw: self.player.yaw,
-            height: hit.hit[1] - f64::from(y),
+            height,
             hungry: self.player.food_level < FULL_FOOD || self.player.abilities.instabuild,
             item_only: bypass_actions,
         };
@@ -6240,23 +6242,35 @@ impl mako_integrated_server::v774::PlacementWorld for ClientPlacementWorld<'_, '
     }
 }
 
-/// Shelves and the chiseled bookshelf react on their front face only, a bell on its sides.
+/// A hit above this height of the cell misses the body of a bell.
+const BELL_BODY_TOP: f32 = 0.8124;
+
+/// Shelves and the chiseled bookshelf react on their front face only, a bell where it can swing.
 fn front_only(
     registry: &mako_world_v774::BlockRegistry,
     state: mako_world_v774::BlockState,
 ) -> bool {
-    registry
-        .short_name(state)
-        .is_some_and(|name| name.ends_with("_shelf") || name == "chiseled_bookshelf")
+    registry.short_name(state).is_some_and(|name| {
+        name.ends_with("_shelf") || name == "chiseled_bookshelf" || name == "bell"
+    })
 }
 
 fn faces_front(
     registry: &mako_world_v774::BlockRegistry,
     state: mako_world_v774::BlockState,
     face: Dir,
+    height: f64,
 ) -> bool {
     if registry.short_name(state) == Some("bell") {
-        return !matches!(face, Dir::Up | Dir::Down);
+        let along_x = matches!(registry.property(state, "facing"), Some("east" | "west"));
+        let side_x = matches!(face, Dir::East | Dir::West);
+        return !matches!(face, Dir::Up | Dir::Down)
+            && height <= f64::from(BELL_BODY_TOP)
+            && match registry.property(state, "attachment") {
+                Some("floor") => side_x == along_x,
+                Some("ceiling") => true,
+                _ => side_x != along_x,
+            };
     }
     if !front_only(registry, state) {
         return true;
