@@ -1092,6 +1092,30 @@ fn lunar_hud_scale_comes_from_the_mod_options() {
 }
 
 #[test]
+fn lunar_potion_exclusions_import_into_potion_status_filters() {
+    let tmp = TempDir::new();
+    lunar_fixture(
+        &tmp,
+        r#"{"POTION_EFFECTS":{"enabled":true,"options":{
+            "excludePerm":true,
+            "excludeFireRes":true,
+            "excludeNightVision":true,
+            "excludeSpeed":false
+        }}}"#,
+    );
+    let report = run(&tmp, Client::Lunar);
+    let settings = &change(&report, mako_mods::POTION_STATUS).unwrap().settings;
+    let get = |key| settings.iter().find(|(k, _)| *k == key).map(|(_, v)| *v);
+    assert_eq!(get("hide_permanent"), Some(SettingValue::Bool(true)));
+    assert_eq!(
+        get("effect_fire_resistance"),
+        Some(SettingValue::Bool(false))
+    );
+    assert_eq!(get("effect_night_vision"), Some(SettingValue::Bool(false)));
+    assert_eq!(get("effect_speed"), Some(SettingValue::Bool(true)));
+}
+
+#[test]
 fn dawn_reads_the_freshest_of_its_options_file_and_the_game_options() {
     let tmp = TempDir::new();
     dawn_profile(&tmp, "p1", "1.8.9");

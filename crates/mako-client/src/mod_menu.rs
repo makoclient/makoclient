@@ -216,6 +216,7 @@ enum Item {
     Setting(usize),
     Scale,
     NickText,
+    PotionEffectsFilter,
     ShaderPack,
     ShaderOptions,
     ShaderStatus,
@@ -797,6 +798,7 @@ enum Hit {
     Card(usize),
     Back,
     Setting(usize, usize, i8),
+    PotionEffectsAll(bool),
     ResetMod(usize),
     ResetLayout,
     PerfPreset(PerformancePreset),
@@ -4090,6 +4092,10 @@ impl ModMenu {
                 mods.config.set_value(info.id, def.key, value);
                 mods.changed();
             }
+            Hit::PotionEffectsAll(show) => {
+                mako_mods::set_all_potion_effects(&mut mods.config, self.only.is_some(), show);
+                mods.changed();
+            }
             Hit::ResetMod(i) => {
                 let id = BUILTIN[i].id;
                 mods.config.reset(id);
@@ -6215,15 +6221,31 @@ impl ModMenu {
         }
     }
 
-    /// A limited menu leaves out the settings of 1.8.9 only: 1.21.11 never moves the inventory
-    /// aside for potion effects.
+    /// A limited menu leaves out the settings of 1.8.9 only (1.21.11 never moves the inventory
+    /// aside for potion effects), while 1.8.9 leaves out potion effects added after 1.8.9.
     fn mod_items(&self, info: &ModInfo) -> Vec<Item> {
         let style = |slot: &usize| STYLE_KEYS.contains(&info.settings[*slot].key);
-        let shown =
-            |slot: &usize| self.only.is_none() || info.settings[*slot].key != "center_inventory";
+        let effect = |slot: &usize| {
+            info.id == mako_mods::POTION_STATUS
+                && mako_mods::is_potion_effect_key(info.settings[*slot].key)
+        };
+        let shown = |slot: &usize| {
+            let key = info.settings[*slot].key;
+            if self.only.is_some() {
+                key != "center_inventory"
+            } else {
+                !(info.id == mako_mods::POTION_STATUS
+                    && mako_mods::is_modern_potion_effect_key(key))
+            }
+        };
         let slots: Vec<usize> = (0..info.settings.len()).filter(shown).collect();
-        let general: Vec<usize> = slots.iter().copied().filter(|s| !style(s)).collect();
+        let general: Vec<usize> = slots
+            .iter()
+            .copied()
+            .filter(|s| !style(s) && !effect(s))
+            .collect();
         let styled: Vec<usize> = slots.iter().copied().filter(style).collect();
+        let effects: Vec<usize> = slots.iter().copied().filter(effect).collect();
         let mut items = Vec::new();
         if !general.is_empty() {
             items.push(Item::Section("Options"));
@@ -6242,6 +6264,11 @@ impl ModMenu {
                 items.push(Item::Scale);
             }
         }
+        if !effects.is_empty() {
+            items.push(Item::Section("Effects"));
+            items.push(Item::PotionEffectsFilter);
+            items.extend(effects.into_iter().map(Item::Setting));
+        }
         items
     }
 
@@ -6251,6 +6278,7 @@ impl ModMenu {
             Item::Setting(_)
             | Item::Scale
             | Item::NickText
+            | Item::PotionEffectsFilter
             | Item::ShaderOptions
             | Item::ShaderStatus => ROW_H + ROW_GAP,
             Item::ShaderPack => shaders::PACK_CARD_H + ROW_GAP,
@@ -6409,6 +6437,7 @@ impl ModMenu {
                 Item::Section(title) => self.section(ui, (row.x, row_y), row.w, title),
                 Item::Setting(slot) => self.draw_setting(ui, row, index, slot, mods),
                 Item::NickText => self.nick_row(ui, row, mods),
+                Item::PotionEffectsFilter => self.potion_effects_row(ui, row),
                 Item::ShaderPack => {
                     let card = Rect::new(row.x, row.y, row.w, shaders::PACK_CARD_H);
                     self.shader_pack_list(ui, card, mods);
@@ -6546,6 +6575,23 @@ impl ModMenu {
                 let muted = self.palette.muted;
                 ui.text(rect.x - tw - 5.0, ty, &hex, 4.6, Weight::Regular, muted);
             }
+        }
+    }
+
+    fn potion_effects_row(&mut self, ui: &mut Ui, row: Rect) {
+        self.setting_row(
+            ui,
+            row,
+            "Filter effects",
+            Some("Show or hide every potion effect at once."),
+        );
+        let pair = Self::right_control(row, 108.0, 15.0);
+        for (n, (show, label)) in [(true, "Show all"), (false, "Hide all")]
+            .into_iter()
+            .enumerate()
+        {
+            let at = Rect::new(pair.x + n as f32 * 56.0, pair.y, 52.0, pair.h);
+            self.button(ui, at, Hit::PotionEffectsAll(show), label, false);
         }
     }
 
@@ -7410,6 +7456,91 @@ mod tests {
             ModMenu::new()
                 .mod_items(potions)
                 .contains(&Item::Setting(slot))
+        );
+        let modern_slot = potions.setting("effect_slow_falling").unwrap().0;
+        assert!(
+            menu.mod_items(potions)
+                .contains(&Item::Setting(modern_slot))
+        );
+        assert!(
+            !ModMenu::new()
+                .mod_items(potions)
+                .contains(&Item::Setting(modern_slot))
+        );
+        let legacy_slot = potions.setting("effect_speed").unwrap().0;
+        assert!(
+            ModMenu::new()
+                .mod_items(potions)
+                .contains(&Item::Setting(legacy_slot))
+        );
+        assert!(
+            ModMenu::new()
+                .mod_items(potions)
+                .contains(&Item::PotionEffectsFilter)
+        );
+        let mut bulk_mods = Mods::new(ModConfig::default(), None);
+        let mut bulk_menu = ModMenu::new();
+        let potion_index = BUILTIN
+            .iter()
+            .position(|info| info.id == mako_mods::POTION_STATUS)
+            .unwrap();
+        bulk_menu.open(Page::Mod(potion_index));
+        bulk_menu.list_scroll.by(10_000.0);
+        bulk_menu.list_scroll.finish();
+        draw(&mut bulk_menu, &bulk_mods, &fixture);
+        // Scroll until the Effects section's Filter effects row is on screen.
+        let mut found_buttons = false;
+        for step in 0..20 {
+            bulk_menu.list_scroll.reset();
+            bulk_menu.list_scroll.by(step as f32 * 40.0);
+            bulk_menu.list_scroll.finish();
+            draw(&mut bulk_menu, &bulk_mods, &fixture);
+            if bulk_menu
+                .hits
+                .iter()
+                .any(|&(_, hit)| hit == Hit::PotionEffectsAll(false))
+            {
+                found_buttons = true;
+                break;
+            }
+        }
+        assert!(found_buttons);
+        click(
+            &mut bulk_menu,
+            &mut bulk_mods,
+            &fixture,
+            Hit::PotionEffectsAll(false),
+        );
+        assert!(
+            !bulk_mods
+                .config
+                .flag(mako_mods::POTION_STATUS, "effect_speed")
+        );
+        assert!(
+            !bulk_mods
+                .config
+                .flag(mako_mods::POTION_STATUS, "effect_night_vision")
+        );
+        assert!(
+            bulk_mods
+                .config
+                .flag(mako_mods::POTION_STATUS, "effect_slow_falling")
+        );
+        click(
+            &mut bulk_menu,
+            &mut bulk_mods,
+            &fixture,
+            Hit::PotionEffectsAll(true),
+        );
+        assert!(
+            bulk_mods
+                .config
+                .flag(mako_mods::POTION_STATUS, "effect_speed")
+        );
+        assert!(
+            bulk_mods
+                .config
+                .flag(mako_mods::POTION_STATUS, "effect_night_vision")
         );
         menu.set_search_query("guides");
         assert!(

@@ -1512,6 +1512,57 @@ fn armor(config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> Option<()> {
     Some(())
 }
 
+fn draw_potion_line(
+    line: &PotionLine,
+    icons: bool,
+    frame: &HudFrame,
+    p: &mut Painter,
+    y: &mut f32,
+) {
+    let kind = usize::from(line.id)
+        .checked_sub(1)
+        .and_then(|idx| POTIONS.get(idx))
+        .filter(|k| k.id == line.id);
+    if kind.is_none() && line.name.is_none() {
+        return;
+    }
+    let x = if icons { 21.0 } else { 0.0 };
+    if icons && let Some(src) = line.sprite {
+        p.sprite(0.0, *y, 18.0, src);
+    } else if icons && let Some(icon) = kind.and_then(|k| k.icon) {
+        let src = [
+            (GUI_INVENTORY.x + u32::from(icon % 8) * 18) as f32,
+            (GUI_INVENTORY.y + 198 + u32::from(icon / 8) * 18) as f32,
+            18.0,
+            18.0,
+        ];
+        p.sprite(0.0, *y, 18.0, src);
+    }
+    let name = match (kind, line.name) {
+        (Some(kind), _) => frame.lang.get(kind.key).unwrap_or(kind.name),
+        (None, Some((key, english))) => frame.lang.get(key).unwrap_or(english),
+        (None, None) => return,
+    };
+    // One text, not two next to each other: without the pixel font a text is not as wide as `text` says.
+    let level = level(frame.lang, line.amplifier);
+    if level.as_str().is_empty() {
+        p.text(x, *y, name, p.ink);
+    } else {
+        p.text(x, *y, &format!("{name}{}", level.as_str()), p.ink);
+    }
+    p.text(x, *y + 10.0, duration_stack(line.ticks).as_str(), DIM);
+    *y += 22.0;
+}
+
+fn potion_line_visible(config: &ModConfig, line: &PotionLine) -> bool {
+    mako_mods::potion_shown(
+        config,
+        line.id,
+        line.name.map(|(key, _)| key),
+        line.ticks >= DURATION_MAX,
+    )
+}
+
 fn potions(config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> Option<()> {
     let list = if frame.sample {
         frame
@@ -1528,41 +1579,35 @@ fn potions(config: &ModConfig, frame: &HudFrame, p: &mut Painter) -> Option<()> 
     let icons = config.flag(mako_mods::POTION_STATUS, "icons");
     let mut y = 0.0;
     for line in list {
-        let kind = usize::from(line.id)
-            .checked_sub(1)
-            .and_then(|idx| POTIONS.get(idx))
-            .filter(|k| k.id == line.id);
-        if kind.is_none() && line.name.is_none() {
-            continue;
+        if potion_line_visible(config, line) {
+            draw_potion_line(line, icons, frame, p, &mut y);
         }
-        let x = if icons { 21.0 } else { 0.0 };
-        if icons && let Some(src) = line.sprite {
-            p.sprite(0.0, y, 18.0, src);
-        } else if icons && let Some(icon) = kind.and_then(|k| k.icon) {
-            let src = [
-                (GUI_INVENTORY.x + u32::from(icon % 8) * 18) as f32,
-                (GUI_INVENTORY.y + 198 + u32::from(icon / 8) * 18) as f32,
-                18.0,
-                18.0,
-            ];
-            p.sprite(0.0, y, 18.0, src);
-        }
-        let name = match (kind, line.name) {
-            (Some(kind), _) => frame.lang.get(kind.key).unwrap_or(kind.name),
-            (None, Some((key, english))) => frame.lang.get(key).unwrap_or(english),
-            (None, None) => continue,
-        };
-        // One text, not two next to each other: without the pixel font a text is not as wide as `text` says.
-        let level = level(frame.lang, line.amplifier);
-        if level.as_str().is_empty() {
-            p.text(x, y, name, p.ink);
-        } else {
-            p.text(x, y, &format!("{name}{}", level.as_str()), p.ink);
-        }
-        p.text(x, y + 10.0, duration_stack(line.ticks).as_str(), DIM);
-        y += 22.0;
     }
-    Some(())
+    if y == 0.0 && frame.sample {
+        let mut shown = 0usize;
+        for kind in &POTIONS {
+            if mako_mods::potion_shown(config, kind.id, None, false) {
+                let sample = PotionLine {
+                    id: kind.id,
+                    amplifier: if shown == 0 { 1 } else { 0 },
+                    ticks: if shown == 0 { 1800 } else { 3600 },
+                    sprite: None,
+                    name: None,
+                };
+                draw_potion_line(&sample, icons, frame, p, &mut y);
+                shown += 1;
+                if shown == 2 {
+                    break;
+                }
+            }
+        }
+        if y == 0.0 {
+            for line in list {
+                draw_potion_line(line, icons, frame, p, &mut y);
+            }
+        }
+    }
+    (y > 0.0).then_some(())
 }
 
 pub fn pack_lines<'a>(
@@ -2240,6 +2285,61 @@ mod tests {
             });
         }
         assert_eq!(format!("{drawn:?}"), format!("{expected:?}"));
+    }
+
+    #[test]
+    fn potion_status_filters_hidden_and_permanent_effects() {
+        let font = BitmapFont::from_atlas(&[]);
+        let items = ItemIcons::default();
+        let inventory = Inventory::default();
+        let lang = Translations::default();
+        let mut config = ModConfig::default();
+        let id = mako_mods::POTION_STATUS;
+        let active = [
+            PotionLine {
+                id: 1,
+                amplifier: 1,
+                ticks: 1800,
+                sprite: None,
+                name: None,
+            },
+            PotionLine {
+                id: 16,
+                amplifier: 0,
+                ticks: DURATION_MAX,
+                sprite: None,
+                name: None,
+            },
+            PotionLine {
+                id: 0,
+                amplifier: 0,
+                ticks: 600,
+                sprite: None,
+                name: Some(("effect.minecraft.slow_falling", "Slow Falling")),
+            },
+        ];
+        let mut live = frame(&font, &items, &inventory, &lang, false);
+        live.potions = &active;
+
+        let all_size = element_size(id, &config, &live).unwrap();
+        assert!(all_size.1 > 44.0);
+
+        assert!(config.set_value(id, "hide_permanent", SettingValue::Bool(true)));
+        let no_perm = element_size(id, &config, &live).unwrap();
+        assert!(no_perm.1 < all_size.1);
+
+        assert!(config.set_value(id, "effect_slow_falling", SettingValue::Bool(false)));
+        let only_speed = element_size(id, &config, &live).unwrap();
+        assert!(only_speed.1 < no_perm.1);
+
+        assert!(config.set_value(id, "effect_speed", SettingValue::Bool(false)));
+        assert_eq!(element_size(id, &config, &live), None);
+
+        let sample = HudFrame {
+            sample: true,
+            ..live
+        };
+        assert!(element_size(id, &config, &sample).is_some());
     }
 
     #[test]
