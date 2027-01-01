@@ -442,8 +442,17 @@ impl VersionJar {
         path: &str,
         fit: impl Fn(Image) -> Option<Image>,
     ) -> Result<Image> {
+        self.usable_decoded(path, decode_png, fit)
+    }
+
+    fn usable_decoded(
+        &mut self,
+        path: &str,
+        decode: fn(&[u8]) -> Result<Image>,
+        fit: impl Fn(Image) -> Option<Image>,
+    ) -> Result<Image> {
         let usable = |bytes: Result<Vec<u8>>| {
-            fit(decode_png(&bytes?)?).ok_or_else(|| Error::UnsupportedImage(path.to_string()))
+            fit(decode(&bytes?)?).ok_or_else(|| Error::UnsupportedImage(path.to_string()))
         };
         for pack in self.packs.iter().rev().filter(|pack| pack.contains(path)) {
             match usable(pack.read(path)) {
@@ -589,7 +598,7 @@ impl VersionJar {
         let budget = atlas_pages() as usize * (MAX_ATLAS_SIZE as usize).pow(2) * 4;
         let (mut tiles, broken, side) = decode_textures(files, budget, DECODE_BATCH_COST, fit)?;
         for (name, stem) in broken {
-            match self.usable_image(&name, |image| Some(fit(image))) {
+            match self.usable_decoded(&name, decode_strip_png, |image| Some(fit(image))) {
                 Ok(image) => tiles.push((stem, image)),
                 Err(error) => log::warn!("skipping texture {name}: {error}"),
             }
@@ -722,7 +731,7 @@ impl VersionJar {
             let bytes = self.read(&path).ok()?;
             Some(((stem, meta), bytes))
         });
-        decode_batched(files, |(stem, meta), strip| {
+        decode_batched(files, decode_strip_png, |(stem, meta), strip| {
             if let Ok(strip) = strip
                 && let Some(animation) = animation::build(atlas, &stem, &strip, &meta, &mut left)
             {
@@ -1245,7 +1254,7 @@ impl VersionJar {
         let sheet_side = side * 16;
         let height_px = side * rows;
         let mut rgba = vec![0u8; sheet_side * height_px * 4];
-        decode_batched(files.into_iter(), |(cell, frame), image| {
+        decode_batched(files.into_iter(), decode_png, |(cell, frame), image| {
             let Ok(image) = image else {
                 return;
             };
@@ -1471,11 +1480,24 @@ pub struct PackPicture {
 }
 
 /// A picture of a resource pack. One wider or higher than [`MAX_IMAGE_SIZE`] is made smaller while
-/// it is read, so that a huge one costs no more memory than a large one.
+/// it is read, so that it costs no more memory than a large one and every use of it can hold it.
 pub fn decode_png(bytes: &[u8]) -> Result<Image> {
+    decode_png_up_to(bytes, MAX_IMAGE_SIZE)
+}
+
+/// [`decode_png`] for a block texture, whose strip of frames may be higher: the atlas takes one
+/// frame of it at a time.
+pub(crate) fn decode_strip_png(bytes: &[u8]) -> Result<Image> {
+    decode_png_up_to(bytes, MAX_SOURCE_HEIGHT)
+}
+
+fn decode_png_up_to(bytes: &[u8], tallest: u32) -> Result<Image> {
     match png_size(bytes) {
         Some((width, height)) if width.max(height) > MAX_IMAGE_SIZE => {
-            decode_png_shrunk(bytes, shrink_by(width, height)?)
+            match shrink_by(width, height, tallest)? {
+                1 => decode_png_limited(bytes, height.max(width)),
+                by => decode_png_shrunk(bytes, by),
+            }
         }
         _ => decode_png_limited(bytes, MAX_IMAGE_SIZE),
     }
@@ -1483,7 +1505,7 @@ pub fn decode_png(bytes: &[u8]) -> Result<Image> {
 
 /// By how much a picture too large to keep as it is gets smaller: a power of two, so that a strip
 /// keeps square frames.
-fn shrink_by(width: u32, height: u32) -> Result<u32> {
+fn shrink_by(width: u32, height: u32, tallest: u32) -> Result<u32> {
     let pixels = u64::from(width) * u64::from(height);
     if width == 0
         || height == 0
@@ -1496,7 +1518,10 @@ fn shrink_by(width: u32, height: u32) -> Result<u32> {
         )));
     }
     let mut by = 1;
-    while width / by > MAX_IMAGE_SIZE || pixels / u64::from(by * by) > MAX_KEPT_PIXELS {
+    while width / by > MAX_IMAGE_SIZE
+        || height / by > tallest
+        || pixels / u64::from(by * by) > MAX_KEPT_PIXELS
+    {
         by *= 2;
     }
     if width < by || height < by {
@@ -1694,7 +1719,7 @@ fn png_decode_cost(bytes: &[u8]) -> u64 {
         return 0;
     };
     let by = if w.max(h) > MAX_IMAGE_SIZE {
-        match shrink_by(w, h) {
+        match shrink_by(w, h, MAX_SOURCE_HEIGHT) {
             Ok(by) => by,
             Err(_) => return 0,
         }
@@ -1708,12 +1733,13 @@ fn png_decode_cost(bytes: &[u8]) -> u64 {
 /// `DECODE_BATCH_COST` of files and pixels is in flight at a time.
 fn decode_batched<K: Send>(
     files: impl Iterator<Item = (K, Vec<u8>)>,
+    decode_one: fn(&[u8]) -> Result<Image>,
     mut take: impl FnMut(K, Result<Image>),
 ) {
     let mut decode = |batch: Vec<(K, Vec<u8>)>| {
         let decoded: Vec<(K, Result<Image>)> = batch
             .into_par_iter()
-            .map(|(key, bytes)| (key, decode_png(&bytes)))
+            .map(|(key, bytes)| (key, decode_one(&bytes)))
             .collect();
         for (key, image) in decoded {
             take(key, image);
@@ -1754,7 +1780,7 @@ fn decode_textures(
     let mut decode = |batch: Vec<(String, String, Vec<u8>)>, broken: &mut Vec<_>| {
         let decoded: Vec<(String, String, Option<Image>)> = batch
             .into_par_iter()
-            .map(|(name, stem, bytes)| (name, stem, decode_png(&bytes).ok().map(&fit)))
+            .map(|(name, stem, bytes)| (name, stem, decode_strip_png(&bytes).ok().map(&fit)))
             .collect();
         for (name, stem, image) in decoded {
             let Some(image) = image else {
@@ -2091,11 +2117,13 @@ mod tests {
         assert_eq!((image.width, image.height), (4096, 2));
         assert_eq!(image.rgba[4 * 300], (300 % 251) as u8);
         assert_eq!(png_decode_cost(&wide), 4096 * 2 * 8);
-        assert_eq!(shrink_by(16_384, 16_384).unwrap(), 4);
-        assert_eq!(shrink_by(2048, 65_536).unwrap(), 2);
-        assert_eq!(shrink_by(1024, 32_768).unwrap(), 1);
-        assert!(shrink_by(16_384, 32_768).is_err());
-        assert!(shrink_by(8192, 1).is_err());
+        let strip = |width, height| shrink_by(width, height, MAX_SOURCE_HEIGHT);
+        assert_eq!(strip(16_384, 16_384).unwrap(), 4);
+        assert_eq!(strip(2048, 65_536).unwrap(), 2);
+        assert_eq!(strip(1024, 32_768).unwrap(), 1);
+        assert_eq!(shrink_by(1024, 32_768, MAX_IMAGE_SIZE).unwrap(), 8);
+        assert!(strip(16_384, 32_768).is_err());
+        assert!(strip(8192, 1).is_err());
     }
 
     fn tile(edge: u32) -> Vec<u8> {

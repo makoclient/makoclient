@@ -266,7 +266,7 @@ fn one_very_large_texture_does_not_refuse_the_pack() {
     let decoded = jar.decode_block_textures().unwrap();
     let stone = decoded.tiles.iter().find(|(stem, _)| stem == "stone");
     let stone = &stone.unwrap().1;
-    assert_eq!((stone.width, stone.height), (256, 512));
+    assert_eq!((stone.width, stone.height), (512, 1024));
     let atlas = jar.block_atlas_from(&decoded).unwrap();
     assert!(atlas.image.width <= MAX_ATLAS_SIZE);
     assert_eq!(block_colour(&atlas, "stone"), PACK);
@@ -461,7 +461,13 @@ fn hd_packs_of_every_size_make_an_atlas_and_say_what_they_cost() {
     let entries: Vec<(String, Vec<u8>)> = names
         .iter()
         .map(|name| (path(name), vanilla.clone()))
-        .chain([(path("water_still"), picture(16, 32))])
+        .chain([
+            (path("water_still"), picture(16, 32)),
+            (
+                format!("{}.mcmeta", path("water_still")),
+                br#"{"animation":{}}"#.to_vec(),
+            ),
+        ])
         .collect();
     let entries: Vec<(&str, Vec<u8>)> = entries
         .iter()
@@ -471,15 +477,13 @@ fn hd_packs_of_every_size_make_an_atlas_and_say_what_they_cost() {
     for size in [16, 64, 256, 1024] {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let (block, water) = (picture(size, 1), picture(size, 32));
-        let mcmeta = br#"{"animation":{}}"#;
         let water_path = path("water_still");
         let files = names
             .iter()
             .map(|name| (path(name), block.as_slice()))
             .chain([
                 ("pack.mcmeta".to_string(), META),
-                (water_path.clone(), water.as_slice()),
-                (format!("{water_path}.mcmeta"), mcmeta.as_slice()),
+                (water_path, water.as_slice()),
             ]);
         for (name, bytes) in files {
             zip.start_file(name, zip::write::SimpleFileOptions::default())

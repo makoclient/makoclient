@@ -274,7 +274,7 @@ impl VersionJar {
                 .ok()
                 .map(|bytes| (at, bytes))
         });
-        crate::decode_batched(files, |at, image| {
+        crate::decode_batched(files, decode_png, |at, image| {
             let (path, width, height) = wanted[at];
             match image {
                 Ok(image) => images[at] = crop_sized(image, path, width, height),
