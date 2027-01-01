@@ -65,6 +65,7 @@ impl Renderer {
             face_crack_list,
             behind_glass,
             sky_words,
+            fixed_seconds,
             sky_state: _,
             weather: _,
             surface: _,
@@ -192,6 +193,7 @@ impl Renderer {
         face_crack_list.clear();
         *behind_glass = None;
         *sky_words = None;
+        *fixed_seconds = None;
         self.set_custom_sky(None);
         self.set_outline_style(OutlineStyle::default());
         self.set_camera_overlay_texture(None);
