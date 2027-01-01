@@ -29,6 +29,10 @@ const GOING_SECONDS: f32 = 0.38;
 const DRIFT_EM: f32 = 0.5;
 const LOST_SECONDS: f32 = 1.0;
 const LEFT_IN_RAIN: f32 = 0.6;
+const ROOM_WAITS_SECONDS: f32 = 1.5;
+const ROOM_CLOSES_SECONDS: f32 = 2.5;
+const ROOM_GROWS_PER_SECOND: f32 = 7.0;
+const ROOM_SHRINKS_PER_SECOND: f32 = 0.5;
 
 pub struct SkyWords {
     pub line: Option<Arc<WordsPicture>>,
@@ -125,16 +129,47 @@ impl Shown {
         self.age / coming * 1.5 - 0.1
     }
 
-    fn hole(&self, size: f32) -> Hole {
-        let em = self.em(size);
+    fn half(&self, size: f32) -> [f32; 2] {
+        let seen = self.em(size) / self.place.plane().middle.length();
+        [self.picture.wide / 2.0, self.picture.half_height()].map(|half| half * seen)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Room {
+    place: Place,
+    half: [f32; 2],
+    open: f32,
+    empty: f32,
+}
+
+impl Room {
+    fn step(&mut self, words: Option<[f32; 2]>, passed: f32) {
+        let Some(words) = words else {
+            self.empty += passed;
+            if self.empty > ROOM_WAITS_SECONDS {
+                self.open -= passed / ROOM_CLOSES_SECONDS;
+            }
+            return;
+        };
+        self.empty = 0.0;
+        self.open = (self.open + passed / COMING_SECONDS[1]).min(1.0);
+        for (half, wanted) in self.half.iter_mut().zip(words) {
+            let rate = if wanted > *half {
+                ROOM_GROWS_PER_SECOND
+            } else {
+                ROOM_SHRINKS_PER_SECOND
+            };
+            *half += (wanted - *half) * (1.0 - (-rate * passed).exp());
+        }
+    }
+
+    fn hole(self) -> Hole {
         let Plane { middle, right, .. } = self.place.plane();
-        let far = middle.length();
-        let half =
-            [self.picture.wide / 2.0, self.picture.half_height()].map(|half| half * em / far);
         Hole {
-            ahead: (middle / far).extend(half[0]).to_array(),
-            right: right.extend(half[1]).to_array(),
-            open: smooth(self.age / COMING_SECONDS[1]) * (1.0 - self.going()),
+            ahead: middle.normalize().extend(self.half[0]).to_array(),
+            right: right.extend(self.half[1]).to_array(),
+            open: smooth(self.open),
         }
     }
 }
@@ -150,6 +185,7 @@ struct Stage {
     shown: [Option<Shown>; 2],
     current: usize,
     place: Option<Place>,
+    rooms: [Option<Room>; 2],
 }
 
 impl Stage {
@@ -199,6 +235,34 @@ impl Stage {
             unseen: 0.0,
         });
         Some(self.current)
+    }
+
+    fn make_room(&mut self, size: f32, passed: f32) {
+        let words = self.shown[self.current]
+            .as_ref()
+            .filter(|shown| shown.gone.is_none())
+            .map(|shown| (shown.place, shown.half(size)));
+        for slot in &mut self.rooms {
+            if let Some(room) = slot {
+                let here = words.filter(|(place, _)| *place == room.place);
+                room.step(here.map(|(_, half)| half), passed);
+            }
+            slot.take_if(|room| room.empty > 0.0 && room.open <= 0.0);
+        }
+        let Some((place, half)) = words else {
+            return;
+        };
+        if self.rooms.iter().flatten().any(|room| room.place == place) {
+            return;
+        }
+        let open = |slot: &Option<Room>| slot.map_or(-1.0, |room| room.open);
+        let second = open(&self.rooms[1]) < open(&self.rooms[0]);
+        self.rooms[usize::from(second)] = Some(Room {
+            place,
+            half,
+            open: 0.0,
+            empty: 0.0,
+        });
     }
 }
 
@@ -451,14 +515,18 @@ impl SkyWordsRenderer {
         {
             self.slots[index].write(&self.queue, &shown.picture);
         }
+        self.stage.make_room(view.size, passed);
         let plain = Palette::of(env, custom);
         let palette = self.words.color.map_or(plain, |color| plain.colored(color));
         let hidden = env.bodies_hidden || !env.clouds;
+        self.holes = self.stage.rooms.map(|room| {
+            let room = room.filter(|_| !hidden);
+            room.map_or(Hole::NONE, Room::hole)
+        });
         let strength = 1.0 - (1.0 - LEFT_IN_RAIN) * env.weather.rain.clamp(0.0, 1.0);
         for (index, slot) in self.slots.iter().enumerate() {
             let shown = self.stage.shown[index].as_ref().filter(|_| !hidden);
             self.drawn[index] = shown.is_some();
-            self.holes[index] = shown.map_or(Hole::NONE, |shown| shown.hole(view.size));
             if let Some(shown) = shown {
                 let uniform = uniform(shown, &view, &palette, strength, seconds);
                 self.queue
@@ -754,26 +822,71 @@ mod tests {
         assert_eq!(shown(&stage), (back.ahead, 0.25));
     }
 
+    fn play(stage: &mut Stage, line: Option<&Arc<WordsPicture>>, view: &View, seconds: f32) {
+        for _ in 0..(seconds * 100.0).round() as u32 {
+            stage.step(line, view, 0.01);
+            stage.make_room(view.size, 0.01);
+        }
+    }
+
     #[test]
-    fn clouds_make_room_while_the_words_are_there() {
-        let mut shown = Shown {
-            picture: words(1, 10.0),
-            place: Place::ahead(0.0, 0.0),
-            age: 0.0,
-            gone: None,
-            unseen: 0.0,
-        };
-        assert_eq!(shown.hole(1.0).open, 0.0);
-        shown.age = 2.0;
-        let hole = shown.hole(1.0);
+    fn clouds_make_room_for_the_words_and_close_a_while_after_them() {
+        let mut stage = Stage::default();
+        let (line, ahead) = (words(1, 10.0), view(0.0, 0.0));
+        play(&mut stage, Some(&line), &ahead, 0.01);
+        assert_eq!(stage.rooms[0].unwrap().hole().open, 0.0);
+        assert_eq!(stage.rooms[1], None);
+        play(&mut stage, Some(&line), &ahead, 1.0);
+        let hole = stage.rooms[0].unwrap().hole();
         let [x, y, z, half] = hole.ahead;
         assert!(x.abs() < 1e-6 && z < 0.0);
         assert!((y - f32::to_radians(20.0).sin()).abs() < 1e-5, "{y}");
         let far = 1.0 / f32::to_radians(20.0).cos();
         assert!((half - 5.0 * EM_ON_PLANE / far).abs() < 1e-5, "{half}");
         assert_eq!((hole.open, hole.right[0]), (1.0, 1.0));
-        shown.gone = Some(GOING_SECONDS);
-        assert_eq!(shown.hole(1.0).open, 0.0);
+        play(&mut stage, None, &ahead, ROOM_WAITS_SECONDS - 0.1);
+        assert_eq!(stage.rooms[0].unwrap().hole(), hole);
+        play(&mut stage, None, &ahead, ROOM_CLOSES_SECONDS / 2.0 + 0.1);
+        let open = stage.rooms[0].unwrap().hole().open;
+        assert!((open - 0.5).abs() < 0.05, "{open}");
+        play(&mut stage, None, &ahead, ROOM_CLOSES_SECONDS / 2.0 + 0.1);
+        assert!(stage.rooms.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn clouds_stay_away_from_one_line_to_the_next() {
+        let mut stage = Stage::default();
+        let lines = [words(1, 6.0), words(2, 11.0), words(1, 2.0)];
+        let ahead = view(0.0, 0.0);
+        let half = |stage: &Stage| stage.rooms[0].unwrap().half[0];
+        play(&mut stage, Some(&lines[0]), &ahead, 1.5);
+        let first = half(&stage);
+        for line in [None, Some(&lines[1])] {
+            for _ in 0..30 {
+                play(&mut stage, line, &ahead, 0.01);
+                assert_eq!(stage.rooms[0].unwrap().open, 1.0);
+            }
+        }
+        let wide = half(&stage) / first;
+        assert!((1.6..1.84).contains(&wide), "{wide}");
+        play(&mut stage, Some(&lines[2]), &ahead, 0.5);
+        let calm = half(&stage) / first;
+        assert!((1.3..1.7).contains(&calm), "{calm}");
+        assert_eq!(stage.rooms[1], None);
+    }
+
+    #[test]
+    fn words_elsewhere_get_a_room_of_their_own() {
+        let mut stage = Stage::default();
+        let line = words(1, 6.0);
+        let open = |stage: &Stage| stage.rooms.map(|room| room.map(|room| room.open));
+        play(&mut stage, Some(&line), &view(0.0, 0.0), 2.0);
+        play(&mut stage, None, &view(90.0, 0.0), 0.5);
+        play(&mut stage, Some(&words(1, 5.0)), &view(90.0, 0.0), 0.01);
+        assert_eq!(open(&stage), [Some(1.0), Some(0.0)]);
+        play(&mut stage, Some(&line), &view(180.0, 0.0), 0.01);
+        let places = stage.rooms.map(|room| room.unwrap().place.yaw.to_degrees());
+        assert!((places[1] - 180.0).abs() < 1e-3, "{places:?}");
     }
 
     #[test]
