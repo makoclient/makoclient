@@ -45,6 +45,7 @@ jobs:
           Get-Service | Where-Object { $_.Name -like 'NPSM*' -or $_.Name -like 'Audio*' } | Format-Table Name, Status, StartType
           Get-Service | Where-Object { $_.Name -like 'NPSMSvc*' -and $_.Status -ne 'Running' } | ForEach-Object { try { Start-Service $_.Name -ErrorAction Stop; "started $($_.Name)" } catch { "cannot start $($_.Name): $_" } }
           query session
+          exit 0
       - run: cargo test -p mako-now-playing --test windows_session -- --ignored --nocapture
 
   site:

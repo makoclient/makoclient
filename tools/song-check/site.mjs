@@ -5,9 +5,13 @@ import { setTimeout as wait } from "node:timers/promises";
 const out = process.argv[2];
 mkdirSync(out, { recursive: true });
 const serve = spawn("node", ["tools/serve.mjs", "web", "4321"], { stdio: "inherit" });
-const chrome = spawn("google-chrome", ["--headless=new", "--no-sandbox", "--hide-scrollbars", "--remote-debugging-port=9222", "--window-size=1440,900", "about:blank"], { stdio: "ignore" });
-await wait(4000);
-const page = await (await fetch("http://127.0.0.1:9222/json/new?about:blank", { method: "PUT" })).json();
+const chrome = spawn("google-chrome", ["--headless=new", "--no-sandbox", "--hide-scrollbars", "--remote-debugging-port=9222", "--remote-allow-origins=*", "--user-data-dir=/tmp/song-check-chrome", "--window-size=1440,900", "about:blank"], { stdio: ["ignore", "ignore", "inherit"] });
+let page = null;
+for (let tries = 0; !page && tries < 60; tries++) {
+  await wait(1000);
+  page = await fetch("http://127.0.0.1:9222/json/new?about:blank", { method: "PUT" }).then((answer) => answer.json()).catch(() => null);
+}
+console.log("browser ready", Boolean(page));
 const socket = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((done) => socket.addEventListener("open", done));
 let count = 0;
