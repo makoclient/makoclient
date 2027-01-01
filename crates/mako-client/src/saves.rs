@@ -4,8 +4,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use mako_integrated_server::{
-    ChunkStore, PlayerData, PlayerState, SaveLock, SavedChunk, SavedTiles, Terrain, WorldMeta,
-    write_chunks, write_meta, write_player, write_tiles,
+    ChunkStore, PlayerBytes, PlayerData, PlayerState, SaveLock, SavedChunk, SavedTiles, Terrain,
+    TileBytes, WorldMeta, write_chunks, write_meta,
 };
 use mako_world::{Column, World};
 
@@ -89,11 +89,19 @@ impl Writer {
                 Err(error) => log::warn!("cannot save the world chunks: {error}"),
             }
         }
-        if let Err(error) = write_player(&self.dir, &job.player) {
-            log::warn!("cannot save the player file: {error}");
-        }
-        if let Err(error) = write_tiles(&self.dir, &job.tiles) {
-            log::warn!("cannot save the tile file: {error}");
+        // If one of them is refused, neither is written: an item that moved between them would be lost.
+        let files = PlayerBytes::new(&job.player)
+            .and_then(|player| Ok((player, TileBytes::new(&job.tiles)?)));
+        match files {
+            Ok((player, tiles)) => {
+                if let Err(error) = player.write(&self.dir) {
+                    log::warn!("cannot save the player file: {error}");
+                }
+                if let Err(error) = tiles.write(&self.dir) {
+                    log::warn!("cannot save the tile file: {error}");
+                }
+            }
+            Err(error) => log::warn!("cannot save the player and the tile file: {error}"),
         }
         if let Err(error) = write_meta(&self.dir, &job.meta) {
             log::warn!("cannot save the world file: {error}");
@@ -234,7 +242,9 @@ impl SaveFlush {
 
 #[cfg(test)]
 mod tests {
-    use mako_integrated_server::{GameMode, SaveError, Saves};
+    use mako_integrated_server::{
+        GameMode, SaveError, SavedContainer, SavedSlot, SavedStack, Saves, read_player, read_tiles,
+    };
     use mako_world::{BlockState, ColumnPos};
 
     use super::*;
@@ -493,5 +503,57 @@ mod tests {
             z: (far[2] as i32).div_euclid(16),
         };
         assert!(world.column(far_column).is_some());
+    }
+
+    #[test]
+    fn an_item_moved_into_chests_too_large_to_save_is_still_with_the_player() {
+        let (_guard, saves, folder, mut save, mut world) = world_with_saves();
+        let item = |slot, item, tag: Option<&String>| SavedSlot {
+            slot,
+            stack: SavedStack {
+                item,
+                count: 1,
+                tag: tag.cloned(),
+                ..SavedStack::default()
+            },
+        };
+        let holding = PlayerData {
+            inventory: vec![item(36, 264, None)],
+            ..PlayerData::default()
+        };
+        let text = "A".repeat(40_000);
+        let mut chests: Vec<SavedContainer> = (0..130)
+            .map(|x| SavedContainer {
+                position: [x, 64, 0],
+                slots: (0..27).map(|slot| item(slot, 387, Some(&text))).collect(),
+            })
+            .collect();
+        chests[0].slots[0] = item(0, 264, None);
+        let stored = SavedTiles {
+            chests,
+            ..SavedTiles::default()
+        };
+        let moments = [
+            (holding, SavedTiles::default()),
+            (PlayerData::default(), stored),
+        ];
+        for moment in &moments {
+            save.capture(
+                &mut world,
+                sample(),
+                moment.clone(),
+                2_000,
+                Instant::now(),
+                Carry::new(true, &mut ChunkStore::default()),
+            );
+        }
+        save.close().wait();
+        let dir = saves.dir(&folder).expect("dir");
+        let player = read_player(&dir).expect("the player opens");
+        let tiles = read_tiles(&dir).expect("the chests open");
+        assert!(
+            moments.contains(&(player, tiles)),
+            "the player and the chests are from different moments"
+        );
     }
 }
