@@ -4,21 +4,18 @@ pub(crate) const MAX_TEXT_BYTES: usize = 256 * 1024;
 const MAX_LINES: usize = 2000;
 const MAX_LINE: usize = 160;
 
-/// A line of a song and when it starts, in seconds. An empty one is a pause in the singing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
     pub start: f64,
     pub text: String,
 }
 
-/// The lines of a song in the order they are sung, at least one of them with a text.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Lyrics {
     lines: Vec<Line>,
 }
 
 impl Lyrics {
-    /// Reads the LRC format: `[01:02.50]text`, also with several times before one text.
     pub fn parse(lrc: &str) -> Option<Self> {
         if lrc.len() > MAX_TEXT_BYTES {
             return None;
@@ -74,7 +71,6 @@ impl Lyrics {
         &self.lines
     }
 
-    /// The line that is sung at `seconds`, `None` before the first one.
     pub fn at(&self, seconds: f64) -> Option<usize> {
         self.lines
             .partition_point(|line| line.start <= seconds)
@@ -82,12 +78,10 @@ impl Lyrics {
     }
 }
 
-/// The inside of the brackets `text` starts with, and what comes after them.
 fn tag(text: &str, open: char, close: char) -> Option<(&str, &str)> {
     text.strip_prefix(open)?.split_once(close)
 }
 
-/// `mm:ss`, with a fraction after a dot or a second colon.
 fn seconds(tag: &str) -> Option<f64> {
     let (minutes, rest) = tag.split_once(':')?;
     let (whole, fraction) = rest.split_once(['.', ':']).unwrap_or((rest, ""));
@@ -113,7 +107,6 @@ fn offset(tag: &str) -> Option<f64> {
         .then(|| f64::from(milliseconds) / 1000.0)
 }
 
-/// Some files also time each word: `<01:02.50>word`.
 fn without_word_times(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;

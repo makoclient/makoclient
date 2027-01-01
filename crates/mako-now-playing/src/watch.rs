@@ -7,27 +7,21 @@ use crate::cover::Cover;
 use crate::system::{Place, Player, Seen};
 
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-/// Between two songs many players are silent for a moment.
 const GRACE: Duration = Duration::from_millis(1500);
 /// A player often names the next song before it has the picture of it.
 const COVER_LOOKS: u8 = 6;
 const LATE_COVER_LOOKS: u8 = 2;
-/// How far off a place may be before the clock is set again. Reports are exact; a player that is asked
-/// directly may count in larger steps.
 const REPORT_SLACK: f64 = 0.05;
 const ASKED_SLACK: f64 = 0.35;
-/// After this many looks at the same place the player does not know the place at all.
 const STUCK_LOOKS: u8 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Song {
-    /// Another number for each change of the song.
     pub id: u64,
     pub title: String,
     pub artist: String,
 }
 
-/// Where a song is, as a clock that runs on by itself.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clock {
     at: Instant,
@@ -58,15 +52,12 @@ impl Clock {
 
 #[derive(Debug, Clone)]
 pub enum Update {
-    /// Another song, whose clock and picture follow.
     Song(Arc<Song>),
-    /// No clock: the player does not say where the song is.
     Clock(Option<Clock>),
     Cover(Option<Arc<Cover>>),
     Playing(bool),
 }
 
-/// Asks the system again and again what plays, on a thread of its own that ends with this.
 pub struct Watcher {
     updates: Receiver<Update>,
     _running: Sender<()>,
@@ -135,7 +126,6 @@ struct State {
 }
 
 impl State {
-    /// Sends what changed, and says whether the picture of the song is worth another look.
     fn look(&mut self, seen: Option<Seen>, now: Instant, send: &mut impl FnMut(Update)) -> bool {
         let Some(seen) = seen else {
             self.silence(now, send);
@@ -273,7 +263,6 @@ mod tests {
             self.start + Duration::from_secs_f64(seconds)
         }
 
-        /// The names of the updates.
         fn look(&mut self, at: f64, seen: Option<Seen>) -> Vec<&'static str> {
             let now = self.time(at);
             let mut names = Vec::new();

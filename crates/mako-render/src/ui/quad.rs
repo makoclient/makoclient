@@ -29,7 +29,6 @@ pub(super) const GLINT: u32 = 10;
 pub(super) const ICON_GLINT: u32 = 11;
 /// A glyph with colours of its own, texel by texel.
 pub(super) const COLOR_TEXT: u32 = 12;
-/// The cover of a song.
 pub(super) const COVER: u32 = 13;
 const KIND: u32 = 0xff;
 

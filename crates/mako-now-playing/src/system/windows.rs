@@ -69,7 +69,6 @@ impl Player {
         Some(bytes)
     }
 
-    /// The player the media keys go to, or else any other one that plays.
     fn session(&self) -> Option<Session> {
         if let Some(current) = self.manager.GetCurrentSession().ok().filter(plays) {
             return Some(current);
@@ -114,7 +113,6 @@ fn now() -> i64 {
     UNIX_EPOCH_TICKS.saturating_add(i64::try_from(since.as_nanos() / 100).unwrap_or(i64::MAX))
 }
 
-/// Seconds since a report. Some players never say when it was.
 fn report_age(updated: i64, now: i64) -> f64 {
     let age = now.saturating_sub(updated) as f64 / TICKS;
     if (0.0..=OLDEST_REPORT).contains(&age) {

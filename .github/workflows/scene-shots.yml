@@ -90,12 +90,12 @@ jobs:
           icd="$(ls /usr/share/vulkan/icd.d/lvp_icd*.json | head -n 1)"
           export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
           mkdir -p film
-          for scene in song-nebula song-sunset song-clean; do
+          for scene in song-nebula song-sunset; do
             MAKO_SONG_FRAMES="$RUNNER_TEMP/$scene" timeout 1500 target/release/mako-client --screenshot "$RUNNER_TEMP/$scene.png" --size 1280x720 --scene "$scene" || echo "FAILED $scene"
             ls "$RUNNER_TEMP/$scene" | wc -l
             ffmpeg -y -loglevel error -framerate 30 -i "$RUNNER_TEMP/$scene/%04d.png" -c:v libx264 -preset slow -crf 16 -pix_fmt yuv420p -movflags +faststart "film/$scene.mp4"
-            ffmpeg -y -loglevel error -framerate 30 -i "$RUNNER_TEMP/$scene/%04d.png" -vf "fps=15,scale=960:-1:flags=lanczos" -c:v libwebp_anim -lossless 0 -quality 72 -compression_level 6 -loop 0 "film/$scene.webp"
-            for at in 0039 0048 0060 0100 0136 0145 0160 0238 0246 0262 0330 0350 0380; do cp "$RUNNER_TEMP/$scene/$at.png" "film/$scene-$at.png"; done
+            ffmpeg -y -loglevel error -framerate 30 -i "$RUNNER_TEMP/$scene/%04d.png" -vf "fps=15,scale=800:-1:flags=lanczos" -c:v libwebp_anim -lossless 0 -quality 66 -compression_level 6 -loop 0 "film/$scene.webp"
+            for at in 0039 0048 0060 0100 0127 0130 0133 0136 0139 0142 0145 0160 0238 0246 0262 0330 0350 0380; do cp "$RUNNER_TEMP/$scene/$at.png" "film/$scene-$at.png"; done
           done
           ls -la film
       - uses: actions/upload-artifact@v7

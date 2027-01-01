@@ -1,6 +1,3 @@
-//! What the system says is playing, from any player, and the timed lyrics of it. Nothing here knows
-//! the game: two threads send what changed, and the game reads that without waiting.
-
 mod cover;
 mod lrc;
 mod lrclib;

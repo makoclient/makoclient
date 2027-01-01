@@ -846,7 +846,6 @@ enum Step {
     /// Rain and snow.
     Weather,
     Lightning,
-    /// Across the sky.
     Words,
     Clouds,
     Particles,

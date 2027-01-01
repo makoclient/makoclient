@@ -93,7 +93,6 @@ fn cape_origin(slot: u16) -> (u32, u32) {
         slot / CAPE_COLUMNS * CAPE_FACE.1,
     )
 }
-/// How wide and high the cover of a song is. Below it lies a copy of half the size for small places.
 pub const SONG_COVER: u32 = 128;
 const SONG_COVER_SHEET: (u32, u32) = (SONG_COVER, SONG_COVER / 2 * 3);
 const GLINT_SIZE: u32 = mako_assets::GLINT_SIZE;
@@ -847,7 +846,6 @@ impl Ui {
         self.picture(quad::ICON, (x, y, w, h), part, tint, radius);
     }
 
-    /// The cover of the song that plays, a square.
     pub fn song_cover(&mut self, x: f32, y: f32, side: f32, tint: Color, radius: f32) {
         if side <= 0.0 || tint[3] <= 0.0 {
             return;
@@ -1489,7 +1487,6 @@ fn cover(target: f32, image: f32) -> (f32, f32) {
     }
 }
 
-/// The same square picture at half the size.
 fn halved(rgba: &[u8], side: usize) -> Vec<u8> {
     let byte = |x: usize, y: usize, channel: usize| u32::from(rgba[(y * side + x) * 4 + channel]);
     let mut half = Vec::with_capacity(rgba.len() / 4);
@@ -2061,7 +2058,6 @@ impl UiRenderer {
         true
     }
 
-    /// Without a cover it takes no memory.
     pub fn set_song_cover(&self, queue: &GatedQueue, rgba: Option<&[u8]>) -> bool {
         let Some(rgba) = rgba else {
             self.song_cover.free();

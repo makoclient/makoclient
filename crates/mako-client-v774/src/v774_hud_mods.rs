@@ -485,7 +485,6 @@ impl ModHud {
         );
     }
 
-    /// The song that plays, once a frame.
     pub fn update_song(&mut self, in_world: bool, renderer: &mut Renderer) {
         let look = self.mods.visual.now_playing.filter(|_| in_world);
         self.now_playing.update(look, &self.font, renderer);

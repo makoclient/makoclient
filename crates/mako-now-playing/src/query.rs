@@ -1,11 +1,9 @@
-/// What the lyrics service is asked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Query {
     pub title: String,
     pub artist: String,
 }
 
-/// Words that say what a video or a file is, not what the song is called.
 const NOISE: [&str; 22] = [
     "audio",
     "bonus",
@@ -33,8 +31,6 @@ const NOISE: [&str; 22] = [
 const GUESTS: [&str; 5] = [" feat.", " feat ", " featuring ", " ft.", " ft "];
 const BETWEEN_ARTISTS: [&str; 5] = [",", ";", " & ", " x ", " vs. "];
 
-/// The questions for a song, the best one first. Without an artist there is none, because the first
-/// song of that name would often be another one.
 pub(crate) fn queries(title: &str, artist: &str) -> Vec<Query> {
     let mut queries = Vec::new();
     let named = Query::new(title, artist);
@@ -63,7 +59,6 @@ impl Query {
     }
 }
 
-/// Lower case letters and digits alone.
 fn normal(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
@@ -106,7 +101,6 @@ fn first_artist(artist: &str) -> String {
     words(before_any(before_any(artist, &GUESTS), &BETWEEN_ARTISTS))
 }
 
-/// The part before the first of `marks`, unless nothing is left then.
 fn before_any<'a>(text: &'a str, marks: &[&str]) -> &'a str {
     let lower = text.to_ascii_lowercase();
     let cut = marks.iter().filter_map(|mark| lower.find(mark)).min();

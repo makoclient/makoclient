@@ -336,14 +336,10 @@ pub fn eye_inside_cloud(mask: &CloudMask, center: (i64, i64), eye: Vec3, fancy: 
         .any(|&i| zs.iter().any(|&j| mask.get(center.0 + i, center.1 + j)))
 }
 
-/// Where the clouds make room for words in the sky.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Hole {
-    /// The way to its middle, and half its width as seen from one away.
     pub ahead: [f32; 4],
-    /// The way to the right along it, and half its height.
     pub right: [f32; 4],
-    /// From 0 to 1.
     pub open: f32,
 }
 

@@ -1920,7 +1920,6 @@ fn make_room_at_edge(
     nearest.map(|(_, candidate, neighbor, moved)| (candidate, neighbor, moved))
 }
 
-/// The hotbar with the bars above it, and where the player looks.
 fn bars_and_middle((width, height): (f32, f32)) -> [Rect; 2] {
     [
         Rect::new(width / 2.0 - 120.0, height - 60.0, 240.0, 60.0),
@@ -1944,8 +1943,6 @@ fn shift_conflicting_defaults(
             .find(|(entry, ..)| *entry == id)
             .map(|entry| entry.1)
     });
-    // The box of the song comes and goes with the music: nothing makes room for it, and it takes a
-    // place that the others leave free.
     let guest = |id: &str| id == mako_mods::NOW_PLAYING;
     let mut pending = [false; BUILTIN.len()];
     for (index, &(id, rect, _)) in entries.iter().enumerate() {

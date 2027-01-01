@@ -3,36 +3,25 @@ use crate::ui::SEMIBOLD_TTF;
 
 pub(super) const WIDTH: usize = 1024;
 pub(super) const HEIGHT: usize = 288;
-/// All lengths of the words are in em, the size of the font. Around them is clear room for the glow.
+/// In em, the size of the font, like every length here.
 pub(super) const MARGIN: f32 = 1.0;
-/// From one row to the next.
 pub(super) const ROW: f32 = 1.3;
-/// How high a capital letter is.
 pub(super) const CAP: f32 = 0.7;
-/// How far from the edge of a letter the distance to it is kept.
 const REACH: f32 = 0.25;
 const MOST_TEXELS: f32 = 64.0;
-/// A wider text is written in two rows.
 const WIDEST_ROW: f32 = 11.5;
 const SPACING: f32 = 0.01;
-/// A pixel of the game's font, whose capitals are seven high.
 const PIXEL: f32 = 0.1;
-/// The glow is a narrow one and a wide one together.
 const GLOWS: [(f32, f32); 2] = [(0.11, 0.55), (0.34, 0.45)];
 const FAR: f32 = 1e10;
 
-/// A line of text for the sky, one or two rows, drawn once on any thread.
 pub struct WordsPicture {
-    /// The distance to the edge of a letter, half inside and half outside, and the glow.
     pub(super) texels: Vec<[u8; 2]>,
     pub(super) rows: usize,
-    /// Of the widest row.
     pub(super) wide: f32,
-    /// Texels per em.
     pub(super) em: f32,
 }
 
-/// The smooth letters of the client's own screens.
 pub struct SmoothFont(fontdue::Font);
 
 impl SmoothFont {
@@ -50,7 +39,6 @@ impl SmoothFont {
         text.chars().all(|c| self.0.has_glyph(c))
     }
 
-    /// Calls `each` with every letter and where it starts. Returns where the text ends.
     fn walk(&self, text: &str, mut each: impl FnMut(char, f32)) -> f32 {
         let mut pen = 0.0;
         let mut before = None;
@@ -67,7 +55,6 @@ impl SmoothFont {
 }
 
 impl WordsPicture {
-    /// In smooth letters, or `None` when the font does not have all of them.
     pub fn smooth(text: &str, font: &SmoothFont) -> Option<Self> {
         if !font.has(text) {
             return None;
@@ -83,7 +70,6 @@ impl WordsPicture {
         }))
     }
 
-    /// In the letters of the game's font.
     pub fn pixels(text: &str, letter: impl Fn(char) -> GlyphInfo) -> Self {
         let width = |text: &str| {
             let advance: f32 = text.chars().map(|c| letter(c).advance).sum();
@@ -115,7 +101,6 @@ impl WordsPicture {
         })
     }
 
-    /// From the middle to the upper edge of the capitals of the first row.
     pub(super) fn half_height(&self) -> f32 {
         half_height(self.rows)
     }
@@ -125,7 +110,6 @@ fn half_height(rows: usize) -> f32 {
     (CAP + ROW * (rows.max(1) - 1) as f32) / 2.0
 }
 
-/// The rows of a text with their widths, and the size they are drawn at.
 struct Page<'a> {
     rows: Vec<(&'a str, f32)>,
     wide: f32,
@@ -143,7 +127,6 @@ impl<'a> Page<'a> {
         }
     }
 
-    /// `draw` gets a row, the left end of its baseline and the size.
     fn write(self, mut draw: impl FnMut(&mut Canvas, &str, [f32; 2], f32)) -> WordsPicture {
         let mut canvas = Canvas(vec![0.0; WIDTH * HEIGHT]);
         let first = HEIGHT as f32 / 2.0 + (CAP - half_height(self.rows.len())) * self.em;
@@ -161,7 +144,6 @@ impl<'a> Page<'a> {
     }
 }
 
-/// The text in one row, or cut into two of about the same width.
 fn rows(text: &str, width: impl Fn(&str) -> f32) -> Vec<(&str, f32)> {
     let whole = width(text);
     if whole <= WIDEST_ROW {
@@ -183,7 +165,6 @@ fn rows(text: &str, width: impl Fn(&str) -> f32) -> Vec<(&str, f32)> {
         .map_or_else(|| vec![(text, whole)], |rows| rows.to_vec())
 }
 
-/// How much of each texel the letters cover.
 struct Canvas(Vec<f32>);
 
 impl Canvas {
@@ -234,8 +215,6 @@ impl Canvas {
     }
 }
 
-/// How far every texel is from where `beyond` is no longer positive. On the edge itself, where a letter covers a
-/// part of a texel, that part says how far away the edge is.
 fn distances(cover: &[f32], beyond: impl Fn(f32) -> f32) -> Vec<f32> {
     let start = |&cover: &f32| match beyond(cover) {
         gap if gap >= 0.5 => FAR,
@@ -247,7 +226,6 @@ fn distances(cover: &[f32], beyond: impl Fn(f32) -> f32) -> Vec<f32> {
     squares.iter().map(|square| square.sqrt()).collect()
 }
 
-/// Every column and then every row of a picture.
 fn each_line(picture: &mut [f32], mut change: impl FnMut(&mut [f32])) {
     let mut column = [0.0; HEIGHT];
     for x in 0..WIDTH {
@@ -264,13 +242,11 @@ fn each_line(picture: &mut [f32], mut change: impl FnMut(&mut [f32])) {
     }
 }
 
-/// The parabolas that are the lowest somewhere on a line, from left to right, and where each begins.
 #[derive(Default)]
 struct Curves(Vec<(usize, f32, f32)>);
 
 impl Curves {
-    /// Gives every place the lowest sum of another place's value and the square of the way there
-    /// (Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled Functions").
+    /// Felzenszwalb and Huttenlocher, "Distance Transforms of Sampled Functions".
     fn lowest(&mut self, line: &mut [f32]) {
         self.0.clear();
         for (at, &value) in line.iter().enumerate() {
@@ -297,7 +273,6 @@ impl Curves {
     }
 }
 
-/// Three box blurs are close to a Gaussian one.
 fn blurred(picture: &[f32], sigma: f32) -> Vec<f32> {
     let radius = (((4.0 * sigma * sigma + 1.0).sqrt() - 1.0) / 2.0).round() as usize;
     let mut picture = picture.to_vec();
@@ -330,7 +305,6 @@ mod tests {
         picture.texels[row * WIDTH + column].map(|byte| f32::from(byte) / 255.0)
     }
 
-    /// Letters as the game's font has them: a full block seven pixels high and five wide.
     fn block(c: char) -> GlyphInfo {
         let ink = (c != ' ').then(|| Ink {
             width: 5.0,

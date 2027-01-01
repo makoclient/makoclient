@@ -10,15 +10,12 @@ const MAX_DECODED: u64 = 96 * 1024 * 1024;
 
 const HUES: usize = 12;
 const NO_COLOR: u32 = 0xd8dee9;
-/// The least a picture needs of a colour, so that a few stray pixels do not count.
 const LEAST_COLOR: f32 = 0.008;
 const WHITE_IN_ACCENT: f32 = 0.18;
 
-/// The picture of a song, [`COVER_SIDE`] pixels wide and high.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cover {
     pub rgba: Vec<u8>,
-    /// Its strongest colour, bright enough for thin lines on a dark ground.
     pub accent: u32,
 }
 
