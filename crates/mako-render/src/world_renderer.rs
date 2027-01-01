@@ -3812,11 +3812,12 @@ mod tests {
     fn an_atlas_of_two_pages_gets_passes_and_a_flat_copy() {
         let mut r = renderer();
         let mut tall = crate::checker_atlas();
-        tall.image.rgba.extend_from_within(..);
-        tall.image.height *= 2;
+        let copies = 2 * tall.image.width / tall.image.height;
+        tall.image.rgba = tall.image.rgba.repeat(copies as usize);
+        tall.image.height *= copies;
         for rect in tall.tiles.values_mut() {
-            rect.v0 /= 2.0;
-            rect.v1 /= 2.0;
+            rect.v0 /= copies as f32;
+            rect.v1 /= copies as f32;
         }
         for mips in [None, Some(Vec::new())] {
             tall.mips = mips;
