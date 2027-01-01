@@ -192,7 +192,18 @@ mod tests {
         ("particles", include_str!("particles.wgsl")),
         ("render_scale", include_str!("render_scale.wgsl")),
         ("screen_overlay", include_str!("screen_overlay.wgsl")),
-        ("shader", include_str!("shader.wgsl")),
+        (
+            "shader",
+            concat!(include_str!("atlas.wgsl"), include_str!("shader.wgsl")),
+        ),
+        (
+            "shader paged",
+            concat!(
+                include_str!("atlas_paged.wgsl"),
+                include_str!("shader.wgsl")
+            ),
+        ),
+        ("v774/terrain paged", crate::v774::PAGED_TERRAIN_SHADER),
         ("shadows", include_str!("shadows.wgsl")),
         ("sky", include_str!("sky.wgsl")),
         ("tiles", include_str!("tiles.wgsl")),

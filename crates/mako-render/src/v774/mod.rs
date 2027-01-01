@@ -107,11 +107,29 @@ pub(crate) fn entity_shader_source() -> String {
 }
 
 /// The terrain shader with the 1.21.11 passes.
-pub(crate) const TERRAIN_SHADER: &str =
-    concat!(include_str!("../shader.wgsl"), include_str!("terrain.wgsl"));
+pub(crate) const TERRAIN_SHADER: &str = concat!(
+    include_str!("../atlas.wgsl"),
+    include_str!("../shader.wgsl"),
+    include_str!("terrain.wgsl")
+);
+
+pub(crate) const PAGED_TERRAIN_SHADER: &str = concat!(
+    include_str!("../atlas_paged.wgsl"),
+    include_str!("../shader.wgsl"),
+    include_str!("terrain.wgsl")
+);
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn paged_terrain_shader_parses_and_validates() {
+        use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = wgpu::naga::front::wgsl::parse_str(super::PAGED_TERRAIN_SHADER).unwrap();
+        Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap();
+    }
+
     #[test]
     fn terrain_shader_parses_and_validates() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};

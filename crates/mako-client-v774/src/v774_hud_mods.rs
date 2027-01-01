@@ -241,6 +241,7 @@ fn empty_items() -> ItemIcons {
         icons: Default::default(),
         grass: 0,
         foliage: 0,
+        finer: Vec::new(),
     };
     ItemIcons::new(ItemModels::default(), &atlas)
 }

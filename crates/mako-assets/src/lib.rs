@@ -28,6 +28,7 @@ use std::collections::HashMap;
 use std::ffi::OsString;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use rayon::prelude::*;
 use rustc_hash::FxHashMap;
@@ -35,7 +36,7 @@ use rustc_hash::FxHashMap;
 use jar_file::JarFile;
 
 pub use animation::{Animator, TileAnimation, TileUpdate};
-pub use atlas::{MAX_ATLAS_SIZE, pack_atlas};
+pub use atlas::{MAX_ATLAS_PAGES, MAX_ATLAS_SIZE, atlas_pages, pack_atlas, set_atlas_pages};
 pub use block_models::{
     BakedModel, BakedQuad, Blockstate, Dir, ModelJsonCache, MultipartCase, Variant, When, bake,
     bake_cached, bake_variants, bake_variants_cached, blockstate_path, turn_element_point,
@@ -83,6 +84,12 @@ pub use unicode_pages::UnicodeFont;
 const PARTICLE_TEXTURE: &str = "assets/minecraft/textures/particle/particles.png";
 const FOOTPRINT_TEXTURE: &str = "assets/minecraft/textures/particle/footprint.png";
 pub const MAX_IMAGE_SIZE: u32 = 4096;
+/// The widest and highest picture a pack may have: a sheet of 256 at 1024 texels a block, and a
+/// strip of 64 frames of flowing water at that size.
+pub const MAX_SOURCE_WIDTH: u32 = 16_384;
+pub const MAX_SOURCE_HEIGHT: u32 = 131_072;
+const MAX_SOURCE_PIXELS: u64 = 1 << 28;
+const MAX_KEPT_PIXELS: u64 = 1 << 25;
 const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_VERSION_META_BYTES: u64 = 4 * 1024 * 1024;
 /// Entity texture folders whose files join the 1.21.11 block atlas.
@@ -176,6 +183,9 @@ pub struct BlockAtlas {
     /// makes them.
     pub mips: Option<Vec<Image>>,
     pub gutter: u32,
+    /// The finest size a texture came in and the size it has here, if a pack had to be made
+    /// smaller to fit.
+    pub shrunk: Option<[u32; 2]>,
 }
 
 #[derive(Debug, Clone)]
@@ -186,6 +196,33 @@ pub struct MinecraftDir {
 pub struct DecodedBlocks {
     pub(crate) dir: &'static str,
     pub(crate) tiles: Vec<(String, Image)>,
+    /// The finest size of the textures and the size they were cut to, if they did not fit.
+    cut: Option<[u32; 2]>,
+}
+
+/// A block texture as it is held: a strip no finer than its frames allow together.
+fn fit_block(image: Image) -> Image {
+    let (width, height) = (image.width, image.height);
+    if width == 0 || height <= width || !height.is_multiple_of(width) {
+        return image;
+    }
+    let frames = u64::from(height / width);
+    let mut side = width.next_power_of_two();
+    while side > atlas::SMALLEST_CUT
+        && u64::from(side).pow(2) * 4 * frames > animation::MAX_ANIMATED_BYTES as u64
+    {
+        side /= 2;
+    }
+    atlas::cut_to(image, side)
+}
+
+/// What the atlas and the frames of the animations take of a block texture.
+fn texture_bytes(image: &Image) -> [usize; 2] {
+    let first = image
+        .rgba
+        .len()
+        .min(image.width as usize * image.width as usize * 4);
+    [first, image.rgba.len() - first]
 }
 
 /// A version's jar with the resource packs on top. Clones share the open file, so each thread can
@@ -529,7 +566,6 @@ impl VersionJar {
             .filter_map(|name| Some((name, texture_stem(name, dir)?)))
             .chain(added.iter().map(|(path, stem)| (path, stem.as_str())))
             .collect();
-        let count = textures.len();
         // The files of a pack can be huge: they are read one by one, when they are decoded.
         let packs = RefCell::new(self.clone());
         let packs = &packs;
@@ -543,8 +579,13 @@ impl VersionJar {
                 (name.clone(), stem.to_string(), bytes)
             })
         });
-        let fit = |image| atlas::cut_to_fit(image, count);
-        let (mut tiles, broken) = decode_textures(files, TEXTURE_BUDGET, DECODE_BATCH_COST, fit)?;
+        let finest = AtomicU32::new(0);
+        let fit = |image: Image| {
+            finest.fetch_max(image.width, Ordering::Relaxed);
+            fit_block(image)
+        };
+        let budget = atlas_pages() as usize * (MAX_ATLAS_SIZE as usize).pow(2) * 4;
+        let (mut tiles, broken, side) = decode_textures(files, budget, DECODE_BATCH_COST, fit)?;
         for (name, stem) in broken {
             match self.usable_image(&name, |image| Some(fit(image))) {
                 Ok(image) => tiles.push((stem, image)),
@@ -559,7 +600,11 @@ impl VersionJar {
                 tile.1 = picture;
             }
         }
-        Ok(DecodedBlocks { dir, tiles })
+        Ok(DecodedBlocks {
+            dir,
+            tiles,
+            cut: Some([finest.into_inner(), side]).filter(|&[finest, side]| side < finest),
+        })
     }
 
     pub fn block_atlas_from(&self, decoded: &DecodedBlocks) -> Result<BlockAtlas> {
@@ -568,7 +613,9 @@ impl VersionJar {
             .iter()
             .map(|(stem, image)| (stem.clone(), Cow::Borrowed(image)))
             .collect();
-        atlas::pack_tiles(tiles, MAX_ATLAS_SIZE, true, 0)
+        let mut atlas = atlas::pack_tiles(tiles, MAX_ATLAS_SIZE, atlas_pages(), true, 0)?;
+        note_cut(&mut atlas, decoded.cut);
+        Ok(atlas)
     }
 
     pub fn block_atlas(&mut self) -> Result<BlockAtlas> {
@@ -581,6 +628,7 @@ impl VersionJar {
     /// block quads.
     pub fn block_atlas_with_entities(&mut self) -> Result<BlockAtlas> {
         let decoded = self.decode_block_textures()?;
+        let cut = decoded.cut;
         let mut tiles: Vec<(String, Image)> = decoded.tiles;
         let names = self.names_matching(|name| {
             name.starts_with("assets/minecraft/textures/entity/") && name.ends_with(".png")
@@ -621,6 +669,7 @@ impl VersionJar {
         }
         let mut atlas = atlas::pack_atlas_unscaled(tiles)?;
         mips::finish_atlas(&mut atlas, &rules);
+        note_cut(&mut atlas, cut);
         Ok(atlas)
     }
 
@@ -687,6 +736,14 @@ impl VersionJar {
     }
 }
 
+/// Says that `atlas` holds textures made smaller while they were decoded.
+fn note_cut(atlas: &mut BlockAtlas, cut: Option<[u32; 2]>) {
+    atlas.shrunk = match (cut, atlas.shrunk) {
+        (Some([wanted, kept]), Some([other, least])) => Some([wanted.max(other), kept.min(least)]),
+        (cut, packed) => cut.or(packed),
+    };
+}
+
 pub const GUI_ATLAS_SIZE: u32 = 1024;
 pub const GUI_WINDOWS_TOP: u32 = 1792;
 pub const GUI_GLYPH_TOP: u32 = GUI_WINDOWS_TOP + 256;
@@ -725,6 +782,31 @@ pub struct GuiAtlas {
     pub icons: HashMap<String, [f32; 3]>,
     pub grass: u32,
     pub foliage: u32,
+    /// The sheets a pack draws finer than the atlas holds them, with their places in it.
+    pub finer: Vec<([u32; 4], Image)>,
+}
+
+/// What the finer sheets of a pack may take together.
+const FINER_SHEET_BYTES: usize = 256 * 1024 * 1024;
+
+/// Halves the sheets until all of them fit [`FINER_SHEET_BYTES`], dropping those no finer than the
+/// atlas then.
+fn fit_finer_sheets(finer: &mut Vec<([u32; 4], Image)>) {
+    let mut side = MAX_IMAGE_SIZE;
+    while finer
+        .iter()
+        .map(|(_, image)| image.rgba.len())
+        .sum::<usize>()
+        > FINER_SHEET_BYTES
+    {
+        side /= 2;
+        for (_, image) in finer.iter_mut() {
+            if image.width > side {
+                *image = resample(image, side, side);
+            }
+        }
+        finer.retain(|(place, image)| image.width > place[2]);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -966,7 +1048,7 @@ impl VersionJar {
         grass_map: Option<&Image>,
         foliage_map: Option<&Image>,
     ) -> Result<GuiAtlas> {
-        let mut image = self.gui_sheets()?;
+        let (mut image, finer) = self.gui_sheets()?;
         let icons = items::place_icons_with_blocks(
             self,
             &mut image.rgba,
@@ -987,28 +1069,39 @@ impl VersionJar {
             icons,
             grass,
             foliage,
+            finer,
         })
     }
 
-    fn gui_sheets(&mut self) -> Result<Image> {
+    fn gui_sheets(&mut self) -> Result<(Image, Vec<([u32; 4], Image)>)> {
         let size = GUI_ATLAS_SIZE as usize;
         let mut rgba = vec![0u8; size * GUI_ATLAS_HEIGHT as usize * 4];
         let mut raw = Vec::with_capacity(GUI_SHEETS.len());
         for sheet in GUI_SHEETS {
             raw.push((sheet, self.read(sheet.path)));
         }
-        let decoded: Vec<(GuiSheet, Option<Image>)> = raw
+        let decoded: Vec<_> = raw
             .into_par_iter()
             .map(|(sheet, bytes)| {
                 let image = bytes.and_then(|bytes| decode_png(&bytes)).ok();
-                (sheet, image.and_then(|image| fit_sheet(image, sheet.size)))
+                (
+                    sheet,
+                    image.and_then(|image| sheet_pictures(image, sheet.size)),
+                )
             })
             .collect();
-        for (sheet, image) in decoded {
-            let image = match image {
-                Some(image) => image,
-                None => self.usable_image(sheet.path, |image| fit_sheet(image, sheet.size))?,
+        let mut finer = Vec::new();
+        for (sheet, pictures) in decoded {
+            let (image, fine) = match pictures {
+                Some(pictures) => pictures,
+                None => (
+                    self.usable_image(sheet.path, |image| fit_sheet(image, sheet.size))?,
+                    None,
+                ),
             };
+            if let Some(fine) = fine {
+                finer.push(([sheet.x, sheet.y, sheet.size, sheet.size], fine));
+            }
             let row_bytes = sheet.size as usize * 4;
             for y in 0..sheet.size as usize {
                 let src = y * row_bytes;
@@ -1016,12 +1109,21 @@ impl VersionJar {
                 rgba[dst..dst + row_bytes].copy_from_slice(&image.rgba[src..src + row_bytes]);
             }
         }
-        Ok(Image {
+        fit_finer_sheets(&mut finer);
+        let image = Image {
             width: GUI_ATLAS_SIZE,
             height: GUI_ATLAS_HEIGHT,
             rgba,
-        })
+        };
+        Ok((image, finer))
     }
+}
+
+/// A sheet as the atlas holds it, and as the pack has it if that is finer.
+fn sheet_pictures(image: Image, size: u32) -> Option<(Image, Option<Image>)> {
+    let fine = (size != BLOCK_TILE && image.width == image.height && image.width > size)
+        .then(|| image.clone());
+    Some((fit_sheet(image, size)?, fine))
 }
 
 pub const STEVE_SKIN: &str = "assets/minecraft/textures/entity/steve.png";
@@ -1170,12 +1272,22 @@ impl VersionJar {
 
 /// The side of one cell of a particle sheet: the finest of its textures, within limits.
 fn particle_cell(widths: impl Iterator<Item = u32>) -> usize {
-    widths.max().unwrap_or(0).clamp(32, 128).next_power_of_two() as usize
+    widths.max().unwrap_or(0).clamp(32, 256).next_power_of_two() as usize
 }
 
 fn png_width(bytes: &[u8]) -> Option<u32> {
     let width = bytes.get(16..20)?;
     Some(u32::from_be_bytes(width.try_into().ok()?))
+}
+
+/// The clouds of a pack in the 256 cells a side the game has.
+pub fn cloud_mask(image: Image) -> Image {
+    let (width, height) = (image.width, image.height);
+    if width == height && width > 256 && width.is_multiple_of(256) {
+        resample(&image, 256, 256)
+    } else {
+        image
+    }
 }
 
 pub const CLOUDS_TEXTURE: &str = "assets/minecraft/textures/environment/clouds.png";
@@ -1227,7 +1339,7 @@ fn reorder_frames(image: &Image, order: &[usize]) -> Option<Image> {
 
 impl VersionJar {
     pub fn cloud_texture(&mut self) -> Result<Image> {
-        self.usable_image(CLOUDS_TEXTURE, Some)
+        self.usable_image(CLOUDS_TEXTURE, |image| Some(cloud_mask(image)))
     }
 
     pub fn underwater_texture(&mut self) -> Result<Image> {
@@ -1354,8 +1466,76 @@ pub struct PackPicture {
     pub own_size: (u32, u32),
 }
 
+/// A picture of a resource pack. One wider or higher than [`MAX_IMAGE_SIZE`] is made smaller while
+/// it is read, so that a huge one costs no more memory than a large one.
 pub fn decode_png(bytes: &[u8]) -> Result<Image> {
-    decode_png_limited(bytes, MAX_IMAGE_SIZE)
+    match png_size(bytes) {
+        Some((width, height)) if width.max(height) > MAX_IMAGE_SIZE => {
+            decode_png_shrunk(bytes, shrink_by(width, height)?)
+        }
+        _ => decode_png_limited(bytes, MAX_IMAGE_SIZE),
+    }
+}
+
+/// By how much a picture too large to keep as it is gets smaller: a power of two, so that a strip
+/// keeps square frames.
+fn shrink_by(width: u32, height: u32) -> Result<u32> {
+    let pixels = u64::from(width) * u64::from(height);
+    if width == 0
+        || height == 0
+        || width > MAX_SOURCE_WIDTH
+        || height > MAX_SOURCE_HEIGHT
+        || pixels > MAX_SOURCE_PIXELS
+    {
+        return Err(Error::UnsupportedImage(format!(
+            "dimensions {width}x{height} out of range"
+        )));
+    }
+    let mut by = 1;
+    while width / by > MAX_IMAGE_SIZE || pixels / u64::from(by * by) > MAX_KEPT_PIXELS {
+        by *= 2;
+    }
+    if width < by || height < by {
+        return Err(Error::UnsupportedImage(format!(
+            "dimensions {width}x{height} out of range"
+        )));
+    }
+    Ok(by)
+}
+
+/// Every `by`th pixel of every `by`th row, read row by row.
+fn decode_png_shrunk(bytes: &[u8], by: u32) -> Result<Image> {
+    let mut decoder = png::Decoder::new(Cursor::new(bytes));
+    decoder.set_transformations(png::Transformations::normalize_to_color8());
+    let mut reader = decoder.read_info()?;
+    let info = reader.info();
+    if info.interlaced {
+        return Err(Error::UnsupportedImage(
+            "interlaced picture too large".to_string(),
+        ));
+    }
+    let (width, height) = (info.width / by, info.height / by);
+    let format = reader.output_color_type();
+    let samples = format.0.samples();
+    let pixels = width as usize * height as usize;
+    let mut buf = Vec::with_capacity(pixels * samples);
+    for y in 0..height * by {
+        let row = reader
+            .next_row()?
+            .ok_or_else(|| Error::UnsupportedImage("picture ends early".to_string()))?;
+        if !y.is_multiple_of(by) {
+            continue;
+        }
+        let kept = row.data().chunks_exact(samples).step_by(by as usize);
+        for pixel in kept.take(width as usize) {
+            buf.extend_from_slice(pixel);
+        }
+    }
+    Ok(Image {
+        width,
+        height,
+        rgba: to_rgba(format, buf, pixels)?,
+    })
 }
 
 /// Like `decode_png`, for pictures up to `max_edge` wide and high.
@@ -1481,7 +1661,6 @@ pub fn decode_png_corner(bytes: &[u8], width: u32, height: u32) -> Result<Image>
     })
 }
 
-const TEXTURE_BUDGET: usize = 256 * 1024 * 1024;
 const DECODE_BATCH_COST: u64 = 128 * 1024 * 1024;
 /// How many of the game's own block textures are held undecoded at once.
 const READ_BATCH: usize = 256;
@@ -1507,12 +1686,18 @@ pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 fn png_decode_cost(bytes: &[u8]) -> u64 {
-    match png_size(bytes) {
-        Some((w, h)) if w <= MAX_IMAGE_SIZE && h <= MAX_IMAGE_SIZE => {
-            u64::from(w) * u64::from(h) * 8
+    let Some((w, h)) = png_size(bytes) else {
+        return 0;
+    };
+    let by = if w.max(h) > MAX_IMAGE_SIZE {
+        match shrink_by(w, h) {
+            Ok(by) => by,
+            Err(_) => return 0,
         }
-        _ => 0,
-    }
+    } else {
+        1
+    };
+    u64::from(w / by) * u64::from(h / by) * 8
 }
 
 /// Decodes the pictures in parallel and hands each to `take` in the order given. Only about
@@ -1544,17 +1729,19 @@ fn decode_batched<K: Send>(
     decode(batch);
 }
 
-/// Decodes the textures and shapes each with `fit`. The second list names the files that cannot
-/// be read, as path and texture name.
+/// Decodes the textures and shapes each with `fit`. When their first frames take more than
+/// `budget`, or their further frames more than the animations may, all of them are made smaller.
+/// The second list names the files that cannot be read, as path and texture name.
 fn decode_textures(
     files: impl Iterator<Item = TextureFile>,
     budget: usize,
     batch_limit: u64,
     fit: impl Fn(Image) -> Image + Sync,
-) -> Result<(Tiles, Vec<(String, String)>)> {
-    let mut tiles = Vec::new();
+) -> Result<(Tiles, Vec<(String, String)>, u32)> {
+    let mut tiles: Tiles = Vec::new();
     let mut broken = Vec::new();
-    let mut used = 0;
+    let mut used = [0, 0];
+    let mut side = MAX_IMAGE_SIZE;
     let mut batch = Vec::new();
     let mut batch_cost: u64 = 0;
     let mut decode = |batch: Vec<(String, String, Vec<u8>)>, broken: &mut Vec<_>| {
@@ -1567,13 +1754,32 @@ fn decode_textures(
                 broken.push((name, stem));
                 continue;
             };
-            used += image.rgba.len();
-            if used > budget {
-                return Err(Error::InvalidResourcePack(
-                    "terrain texture budget exceeded",
-                ));
-            }
+            let image = atlas::cut_to(image, side);
+            let [first, rest] = texture_bytes(&image);
+            used = [used[0] + first, used[1] + rest];
             tiles.push((stem, image));
+            while used[0] > budget || used[1] > animation::MAX_ANIMATIONS_BYTES {
+                if side <= atlas::SMALLEST_CUT {
+                    return Err(Error::InvalidResourcePack(
+                        "terrain texture budget exceeded",
+                    ));
+                }
+                side /= 2;
+                used = [0, 0];
+                for (_, image) in &mut tiles {
+                    let whole = std::mem::replace(
+                        image,
+                        Image {
+                            width: 0,
+                            height: 0,
+                            rgba: Vec::new(),
+                        },
+                    );
+                    *image = atlas::cut_to(whole, side);
+                    let [first, rest] = texture_bytes(image);
+                    used = [used[0] + first, used[1] + rest];
+                }
+            }
         }
         Ok(())
     };
@@ -1591,7 +1797,7 @@ fn decode_textures(
         batch.push((name, stem, bytes));
     }
     decode(batch, &mut broken)?;
-    Ok((tiles, broken))
+    Ok((tiles, broken, side))
 }
 
 #[cfg(test)]
@@ -1607,7 +1813,7 @@ mod tests {
             (&[8, 16, 32][..], 32),
             (&[8, 64], 64),
             (&[100], 128),
-            (&[256, 1024], 128),
+            (&[256, 1024], 256),
             (&[], 32),
         ] {
             assert_eq!(particle_cell(widths.iter().copied()), side, "{widths:?}");
@@ -1849,14 +2055,40 @@ mod tests {
     fn rejects_garbage_and_oversized() {
         assert!(decode_png(b"not a png").is_err());
         let big = encode(
-            4097,
+            MAX_SOURCE_WIDTH + 1,
             1,
             png::ColorType::Grayscale,
             png::BitDepth::Eight,
             None,
-            &vec![0; 4097],
+            &vec![0; MAX_SOURCE_WIDTH as usize + 1],
         );
         assert!(matches!(decode_png(&big), Err(Error::UnsupportedImage(_))));
+        assert!(matches!(
+            decode_png_limited(&big, MAX_IMAGE_SIZE),
+            Err(Error::UnsupportedImage(_))
+        ));
+    }
+
+    #[test]
+    fn a_picture_too_large_to_keep_is_made_smaller_as_it_is_read() {
+        let row: Vec<u8> = (0..8192u32).map(|x| (x / 2 % 251) as u8).collect();
+        let wide = encode(
+            8192,
+            4,
+            png::ColorType::Grayscale,
+            png::BitDepth::Eight,
+            None,
+            &row.repeat(4),
+        );
+        let image = decode_png(&wide).unwrap();
+        assert_eq!((image.width, image.height), (4096, 2));
+        assert_eq!(image.rgba[4 * 300], (300 % 251) as u8);
+        assert_eq!(png_decode_cost(&wide), 4096 * 2 * 8);
+        assert_eq!(shrink_by(16_384, 16_384).unwrap(), 4);
+        assert_eq!(shrink_by(2048, 65_536).unwrap(), 2);
+        assert_eq!(shrink_by(1024, 32_768).unwrap(), 1);
+        assert!(shrink_by(16_384, 32_768).is_err());
+        assert!(shrink_by(8192, 1).is_err());
     }
 
     fn tile(edge: u32) -> Vec<u8> {
@@ -1880,6 +2112,7 @@ mod tests {
         batch_limit: u64,
     ) -> Result<(Tiles, Vec<(String, String)>)> {
         decode_textures(files, budget, batch_limit, |image| image)
+            .map(|(tiles, broken, _)| (tiles, broken))
     }
 
     fn stems(tiles: &[(String, Image)]) -> Vec<&str> {
@@ -1918,6 +2151,15 @@ mod tests {
     }
 
     #[test]
+    fn textures_over_the_budget_are_all_made_smaller() {
+        let each = 32 * 32 * 4;
+        let (tiles, _, side) =
+            decode_textures(files(3, 64), each * 3, u64::MAX, |image| image).unwrap();
+        assert_eq!(side, 32);
+        assert!(tiles.iter().all(|(_, image)| image.width == 32));
+    }
+
+    #[test]
     fn decoding_stops_reading_once_the_budget_is_exceeded() {
         let read = std::cell::Cell::new(0);
         let counted = files(50, 4).inspect(|_| read.set(read.get() + 1));
@@ -1949,12 +2191,12 @@ mod tests {
         assert_eq!(png_decode_cost(&tile(4)), 4 * 4 * 8);
         assert_eq!(png_decode_cost(b"not a png"), 0);
         let big = encode(
-            4097,
+            MAX_SOURCE_WIDTH + 1,
             1,
             png::ColorType::Grayscale,
             png::BitDepth::Eight,
             None,
-            &vec![0; 4097],
+            &vec![0; MAX_SOURCE_WIDTH as usize + 1],
         );
         assert_eq!(png_decode_cost(&big), 0);
     }

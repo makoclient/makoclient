@@ -432,10 +432,19 @@ mod tests {
     #[test]
     fn shader_parses_and_validates() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-        let module = wgpu::naga::front::wgsl::parse_str(include_str!("shader.wgsl")).unwrap();
-        Validator::new(ValidationFlags::all(), Capabilities::all())
-            .validate(&module)
-            .unwrap();
+        for atlas in [include_str!("atlas_paged.wgsl"), include_str!("atlas.wgsl")] {
+            let source = format!("{atlas}{}", include_str!("shader.wgsl"));
+            let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
+            Validator::new(ValidationFlags::all(), Capabilities::all())
+                .validate(&module)
+                .unwrap();
+        }
+        let source = format!(
+            "{}{}",
+            include_str!("atlas.wgsl"),
+            include_str!("shader.wgsl")
+        );
+        let module = wgpu::naga::front::wgsl::parse_str(&source).unwrap();
         let names: Vec<_> = module
             .entry_points
             .iter()

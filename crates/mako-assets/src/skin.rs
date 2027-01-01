@@ -1,4 +1,4 @@
-use crate::{Error, Image, Result, SKIN_SIZE, decode_png};
+use crate::{Error, Image, MAX_IMAGE_SIZE, Result, SKIN_SIZE, decode_png_limited};
 
 pub const LEGACY_SKIN_HEIGHT: u32 = 32;
 pub const CAPE_WIDTH: u32 = 64;
@@ -61,7 +61,7 @@ fn check_layout(image: &Image) -> Result<()> {
 
 pub fn player_skin(bytes: &[u8]) -> Result<Image> {
     check_bytes(bytes)?;
-    convert_skin(decode_png(bytes)?)
+    convert_skin(decode_png_limited(bytes, MAX_IMAGE_SIZE)?)
 }
 
 /// The skin as 1.8.9 shows it: clothes without one see-through pixel are left out like such a hat, each part for
@@ -112,7 +112,7 @@ pub fn convert_skin(image: Image) -> Result<Image> {
 
 pub fn player_cape(bytes: &[u8]) -> Result<Image> {
     check_bytes(bytes)?;
-    let image = decode_png(bytes)?;
+    let image = decode_png_limited(bytes, MAX_IMAGE_SIZE)?;
     check_layout(&image)?;
     if (image.width, image.height) != (CAPE_WIDTH, CAPE_HEIGHT) {
         return Err(Error::UnsupportedImage(format!(

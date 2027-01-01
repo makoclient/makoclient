@@ -3,6 +3,7 @@ pub mod atlas;
 pub mod badge;
 pub mod biome_colors;
 pub mod block_models;
+mod block_texture;
 mod blur;
 mod book_anim;
 pub mod book_model;

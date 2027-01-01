@@ -14,7 +14,6 @@ struct Statics {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<storage, read> statics: Statics;
-@group(0) @binding(2) var atlas: texture_2d<f32>;
 @group(0) @binding(3) var atlas_sampler: sampler;
 @group(0) @binding(4) var<storage, read> origins: array<vec4<i32>>;
 
@@ -329,12 +328,12 @@ fn vs_main(in: VertexInput) -> VertexOutput {
 
 @fragment
 fn fs_opaque(in: OpaqueInput) -> @location(0) vec4<f32> {
-    var rgb = textureSample(atlas, atlas_sampler, in.uv0).rgb;
+    var rgb = atlas_sample(in.uv0).rgb;
     // Derivatives are taken here, in uniform control flow, so the branch can sample with them.
     let dx = dpdx(in.uv1);
     let dy = dpdy(in.uv1);
     if (in.tint & OVERLAID) != 0u {
-        let over = textureSampleGrad(atlas, atlas_sampler, in.uv1, dx, dy);
+        let over = atlas_grad(in.uv1, dx, dy);
         rgb = mix(rgb, over.rgb * tint_rgb(in.tint), over.a);
     }
     return vec4<f32>(apply_fog(rgb * in.shade, in.rel), 1.0);
@@ -345,7 +344,7 @@ fn fs_cutout(in: CutoutInput, @builtin(front_facing) front: bool) -> @location(0
     if !front && (in.tint & ONE_SIDED) != 0u {
         discard;
     }
-    let c = textureSample(atlas, atlas_sampler, in.uv0);
+    let c = atlas_sample(in.uv0);
     if c.a < 0.1 {
         discard;
     }
@@ -354,6 +353,6 @@ fn fs_cutout(in: CutoutInput, @builtin(front_facing) front: bool) -> @location(0
 
 @fragment
 fn fs_translucent(in: TranslucentInput) -> @location(0) vec4<f32> {
-    let c = textureSample(atlas, atlas_sampler, in.uv0);
+    let c = atlas_sample(in.uv0);
     return vec4<f32>(apply_fog(c.rgb * in.shade, in.rel), c.a);
 }

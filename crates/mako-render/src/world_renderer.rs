@@ -12,7 +12,7 @@ use mako_world::blocks::render_tables;
 use wgpu::util::DeviceExt;
 
 use crate::arena::{Dirty, FreeList};
-use crate::atlas::{TileMips, data_mip_chain, mip_chain};
+use crate::atlas::{TileMips, data_mip_chain};
 use crate::cull::{GpuCull, Record};
 use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
@@ -31,6 +31,11 @@ pub const MAX_SECTION_SLOTS: usize = 1 << 18;
 /// The most smaller copies of the block atlas the mipmap setting offers. The texture always holds
 /// them all, so a new setting only takes a new view and the picture need not stay in memory.
 const ATLAS_LEVELS: u8 = 4;
+const SHADER: &str = concat!(include_str!("atlas.wgsl"), include_str!("shader.wgsl"));
+const PAGED_SHADER: &str = concat!(
+    include_str!("atlas_paged.wgsl"),
+    include_str!("shader.wgsl")
+);
 const CUTOUT: usize = 1;
 const TRANSLUCENT: usize = 2;
 /// The pipeline for cutout faces when none of them shows from behind.
@@ -603,6 +608,12 @@ pub struct WorldRenderer {
     /// How many smaller copies a 1.21.11 atlas brought; `None` with an atlas of 1.8.9.
     atlas_copies: Option<u8>,
     atlas_guttered: bool,
+    /// A one-page copy of a paged atlas, the level it starts at and its view.
+    atlas_flat: Option<(wgpu::Texture, u32)>,
+    flat_view: Option<wgpu::TextureView>,
+    /// How many times the atlas was halved to fit the device.
+    atlas_shift: u32,
+    atlas_shrunk: Option<[u32; 2]>,
     ringed_tile: Vec<u8>,
     tile_override: Option<Vec<[f32; 4]>>,
     terrain: TerrainSettings,
@@ -822,10 +833,16 @@ fn shader_tiles(
     settings: &TerrainSettings,
     filter: TextureFilter,
 ) -> [[f32; 4]; MAX_TILES] {
+    let pages = atlas.depth_or_array_layers();
     let Some(copies) = copies else {
+        // The whole part of a height is the page, see `atlas_paged.wgsl`.
+        for [_, v0, _, v1] in &mut tiles {
+            *v0 *= pages as f32;
+            *v1 *= pages as f32;
+        }
         return tiles;
     };
-    let (width, height) = (atlas.width() as f32, atlas.height() as f32);
+    let (width, height) = (atlas.width() as f32, (atlas.height() * pages) as f32);
     for [u0, v0, u1, v1] in &mut tiles {
         *u0 = (*u0 * width - 0.5).round();
         *v0 = (*v0 * height - 0.5).round();
@@ -870,11 +887,16 @@ fn write_tile(
     size: u32,
     rgba: &[u8],
 ) {
+    let page = (texture.height() >> level).max(1);
     queue.write_texture(
         wgpu::TexelCopyTextureInfo {
             texture,
             mip_level: level,
-            origin: wgpu::Origin3d { x, y, z: 0 },
+            origin: wgpu::Origin3d {
+                x,
+                y: y % page,
+                z: y / page,
+            },
             aspect: wgpu::TextureAspect::All,
         },
         rgba,
@@ -936,54 +958,16 @@ fn chain_texture(
 /// The atlas, kept only if it has `_n` or `_s` tiles for a shader pack to read.
 fn companion_source(atlas: &BlockAtlas) -> Option<Box<BlockAtlas>> {
     let has = |name: &String| name.ends_with("_n") || name.ends_with("_s");
-    atlas.tiles.keys().any(has).then(|| Box::new(atlas.clone()))
+    atlas.tiles.keys().any(has).then(|| {
+        Box::new(crate::block_texture::flattened(
+            atlas,
+            mako_assets::MAX_ATLAS_SIZE,
+        ))
+    })
 }
 
-fn atlas_texture(device: &wgpu::Device, queue: &wgpu::Queue, atlas: &BlockAtlas) -> wgpu::Texture {
-    let image = &atlas.image;
-    let chain = match &atlas.mips {
-        Some(mips) => std::iter::once(image)
-            .chain(mips.iter().take(usize::from(ATLAS_LEVELS)))
-            .map(Cow::Borrowed)
-            .collect(),
-        None => mip_chain(image, ATLAS_LEVELS),
-    };
-    let texture = device.create_texture(&wgpu::TextureDescriptor {
-        label: Some("block atlas"),
-        size: wgpu::Extent3d {
-            width: image.width,
-            height: image.height,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: chain.len() as u32,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
-    for (level, img) in chain.iter().enumerate() {
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: level as u32,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &img.rgba,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(img.width * 4),
-                rows_per_image: Some(img.height),
-            },
-            wgpu::Extent3d {
-                width: img.width,
-                height: img.height,
-                depth_or_array_layers: 1,
-            },
-        );
-    }
-    texture
+fn flat_view(flat: Option<&(wgpu::Texture, u32)>) -> Option<wgpu::TextureView> {
+    flat.map(|(texture, _)| texture.create_view(&Default::default()))
 }
 
 fn atlas_view_and_sampler(
@@ -996,6 +980,8 @@ fn atlas_view_and_sampler(
     let view = texture.create_view(&wgpu::TextureViewDescriptor {
         label: Some("block atlas"),
         mip_level_count: Some(mip_level_count),
+        dimension: (texture.depth_or_array_layers() > 1)
+            .then_some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     });
     let filter = if smooth {
@@ -1047,6 +1033,85 @@ fn upload_indirect(
         })
     }));
     queue.write_buffer(buffer, 0, bytes);
+}
+
+fn world_layout(device: &wgpu::Device, paged: bool) -> wgpu::BindGroupLayout {
+    let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::VERTEX,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("world"),
+        entries: &[
+            uniform_entry(0),
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                    view_dimension: if paged {
+                        wgpu::TextureViewDimension::D2Array
+                    } else {
+                        wgpu::TextureViewDimension::D2
+                    },
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 3,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+        ],
+    })
 }
 
 fn world_bind_group(
@@ -1204,10 +1269,38 @@ fn terrain_pipelines(
     })
 }
 
+/// The terrain shader of a version, for an atlas of one page or of several.
+fn terrain_source(v774: bool, paged: bool) -> &'static str {
+    match (v774, paged) {
+        (false, false) => SHADER,
+        (false, true) => PAGED_SHADER,
+        (true, false) => crate::v774::TERRAIN_SHADER,
+        (true, true) => crate::v774::PAGED_TERRAIN_SHADER,
+    }
+}
+
+fn base_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    color_format: wgpu::TextureFormat,
+    paged: bool,
+) -> Deferred<[wgpu::RenderPipeline; 4]> {
+    terrain_pipelines(
+        device,
+        layout,
+        color_format,
+        terrain_source(false, paged).into(),
+        ["vs_main", "fs_opaque", "fs_cutout", "fs_translucent"],
+        None,
+        false,
+    )
+}
+
 fn v774_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     color_format: wgpu::TextureFormat,
+    paged: bool,
 ) -> [Deferred<[wgpu::RenderPipeline; 4]>; 2] {
     [
         [
@@ -1228,7 +1321,7 @@ fn v774_pipelines(
             device,
             layout,
             color_format,
-            crate::v774::TERRAIN_SHADER.into(),
+            terrain_source(true, paged).into(),
             names,
             Some(wgpu::Face::Back),
             true,
@@ -1272,7 +1365,12 @@ impl WorldRenderer {
         );
         let terrain = TerrainSettings::default();
         let atlas_copies = own_copies(atlas);
-        let atlas_texture = atlas_texture(device, queue, atlas);
+        crate::block_texture::allow_pages(device_type);
+        let block = crate::block_texture::upload(device, queue, atlas, ATLAS_LEVELS);
+        let atlas_texture = block.texture;
+        let paged = atlas_texture.depth_or_array_layers() > 1;
+        let atlas_flat = block.flat;
+        let flat_view = flat_view(atlas_flat.as_ref());
         let (atlas_view, sampler) = atlas_view_and_sampler(
             device,
             &atlas_texture,
@@ -1307,78 +1405,7 @@ impl WorldRenderer {
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("world"),
-            entries: &[
-                uniform_entry(0),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 3,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::VERTEX,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Storage { read_only: true },
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                    count: None,
-                },
-            ],
-        });
+        let layout = world_layout(device, paged);
         let frame_buffer = uniforms.buffer().clone();
         let bind_group = world_bind_group(
             device,
@@ -1397,15 +1424,7 @@ impl WorldRenderer {
                 &palette_buffer,
             ],
         );
-        let pipelines = terrain_pipelines(
-            device,
-            &layout,
-            color_format,
-            include_str!("shader.wgsl").into(),
-            ["vs_main", "fs_opaque", "fs_cutout", "fs_translucent"],
-            None,
-            false,
-        );
+        let pipelines = base_pipelines(device, &layout, color_format, paged);
 
         Self {
             device: device.clone(),
@@ -1414,7 +1433,7 @@ impl WorldRenderer {
             pipelines_v774: atlas
                 .mips
                 .is_some()
-                .then(|| v774_pipelines(device, &layout, color_format)),
+                .then(|| v774_pipelines(device, &layout, color_format, paged)),
             translucent_depth: Default::default(),
             glass_depth: Default::default(),
             color_format,
@@ -1429,7 +1448,11 @@ impl WorldRenderer {
             section_ids: instance_ids(device, FIRST_SECTION_SLOTS),
             atlas_tiles: atlas.tiles.clone(),
             atlas_copies,
-            atlas_guttered: atlas.gutter > 0,
+            atlas_guttered: atlas.gutter >> block.shift > 0,
+            atlas_flat,
+            atlas_shift: block.shift,
+            atlas_shrunk: block.shrunk,
+            flat_view,
             ringed_tile: Vec::new(),
             tile_override: None,
             terrain,
@@ -1616,7 +1639,7 @@ impl WorldRenderer {
                     &self.device,
                     &self.layout,
                     self.color_format,
-                    include_str!("shader.wgsl").into(),
+                    terrain_source(false, self.paged()).into(),
                     "vs_main",
                 );
                 make(
@@ -1647,7 +1670,7 @@ impl WorldRenderer {
                     &self.device,
                     &self.layout,
                     self.color_format,
-                    crate::v774::TERRAIN_SHADER.into(),
+                    terrain_source(true, self.paged()).into(),
                     "vs_v774",
                 );
                 let back = Some(wgpu::Face::Back);
@@ -1782,8 +1805,18 @@ impl WorldRenderer {
         self.atlas_copies.is_some()
     }
 
+    /// The atlas as one 2D texture: a smaller copy of it if it has several pages.
     pub fn atlas_view(&self) -> &wgpu::TextureView {
-        &self.atlas_view
+        self.flat_view.as_ref().unwrap_or(&self.atlas_view)
+    }
+
+    /// The finest size of a block texture that did not fit, and the size it was made.
+    pub fn atlas_shrunk(&self) -> Option<[u32; 2]> {
+        self.atlas_shrunk
+    }
+
+    fn paged(&self) -> bool {
+        self.atlas_texture.depth_or_array_layers() > 1
     }
 
     /// The `_n` and the `_s` textures of the atlas, each only if it is `wanted` and there are any.
@@ -1872,17 +1905,33 @@ impl WorldRenderer {
             return;
         };
         let texture = &self.atlas_texture;
+        let flat = self.atlas_flat.as_ref();
+        let shift = self.atlas_shift;
         let queue = &self.queue;
-        let levels = texture.mip_level_count();
+        let levels = texture.mip_level_count() + shift;
         let mips = &mut self.tile_mips;
         let looks = &mut self.looks;
         let mut ringed = self.atlas_guttered.then_some(&mut self.ringed_tile);
-        let mut write = |level: u32, x: u32, y: u32, size: u32, rgba: &[u8]| match &mut ringed {
-            Some(ringed) => {
-                ring(ringed, size as usize, rgba);
-                write_tile(queue, texture, level, x - 1, y - 1, size + 2, ringed);
+        let mut write = |level: u32, x: u32, y: u32, size: u32, rgba: &[u8]| {
+            // Copies the atlas had before it was halved to fit the device.
+            let Some(level) = level.checked_sub(shift) else {
+                return;
+            };
+            if size == 0 {
+                return;
             }
-            None => write_tile(queue, texture, level, x, y, size, rgba),
+            if let Some((flat, from)) = flat
+                && let Some(level) = level.checked_sub(*from)
+            {
+                write_tile(queue, flat, level, x, y, size, rgba);
+            }
+            match &mut ringed {
+                Some(ringed) => {
+                    ring(ringed, size as usize, rgba);
+                    write_tile(queue, texture, level, x - 1, y - 1, size + 2, ringed);
+                }
+                None => write_tile(queue, texture, level, x, y, size, rgba),
+            }
         };
         animator.advance(seconds, all, |update| {
             *looks += 1;
@@ -2181,14 +2230,29 @@ impl WorldRenderer {
     pub(crate) fn set_atlas(&mut self, atlas: &BlockAtlas) {
         self.atlas_tiles.clone_from(&atlas.tiles);
         self.atlas_copies = own_copies(atlas);
-        self.atlas_guttered = atlas.gutter > 0;
         self.companion_source = companion_source(atlas);
-        self.atlas_texture = atlas_texture(&self.device, &self.queue, atlas);
+        let was_paged = self.paged();
+        let block = crate::block_texture::upload(&self.device, &self.queue, atlas, ATLAS_LEVELS);
+        self.atlas_guttered = atlas.gutter >> block.shift > 0;
+        self.atlas_texture = block.texture;
+        self.flat_view = flat_view(block.flat.as_ref());
+        self.atlas_flat = block.flat;
+        self.atlas_shift = block.shift;
+        self.atlas_shrunk = block.shrunk;
+        let paged = self.paged();
+        if paged != was_paged {
+            self.layout = world_layout(&self.device, paged);
+            self.pipelines = base_pipelines(&self.device, &self.layout, self.color_format, paged);
+            self.pipelines_v774 = None;
+            self.translucent_depth = Default::default();
+            self.glass_depth = Default::default();
+        }
         if atlas.mips.is_some() && self.pipelines_v774.is_none() {
             self.pipelines_v774 = Some(v774_pipelines(
                 &self.device,
                 &self.layout,
                 self.color_format,
+                paged,
             ));
         }
         self.view_atlas();
@@ -2421,6 +2485,10 @@ impl WorldRenderer {
             render_distance: _,
             gamma: _,
             atlas_texture: _,
+            atlas_flat: _,
+            atlas_shift: _,
+            atlas_shrunk: _,
+            flat_view: _,
             atlas_view: _,
             tile_mips: _,
             page_vertices: _,
@@ -3488,6 +3556,7 @@ impl WorldRenderer {
 
 #[cfg(test)]
 mod tests {
+    use crate::atlas::mip_chain;
     use glam::Vec3;
     use mako_world::SectionPos;
 

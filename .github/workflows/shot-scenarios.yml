@@ -21,7 +21,7 @@ on:
         required: false
         default: ''
       packs:
-        description: Optional zip under crates/mako-difftest/fixtures, enabled as a resource pack for the whole run
+        description: Optional zip under crates/mako-difftest/fixtures, or blocks:SIZE to draw a block pack of that size, enabled for the whole run
         required: false
         default: ''
 
@@ -42,7 +42,7 @@ jobs:
       - name: System libraries
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*; sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1
+          sudo apt-get install -yq --no-install-recommends libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libssl-dev libudev-dev pkg-config xvfb mesa-vulkan-drivers libvulkan1 time
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release -p mako-client --features mako-client/dev
@@ -138,7 +138,15 @@ jobs:
           done
           name="$(python3 -c "import json,glob,sys;print(json.load(open(glob.glob(sys.argv[1]+'/*.state.json')[0]))['name'])" "$STATE_DIR")"
           if [ -n "$PACKS" ]; then
-            case "$PACKS" in *..*) echo "no .. in the path"; exit 1 ;; crates/mako-difftest/fixtures/*.zip) ;; *) echo "packs must be a zip under crates/mako-difftest/fixtures"; exit 1 ;; esac
+            case "$PACKS" in
+              blocks:16|blocks:64|blocks:256|blocks:1024)
+                size="${PACKS#blocks:}"
+                PACKS="$RUNNER_TEMP/blocks-$size.zip"
+                python3 tools/make-hd-pack.py "$size" "$HOME/.minecraft/versions/1.21.11/1.21.11.jar" "$PACKS" ;;
+              *..*) echo "no .. in the path"; exit 1 ;;
+              crates/mako-difftest/fixtures/*.zip) ;;
+              *) echo "packs must be a zip under crates/mako-difftest/fixtures or blocks:SIZE"; exit 1 ;;
+            esac
             export MAKO_CONFIG_DIR="$RUNNER_TEMP/config"
             mkdir -p "$MAKO_CONFIG_DIR" "$HOME/.minecraft/resourcepacks"
             cp "$PACKS" "$HOME/.minecraft/resourcepacks/"
@@ -152,12 +160,15 @@ jobs:
             port=$((port+1))
             echo "== $sc"
             MAKO_SHOT_SCENARIO="$PWD/crates/mako-difftest/scenarios/$DIR/$sc.json" MAKO_SHOT_DIR="$PWD/out/$sc" MAKO_SHOT_STATE="$STATE_DIR" \
-              timeout 400 xvfb-run -a -s "-screen 0 2560x1440x24" target/release/mako-client --game-version 1.21.11 --host --host-port "$port" --name "$name" > "out/$sc.log" 2>&1 || { echo "exit $?"; failed=1; }
+              timeout 400 /usr/bin/time -f "$sc: peak %M KiB, %e s" -a -o out/cost.txt \
+              xvfb-run -a -s "-screen 0 2560x1440x24" target/release/mako-client --game-version 1.21.11 --host --host-port "$port" --name "$name" > "out/$sc.log" 2>&1 || { echo "exit $?"; failed=1; }
             if [ -z "$(find "out/$sc" -name '*.png' -print -quit 2>/dev/null)" ]; then
               echo "::error::$sc gave no frame"; tail -n 5 "out/$sc.log"; failed=1
             fi
           done
           find out -maxdepth 2 | sort | sed -n 1,50p
+          cat out/cost.txt
+          grep -h -E "block atlas|do not fit|made smaller|panicked" out/*.log || true
           exit "$failed"
       # 1.8.9 scenarios are shown to the client by a fixture server; the whole folder is rendered.
       - name: Render 1.8.9

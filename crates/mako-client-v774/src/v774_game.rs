@@ -2488,6 +2488,7 @@ fn load_pictures(
     let cloud_mask = jar
         .read("assets/minecraft/textures/environment/clouds.png")
         .and_then(|bytes| decode_png(&bytes))
+        .map(mako_assets::cloud_mask)
         .map_err(|error| log::warn!("cannot read the cloud texture: {error}"))
         .ok();
     let celestial = load_celestial(&mut jar)
@@ -3344,6 +3345,12 @@ impl Game {
 
     /// Uploads everything the 1.21.11 world, HUD and screens draw with.
     fn install(&mut self, renderer: &mut Renderer) {
+        if let Some([wanted, kept]) = renderer.atlas_shrunk() {
+            self.advancements.toasts.failure(
+                "Resource pack made smaller".to_owned(),
+                format!("{wanted}x textures are shown at {kept}x"),
+            );
+        }
         renderer.set_v774(true);
         renderer.set_low_latency(self.options.low_latency);
         renderer.set_modern_crumbs(true);

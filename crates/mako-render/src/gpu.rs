@@ -1647,10 +1647,6 @@ impl Renderer {
 
     pub fn set_block_atlas(&mut self, atlas: &BlockAtlas) -> Result<(), RenderError> {
         check_atlas(atlas)?;
-        let limit = self.device.limits().max_texture_dimension_2d;
-        if atlas.image.width > limit || atlas.image.height > limit {
-            return Err(RenderError::InvalidAtlas);
-        }
         self.world.set_atlas(atlas);
         self.lod
             .set_palette(Some(Arc::new(LodPalette::from_atlas(atlas))));
@@ -1667,6 +1663,12 @@ impl Renderer {
             DEPTH_FORMAT,
         );
         Ok(())
+    }
+
+    /// The finest size of a block texture that did not fit the graphics card or its memory, and
+    /// the size it has now.
+    pub fn atlas_shrunk(&self) -> Option<[u32; 2]> {
+        self.world.atlas_shrunk()
     }
 
     pub fn set_gui_region(&self, x: u32, y: u32, image: &Image) -> bool {
