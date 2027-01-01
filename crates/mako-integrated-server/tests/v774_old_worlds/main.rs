@@ -5,8 +5,7 @@
 //! `MAKO_WRITE_OLD_WORLDS=v0.3.0 cargo test -p mako-integrated-server --test v774_old_worlds --
 //! worlds_of_this`.
 //! That puts its worlds into `worlds/v0.3.0-<kind>`. Copy them here and commit them: every folder
-//! in `worlds` is tested. Never change or remove one that is there. Only `v0.2.0-vanilla` may be
-//! written again, as long as generator 3 is behind its switch.
+//! in `worlds` is tested. Never change or remove one that is there.
 //!
 //! **The format changes on purpose?** The old folders stay as they are. A name that is another now
 //! goes into `RENAMED`, a value that old files do not have into `old_file`. What is new gets a place
@@ -388,4 +387,180 @@ fn a_generator_makes_the_land_it_always_made() {
             (25, "0834b91a58dea146")
         ]
     );
+}
+
+/// A copy of the world with another generator in `world.json`, in the folder `world` of `root`.
+fn with_generator(root: &Path, world: &str, format: u32, generator: Option<&str>) -> PathBuf {
+    let dir = root.join("world");
+    copy(&worlds().join(world), &dir);
+    let path = dir.join("world.json");
+    let mut meta = read_json(&path);
+    meta["format"] = json!(format);
+    let meta_map = meta.as_object_mut().unwrap();
+    meta_map.remove("generator");
+    if let Some(number) = generator {
+        meta_map.insert("generator".into(), serde_json::from_str(number).unwrap());
+    }
+    fs::write(path, meta.to_string()).unwrap();
+    dir
+}
+
+/// Everything in the folder but the lock file, which every opening writes.
+fn contents(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let files = files_of(dir).into_iter();
+    let files = files.filter(|file| !file.ends_with("session.lock"));
+    files
+        .map(|file| (file.clone(), fs::read(dir.join(file)).unwrap()))
+        .collect()
+}
+
+#[test]
+fn each_known_generator_makes_its_own_land() {
+    const FLAT: &str = "57616e38f3231bb4";
+    const FIRST: &str = "4c39cd843ecb9f75";
+    const SECOND: &str = "cf9b8fde5a2104ea";
+    const VANILLA: &str = "f1ad4bcd4d9da60f";
+    for (world, format, number, wanted, kept) in [
+        ("v0.2.0-generated", 1, None, FIRST, 1),
+        ("v0.2.0-generated", 1, Some("1"), FIRST, 1),
+        ("v0.2.0-generated", 1, Some("2"), SECOND, 2),
+        ("v0.2.0-generated", 2, Some("2"), SECOND, 2),
+        ("v0.2.0-generated", 1, Some("3"), VANILLA, 3),
+        ("v0.2.0-generated", 3, Some("3"), VANILLA, 3),
+        ("v0.2.0-flat", 1, None, FLAT, 1),
+        ("v0.2.0-flat", 1, Some("1"), FLAT, 1),
+        ("v0.2.0-flat", 1, Some("2"), FLAT, 2),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("saves");
+        let dir = with_generator(&root, world, format, number);
+        let server = open(&root, "world");
+        let seen = look(&server, PLAYER, &[], &[], (&game::blocks(), &game::items()));
+        server.shutdown().unwrap();
+        let land = hash(HASH_START, seen["land"].to_string().as_bytes());
+        let meta = read_json(&dir.join("world.json"));
+        assert_eq!(
+            (
+                format!("{land:016x}").as_str(),
+                &meta["generator"],
+                &meta["format"]
+            ),
+            (wanted, &json!(kept), &json!(format)),
+            "{world} with {number:?}"
+        );
+    }
+}
+
+/// Opened with other land than its own, a world would be saved that way.
+#[test]
+fn an_unknown_generator_is_refused_and_the_world_stays_as_it_is() {
+    const NEWER: &str = "newer Mako";
+    const UNKNOWN: &str = "unknown";
+    const DAMAGED: &str = "damaged";
+    let mut wrong = Vec::new();
+    for (world, format, number, wanted) in [
+        ("v0.2.0-generated", 1, "0", UNKNOWN),
+        ("v0.2.0-generated", 1, "4", NEWER),
+        ("v0.2.0-generated", 2, "4", NEWER),
+        ("v0.2.0-generated", 3, "4", NEWER),
+        ("v0.2.0-generated", 3, "4294967295", NEWER),
+        ("v0.2.0-generated", 1, "4294967296", DAMAGED),
+        ("v0.2.0-generated", 1, "-1", DAMAGED),
+        ("v0.2.0-generated", 1, "2.5", DAMAGED),
+        ("v0.2.0-generated", 1, "\"3\"", DAMAGED),
+        ("v0.2.0-generated", 1, "null", DAMAGED),
+        ("v0.2.0-flat", 1, "0", UNKNOWN),
+        ("v0.2.0-flat", 1, "3", UNKNOWN),
+        ("v0.2.0-flat", 1, "4", NEWER),
+        ("v0.2.0-flat", 3, "4294967295", NEWER),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("saves");
+        let dir = with_generator(&root, world, format, Some(number));
+        let before = contents(&dir);
+        let saves = SavesV774::new(Some(root));
+        let blocks = game::blocks();
+        let listed = saves.list().pop().unwrap().meta;
+        for (what, error) in [
+            ("list", listed.err()),
+            (
+                "open",
+                saves
+                    .open_locked("world", blocks.clone(), game::items())
+                    .err()
+                    .map(|error| error.to_string()),
+            ),
+            (
+                "read",
+                saves.open("world", &blocks).err().map(|e| e.to_string()),
+            ),
+            (
+                "rename",
+                saves.rename("world", "Other").err().map(|e| e.to_string()),
+            ),
+            (
+                "difficulty",
+                saves
+                    .set_difficulty("world", 1)
+                    .err()
+                    .map(|e| e.to_string()),
+            ),
+            (
+                "commands",
+                saves
+                    .set_commands("world", true)
+                    .err()
+                    .map(|e| e.to_string()),
+            ),
+            (
+                "hardcore",
+                saves.set_hardcore("world").err().map(|e| e.to_string()),
+            ),
+        ] {
+            if !error.as_ref().is_some_and(|error| error.contains(wanted)) {
+                wrong.push(format!(
+                    "{world}, format {format}, {number}, {what}: {error:?}"
+                ));
+            }
+        }
+        if contents(&dir) != before {
+            wrong.push(format!("{world}, format {format}, {number}: changed"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_write_protected_world_is_listed_as_any_other() {
+    for (number, newer) in [("2", false), ("4", true)] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("saves");
+        let dir = with_generator(&root, "v0.2.0-generated", 1, Some(number));
+        let before = contents(&dir);
+        let mut paths: Vec<PathBuf> = files_of(&dir).iter().map(|file| dir.join(file)).collect();
+        paths.extend([dir.join("players"), dir.clone(), root.clone()]);
+        let old: Vec<_> = paths
+            .iter()
+            .map(|path| fs::metadata(path).unwrap().permissions())
+            .collect();
+        for (path, old) in paths.iter().zip(&old) {
+            let mut locked = old.clone();
+            locked.set_readonly(true);
+            fs::set_permissions(path, locked).unwrap();
+        }
+        let listed = SavesV774::new(Some(root)).list();
+        for (path, old) in paths.iter().zip(old).rev() {
+            fs::set_permissions(path, old).unwrap();
+        }
+        let [world] = &listed[..] else {
+            panic!("{listed:?}");
+        };
+        assert_eq!(world.folder, "world");
+        match &world.meta {
+            Ok(_) => assert!(!newer, "a newer world is listed as a good one"),
+            Err(error) => assert!(newer && error.contains("newer Mako"), "{error}"),
+        }
+        assert!(contents(&dir) == before);
+        assert!(!dir.join("session.lock").exists());
+    }
 }

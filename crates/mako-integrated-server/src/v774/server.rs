@@ -48,15 +48,14 @@ use super::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use super::mobs::named_sound_payload;
 use super::mobs::{Attacker, MobOutput, Mobs, PlayerRef, World as MobWorld, weapon};
 use super::registries::item_blocks;
-use super::save::{PlayerDataV774, SaveTarget, SavedSlotV774, VANILLA_GENERATOR};
-use super::save::{SavedChunkV774, WorldTypeV774, write_player};
+use super::save::{Land, PlayerDataV774, SaveTarget, SavedSlotV774};
+use super::save::{SavedChunkV774, write_player};
 use super::session::{Output, Phase, PlayerMode, ServerConfig, Session, SleepConditions};
 use super::terrain::TerrainBlocks;
 use super::vitals::fall_reset_states;
 use super::weather::Weather;
 use super::world::{FlatBlocks, ServerWorld};
 use crate::error::ServerError;
-use crate::overworld::GENERATOR_VERSION;
 use crate::save::{PlayerState, SaveError, now_ms};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -264,9 +263,9 @@ impl LocalServer {
         config.item_blocks = item_blocks(&target.items, &target.blocks);
         config.items = target.items.clone();
         config.blocks = target.blocks.clone();
-        let mut world = match target.meta.world_type {
-            WorldTypeV774::Flat => ServerWorld::flat(config.dimension, blocks),
-            WorldTypeV774::Generated if target.meta.generator >= VANILLA_GENERATOR => {
+        let mut world = match target.meta.land().map_err(ServerError::Save)? {
+            Land::Flat => ServerWorld::flat(config.dimension, blocks),
+            Land::Vanilla => {
                 let files = target.vanilla.as_ref().ok_or_else(|| {
                     ServerError::Worldgen("the player's game files were not found".into())
                 })?;
@@ -278,10 +277,10 @@ impl LocalServer {
                 )
                 .map_err(ServerError::Worldgen)?
             }
-            WorldTypeV774::Generated if target.meta.generator >= GENERATOR_VERSION => {
+            Land::Second => {
                 ServerWorld::generated_current(config.dimension, &target.blocks, target.meta.seed)
             }
-            WorldTypeV774::Generated => ServerWorld::generated(
+            Land::First => ServerWorld::generated(
                 config.dimension,
                 TerrainBlocks::from_registry(&target.blocks),
                 target.meta.seed,
@@ -1797,7 +1796,7 @@ fn thread_main(
 
 #[cfg(test)]
 mod tests {
-    use super::super::save::SavesV774;
+    use super::super::save::{SavesV774, WorldTypeV774};
     use super::super::session::bed_tests::sleeper;
     use super::*;
     use crate::save::GameMode;

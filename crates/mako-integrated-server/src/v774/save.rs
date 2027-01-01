@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use mako_protocol::v774::chunk::SECTION_BLOCKS;
 use mako_world_v774::{BlockRegistry, BlockState, ItemRegistry, Section};
 
-use crate::overworld::GENERATOR_VERSION;
 pub use crate::save::SaveLock;
 use crate::save::write_atomic;
 use crate::save::{GameMode, PlayerState, SaveError, clean_name, folder_name, valid_folder};
@@ -24,7 +23,9 @@ pub const FORMAT_VERSION: u32 = 1;
 /// normal one and write it back without the mark; this makes it refuse.
 const HARDCORE_FORMAT: u32 = 2;
 const VANILLA_FORMAT: u32 = 3;
-pub(super) const VANILLA_GENERATOR: u32 = 3;
+/// What new worlds get. 1.8.9 counts its own generators (`overworld::GENERATOR_VERSION`).
+const NEW_GENERATOR: u32 = 2;
+const VANILLA_GENERATOR: u32 = 3;
 const VANILLA_SWITCH: &str = "MAKO_VANILLA_WORLDGEN";
 pub const PLAYER_FORMAT: u32 = 1;
 pub const ENTITY_FORMAT: u32 = 1;
@@ -65,6 +66,15 @@ pub enum WorldTypeV774 {
     #[default]
     Flat,
     Generated,
+}
+
+/// What makes the land of a world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Land {
+    Flat,
+    First,
+    Second,
+    Vanilla,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,7 +144,7 @@ impl WorldMetaV774 {
             world_type,
             time_of_day: 6000,
             difficulty: normal_difficulty(),
-            generator: GENERATOR_VERSION,
+            generator: NEW_GENERATOR,
             weather: Default::default(),
             hardcore: false,
             commands: None,
@@ -154,7 +164,25 @@ impl WorldMetaV774 {
         if clean_name(&self.name).is_err() {
             return Err(SaveError::damaged("world file", "the name is not valid"));
         }
-        Ok(())
+        self.land().map(|_| ())
+    }
+
+    /// Only changed blocks are saved, so a world must never open with other land than its own:
+    /// a number that is not known here is an error.
+    pub(super) fn land(&self) -> Result<Land, SaveError> {
+        match (self.world_type, self.generator) {
+            (WorldTypeV774::Flat, 1 | 2) => Ok(Land::Flat),
+            (WorldTypeV774::Generated, 1) => Ok(Land::First),
+            (WorldTypeV774::Generated, 2) => Ok(Land::Second),
+            (WorldTypeV774::Generated, VANILLA_GENERATOR) => Ok(Land::Vanilla),
+            (_, found @ 0) | (WorldTypeV774::Flat, found @ VANILLA_GENERATOR) => {
+                Err(SaveError::Unknown {
+                    what: "terrain",
+                    found,
+                })
+            }
+            (_, found) => Err(SaveError::NewerTerrain { found }),
+        }
     }
 }
 
@@ -1601,6 +1629,7 @@ mod tests {
         assert_eq!(meta.seed, 42);
         assert_eq!(meta.game_mode, GameMode::Survival);
         assert_eq!(meta.time_of_day, 6000);
+        assert_eq!(meta.generator, 2);
         let (second, _) = saves
             .create("My World", 1, GameMode::Creative, WorldTypeV774::Flat, 2000)
             .expect("second");
@@ -1624,7 +1653,7 @@ mod tests {
             |kind| WorldMetaV774::new("Vanilla", 7, GameMode::Survival, kind, 500).expect("meta");
         let mut flat = new(WorldTypeV774::Flat);
         flat.use_vanilla_generator();
-        assert_eq!(flat.generator, GENERATOR_VERSION);
+        assert_eq!(flat.generator, NEW_GENERATOR);
         assert_eq!(flat.format, FORMAT_VERSION);
         let (folder, _) = saves
             .create(
