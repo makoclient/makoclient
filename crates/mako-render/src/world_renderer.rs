@@ -335,6 +335,8 @@ fn region_reach(region: (i32, i32), eye: Vec3, chunks: Option<u32>) -> Reach {
     }
 }
 
+const BAND_STARTS: [f32; 2] = [48.0, 112.0];
+
 /// Draws from one vertex page, as a part of `WorldRenderer::indirect`.
 struct DrawGroup {
     page: u32,
@@ -524,6 +526,13 @@ impl Visible {
     /// Near to far. Sections equally far keep one order, the same as on the GPU.
     fn order(&self) -> u64 {
         u64::from(self.dist.to_bits()) << 32 | u64::from(self.slot)
+    }
+
+    fn band(&self) -> usize {
+        BAND_STARTS
+            .iter()
+            .filter(|&&start| self.dist >= start * start)
+            .count()
     }
 
     fn mask(&self, kind: usize) -> u8 {
@@ -3217,10 +3226,13 @@ impl WorldRenderer {
     }
 
     fn sort_by_page(&mut self) {
+        let pages = self.pages.len();
+        let bucket = |v: &Visible| v.band() * pages + v.page as usize;
         self.page_counts.clear();
-        self.page_counts.resize(self.pages.len() + 1, 0);
+        self.page_counts
+            .resize((BAND_STARTS.len() + 1) * pages + 1, 0);
         for v in &self.visible {
-            self.page_counts[v.page as usize + 1] += 1;
+            self.page_counts[bucket(v) + 1] += 1;
         }
         for i in 1..self.page_counts.len() {
             self.page_counts[i] += self.page_counts[i - 1];
@@ -3238,7 +3250,7 @@ impl WorldRenderer {
             },
         );
         for v in &self.visible {
-            let at = &mut self.page_counts[v.page as usize];
+            let at = &mut self.page_counts[bucket(v)];
             self.by_page[*at as usize] = *v;
             *at += 1;
         }
@@ -3268,7 +3280,7 @@ impl WorldRenderer {
         }
     }
 
-    /// The opaque and cutout draws, page by page and near to far in each.
+    /// The opaque and cutout draws, band by band, page by page in each band and near to far in each page.
     fn list_draws(&mut self) {
         self.indirect.clear();
         let gap = if self.multi_draw { 0 } else { HIDDEN_GAP };
@@ -4377,7 +4389,7 @@ mod tests {
     }
 
     #[test]
-    fn solid_draws_are_grouped_by_vertex_page() {
+    fn solid_draws_are_grouped_by_distance_band_and_vertex_page() {
         let mut r = renderer();
         r.page_vertices = 8;
         r.multi_draw = true;
@@ -4392,7 +4404,9 @@ mod tests {
         r.prepare(&mut uniforms, &view, Vec3::new(-8.0, 8.0, 8.0));
         assert_eq!(r.stats().visible_sections, 6);
         assert_eq!(r.stats().draw_calls, 6);
-        assert_eq!(r.stats().draw_api_calls, 3);
+        assert_eq!(r.stats().draw_api_calls, 5);
+        let pages: Vec<u32> = r.draw_groups[0].iter().map(|group| group.page).collect();
+        assert_eq!(pages, [0, 1, 0, 1, 2]);
     }
 
     #[test]
