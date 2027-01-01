@@ -39,7 +39,8 @@ use crate::font::{BitmapFont, Format};
 use crate::heads;
 use crate::health_tag;
 use crate::hud_mods::element_rect;
-use crate::scoreboard_ui::{columns, ping_color, ping_icon, ping_text};
+use crate::scoreboard_ui::{columns, draw_badge_coloured, ping_color, ping_icon, ping_text};
+use crate::server_ui::is_own_copy;
 use crate::text::{colored_glyphs, span_lines};
 use crate::tnt_timer;
 use crate::ui_style::{BoardStyle, BossStyle, TabStyle};
@@ -677,6 +678,7 @@ struct TabEntry {
     /// in the world with the cape layer shown (see `flipped`).
     flip_name: bool,
     flipped: bool,
+    badge: Badge,
     name: Vec<FlatSpan>,
     spectator: bool,
     ping: i32,
@@ -692,6 +694,7 @@ struct TabKey {
     board: u64,
     banners: u64,
     heads: u64,
+    badges: (u64, bool),
     faces: bool,
     width: u32,
     scale: u32,
@@ -707,6 +710,9 @@ pub struct TabSource<'a> {
     /// encrypts. One that does not has narrower cells (854 x 480, `tab_list`: 104 pixels of the GUI
     /// against 113).
     pub faces: bool,
+    /// The Mako badge beside a name, and a key that changes whenever an answer of it does.
+    pub badge: &'a dyn Fn(u128) -> Badge,
+    pub badges: (u64, bool),
 }
 
 #[derive(Debug, Default)]
@@ -778,6 +784,7 @@ impl TabList {
             board: world.ui.scoreboard.generation(),
             banners: world.ui.tab_generation,
             heads: source.heads.generation,
+            badges: source.badges,
             faces: source.faces,
             width: w.to_bits(),
             scale: ui.scale().to_bits(),
@@ -836,7 +843,9 @@ impl TabList {
                     span.marks |= MARK_ITALIC;
                 }
             }
-            self.max_name = self.max_name.max(spans_width(ui, &name));
+            let badge = (source.badge)(info.uuid);
+            let room = if badge.is_some() { BADGE_ADVANCE } else { 0.0 };
+            self.max_name = self.max_name.max(spans_width(ui, &name) + room);
             let entry = objective.and_then(|o| o.scores.get(&info.name));
             let score_text = match objective {
                 Some(o) if o.render_type != RENDER_HEARTS => {
@@ -858,6 +867,7 @@ impl TabList {
                 uuid: info.uuid,
                 flip_name: matches!(info.name.as_str(), "Dinnerbone" | "Grumm"),
                 flipped: false,
+                badge,
                 name,
                 spectator,
                 ping: info.latency,
@@ -995,7 +1005,14 @@ impl TabList {
                 }
             }
             let tx = x + self.name_left();
-            draw_spans(ui, (tx, cy), &entry.name, alpha, true);
+            let name_x = if entry.badge.is_some() {
+                let owner = entry.badge == Badge::Owner;
+                draw_badge_coloured(ui, (tx, cy), 1.0, alpha, owner);
+                tx + BADGE_ADVANCE
+            } else {
+                tx
+            };
+            draw_spans(ui, (name_x, cy), &entry.name, alpha, true);
             if let Some(hearts) = self.hearts
                 && !entry.spectator
             {
@@ -1979,6 +1996,7 @@ impl NameTags {
             .players
             .iter()
             .any(|p| p.name == scene.local_name && p.game_mode == GAME_MODE_SPECTATOR);
+        let mut own_shown = false;
         for entity in world.entities.iter() {
             if entity.id == scene.local_id || !entity.passengers.is_empty() {
                 continue;
@@ -2078,6 +2096,13 @@ impl NameTags {
                     continue;
                 }
             }
+            if named
+                && kind == PLAYER
+                && let Some(own) = scene.own
+                && let Some(info) = world.players.get(entity.uuid)
+            {
+                own_shown |= is_own_copy(scene.local_name, &info.name, feet.to_array(), own.feet);
+            }
             // A row is in the camera's plane, half of it to either side of the anchor. Hearts can
             // stack far above it.
             let off_screen = health.is_none()
@@ -2140,7 +2165,7 @@ impl NameTags {
                 style,
             );
         }
-        if let Some(own) = scene.own {
+        if let Some(own) = scene.own.filter(|_| !own_shown) {
             self.fill_own(scene, own, (letters, mesh), (right, up), style);
         }
         if self.tags.len() > shown * 2 + 64 {
@@ -2880,6 +2905,73 @@ mod tests {
     }
 
     #[test]
+    fn a_server_copy_of_the_player_leaves_only_one_name() {
+        use mako_protocol::v774::entities::clientbound::{
+            PlayerInfoEntry, PlayerInfoUpdate, SpawnEntity,
+        };
+        let mut world = World::new(Dimension::OVERWORLD);
+        world
+            .registries
+            .set_names("minecraft:entity_type", &[PLAYER.into()]);
+        world.players.apply_update(&PlayerInfoUpdate {
+            actions: 0x01,
+            entries: vec![PlayerInfoEntry {
+                uuid: 2,
+                name: Some("Me".into()),
+                ..Default::default()
+            }],
+        });
+        world.entities.spawn(&SpawnEntity {
+            entity_id: 7,
+            uuid: 2,
+            kind: 0,
+            position: [0.0, 64.0, 3.0],
+            velocity: Default::default(),
+            pitch: 0,
+            yaw: 0,
+            head_yaw: 0,
+            data: 0,
+        });
+        let mut tags = NameTags::default();
+        let mut letters = WorldLetters::default();
+        let mut fill = |own: Option<[f64; 3]>| {
+            let mut mesh = EntityMesh::default();
+            tags.fill(
+                &TagScene {
+                    world: &world,
+                    motions: &Motions::default(),
+                    camera: &Camera::new(Vec3::new(0.0, 65.0, 0.0), std::f32::consts::PI, 0.0),
+                    fov_y: 70f32.to_radians(),
+                    aspect: 16.0 / 9.0,
+                    local_id: -1,
+                    local_name: "Me",
+                    lang: &lang(),
+                    style: LabelStyle::default(),
+                    scale_attribute: None,
+                    reach: &|_, _| 64.0,
+                    lighting: mako_render::Lighting::FULL,
+                    badge: &|_| Badge::None,
+                    own: own.map(|feet| OwnTag {
+                        uuid: 1,
+                        feet,
+                        height: 1.8,
+                        sneaking: false,
+                        hat_rise: 0.0,
+                    }),
+                    player_health: None,
+                    mob_health: None,
+                },
+                &mut letters,
+                &mut mesh,
+            );
+            mesh.quad_count()
+        };
+        let copy = fill(None);
+        assert_eq!(fill(Some([0.0, 64.0, 3.0])), copy);
+        assert!(fill(Some([0.0, 64.0, 40.0])) > copy);
+    }
+
+    #[test]
     fn heights_follow_pose_and_armor_stand_flags() {
         let mut entity = Entity {
             id: 1,
@@ -3001,6 +3093,8 @@ mod tests {
             lang: &lang(),
             heads: &heads,
             faces: true,
+            badge: &|_| Badge::None,
+            badges: (0, true),
         };
         let style = crate::ui_style::UiStyle::default().tab;
         tab.sync(&mut ui, &source, style, &mut |_, _| requested += 1);
@@ -3025,6 +3119,36 @@ mod tests {
         assert_eq!(tab.key, key);
         tab.draw(&mut ui, style);
         assert!(TabList::shows(&world, true));
+    }
+
+    #[test]
+    fn mako_players_get_a_badge_and_a_wider_name_column() {
+        let world = world();
+        let heads = TabHeads::default();
+        let mut tab = TabList::default();
+        let mut ui = Ui::new();
+        ui.begin(854, 480, 2.0);
+        let lang = lang();
+        let plain = TabSource {
+            world: &world,
+            lang: &lang,
+            heads: &heads,
+            faces: true,
+            badge: &|_| Badge::None,
+            badges: (0, true),
+        };
+        let style = crate::ui_style::UiStyle::default().tab;
+        tab.sync(&mut ui, &plain, style, &mut |_, _| {});
+        let width = tab.max_name;
+        let badged = TabSource {
+            badge: &|_| Badge::Mako,
+            badges: (1, true),
+            ..plain
+        };
+        tab.sync(&mut ui, &badged, style, &mut |_, _| {});
+        assert!(tab.entries.iter().all(|entry| entry.badge == Badge::Mako));
+        assert!((tab.max_name - width - BADGE_ADVANCE).abs() < 1e-3);
+        tab.draw(&mut ui, style);
     }
 
     /// `1.21.11-shots-fonts`, frames `chat_styles` and `window_shadow`: a container's title has no

@@ -17,6 +17,7 @@ use crate::daylight::FogUniform;
 use crate::deferred::Deferred;
 use crate::frame_arena::{ArenaSlice, FrameArena};
 use crate::frame_uniforms::{FrameUniforms, Slot, VIEW_UNIFORM_SIZE, slot_binding};
+use crate::gpu_timing::{GpuTimer, Section};
 use crate::player_model::entity_shade;
 use crate::quad_indices::{ENTITY_QUAD_WINDING, QuadIndices};
 use crate::queue_gate::GatedQueue;
@@ -1768,7 +1769,12 @@ impl EntitiesV774 {
         !self.hand.is_empty()
     }
 
-    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub fn draw(&self, pass: &mut wgpu::RenderPass<'_>, timer: Option<&GpuTimer>) {
+        let mark = |pass: &mut wgpu::RenderPass<'_>, section| {
+            if let Some(timer) = timer {
+                timer.mark(pass, section);
+            }
+        };
         if self.world.is_empty()
             && self.still.is_empty()
             && self.see_through.quads == 0
@@ -1795,17 +1801,20 @@ impl EntitiesV774 {
             pass.set_pipeline(&self.pipelines.opaque);
             self.hd.draw(pass);
         }
+        mark(pass, Section::EntityPictures);
         self.begin(pass, &self.bind_groups().world);
         self.world.draw(pass, &self.pipelines);
         if !self.still.is_empty() {
             pass.set_pipeline(&self.pipelines.opaque);
             self.still.draw(pass);
         }
+        mark(pass, Section::Entities);
         if self.see_through.quads > 0 {
             pass.set_pipeline(&self.pipelines.see_through);
             self.see_through.draw(pass);
         }
         self.worn.draw(pass, &self.pipelines);
+        mark(pass, Section::EntityWorn);
         if self.translucent.quads > 0 {
             pass.set_pipeline(&self.pipelines.translucent);
             self.translucent.draw(pass);
@@ -1823,6 +1832,7 @@ impl EntitiesV774 {
             pass.set_pipeline(&self.pipelines.opaque);
             self.layers.draw(pass);
         }
+        mark(pass, Section::EntityEffects);
     }
 
     /// Lays the hull masks into the depth buffer. After everything opaque and before the

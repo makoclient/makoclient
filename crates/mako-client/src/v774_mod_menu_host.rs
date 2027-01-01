@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use mako_client_cosmetics::cosmetics::CapeChoice;
 use mako_render::Ui;
 
 use crate::app;
@@ -10,7 +11,7 @@ use crate::game_options::GameOptions;
 use crate::hud_mods::{DollSpot, HudFrame};
 use mako_inventory::text_edit::Clipboard;
 
-use crate::mod_menu::{ClipboardRequest, Handled, Held, ModMenu, Page, Viewport};
+use crate::mod_menu::{ClipboardRequest, Handled, Held, ModMenu, Page, StoreView, Viewport};
 use crate::mods::Mods;
 use crate::v774_mod_menu::{
     HatPicture, LockerStand, MenuInput, MenuReply, MenuScreen, ModMenuHost,
@@ -135,24 +136,35 @@ impl ModMenuHost for Host {
     }
 
     fn locker(&self) -> Option<LockerStand> {
-        let preview = self.menu.locker_preview()?;
-        let (feet, height, yaw) = preview.placement();
-        let pictures = self.menu.floating_hats().iter().map(|hat| {
-            let (centre, height, yaw) = hat.placement();
-            HatPicture {
-                centre,
-                height,
-                yaw,
-                item: hat.item().into(),
-            }
-        });
+        let pictures: Vec<_> = self
+            .menu
+            .floating_hats()
+            .iter()
+            .map(|hat| {
+                let (centre, height, yaw) = hat.placement();
+                HatPicture {
+                    centre,
+                    height,
+                    yaw,
+                    item: hat.item().into(),
+                }
+            })
+            .collect();
+        let preview = self.menu.locker_preview();
+        if preview.is_none() && pictures.is_empty() {
+            return None;
+        }
+        let (feet, height, yaw) = preview
+            .as_ref()
+            .map_or_else(Default::default, |preview| preview.placement());
         Some(LockerStand {
+            player: preview.is_some(),
             feet,
             height,
             yaw,
-            cape: preview.cape(),
+            cape: preview.map_or(CapeChoice::NONE, |preview| preview.cape()),
             hat: self.menu.preview_hat().map(Arc::from),
-            pictures: pictures.collect(),
+            pictures,
         })
     }
 
@@ -165,6 +177,12 @@ impl ModMenuHost for Host {
         match page {
             "editor" => {}
             "mods" => self.menu.show(Page::Mods),
+            "locker" => self.menu.show(Page::Locker),
+            "store" => self.menu.show(Page::Store),
+            "store_explore" => {
+                self.menu.show(Page::Store);
+                self.menu.open_store_view(StoreView::Explore);
+            }
             "settings" => self.menu.show(Page::Settings),
             "settings_hud" => {
                 self.menu.show(Page::Settings);

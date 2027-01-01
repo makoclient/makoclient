@@ -1706,7 +1706,6 @@ mod tests {
             .and_then(|v| v.parse().ok())
             .unwrap_or(32);
         let backends = mako_render::backend_candidates()[0];
-        mako_render::request_gpu_timing(true);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
             backends,
             flags: mako_render::instance_flags(),

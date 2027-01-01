@@ -1,12 +1,12 @@
 # Wallpapers
 
-Each wallpaper is an opaque WebP (Graphite and Sakura are 3840 × 2160, Autumn and Winter are 1672 × 941). Open a name below for the full-size image.
+Each wallpaper is an opaque 3840 × 2160 WebP in pixel art. Open a name below for the full-size image.
 
 | Wallpaper | Theme | Scene |
 | --- | --- | --- |
-| [Graphite](graphite.webp) | Default (dark) | Slate peaks and a still alpine tarn |
-| [Sakura](sakura.webp) | Sakura | Spring blossoms beside a blue-green lake |
-| [Autumn](autumn.webp) | Autumn | Maple leaves and ferns above a river valley at sunset |
-| [Winter](winter.webp) | Winter | Snowy peaks at sunrise over a frozen lake |
+| [Graphite](graphite.webp) | Mako (default) | A mountain lake and a waterfall under a full moon |
+| [Sakura](sakura.webp) | Sakura | Cherry blossoms over a blue lake and a snowy mountain |
+| [Autumn](autumn.webp) | Autumn | Sunset over a red forest, a river and a small cabin |
+| [Winter](winter.webp) | Winter | Sunrise over a frozen lake with a small cabin in the snow |
 
-Graphite and Sakura were made by the founder for Mako Client. Autumn and Winter were provided by the founder on 2026-12-02.
+All four are our own art, drawn by [draw.py](../../../brand/pixel-themes/draw.py). Each has a [matching cape](../../../brand/pixel-themes/README.md).

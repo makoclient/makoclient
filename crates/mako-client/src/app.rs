@@ -132,7 +132,7 @@ use crate::screen_effects::{
 use crate::screenshot;
 use crate::screenshot_actions::{self, ScreenshotActions};
 use crate::screenshot_panel::{Outcome, ScreenshotPanel};
-use crate::server_ui::{invisible_to_viewer, name_tag_visible};
+use crate::server_ui::{invisible_to_viewer, is_own_copy, name_tag_visible};
 use crate::settings::Settings;
 use crate::sign_editor::SignEdit;
 use crate::sim::{Mount, Phase, Sim, TICK_SECONDS, camera_pitch, camera_yaw};
@@ -657,19 +657,28 @@ pub(crate) fn mount_of(entities: &mako_world::Entities, id: i32) -> Option<Mount
     })
 }
 
+/// Seats the player on `vehicle` for the coming ticks.
+fn board(
+    sim: &mut Sim,
+    projectiles: &mut Projectiles,
+    entities: &mako_world::Entities,
+    vehicle: Option<i32>,
+) {
+    sim.ride = vehicle.and_then(|id| mount_of(entities, id));
+    sim.ride_anchor = vehicle.and_then(|id| projectiles.ridden_position(id));
+    projectiles.ride(vehicle);
+}
+
 /// Where a rider stands after leaving `vehicle`: its centre, on top of its box.
 ///
-/// A dropped item is the exception: the real client leaves its rider at the seat, where the
-/// client-side flight of the item put him (AstralMC's join check measures that spot).
+/// Dropped items and projectiles are the exception: the real client leaves its rider at the seat,
+/// where the client-side flight of the vehicle put him (AstralMC's join check measures that spot
+/// on an item, `1.8.9-ride-projectile/pearl_ride_detach` on a pearl).
 fn vehicle_top(entities: &mako_world::Entities, vehicle: i32) -> Option<[f64; 3]> {
     let entity = entities.get(vehicle)?;
-    if matches!(
-        entity.kind,
-        mako_world::EntityKind::Object {
-            kind: OBJECT_DROPPED_ITEM,
-            ..
-        }
-    ) {
+    if let mako_world::EntityKind::Object { kind, .. } = entity.kind
+        && (kind == OBJECT_DROPPED_ITEM || mako_physics::ProjectileKind::of_object(kind).is_some())
+    {
         return None;
     }
     let (x, y, z) = entity.smoothed_position();
@@ -1859,9 +1868,6 @@ impl App {
         let measured = frame_stats.is_some() || measured_run(&options);
         let first_start = first_start.filter(|_| !measured && !crate::safe_mode::active());
         let perf_env = crate::perfrec::env_enabled();
-        mako_render::request_gpu_timing(
-            frame_stats.is_some() || game_options.perf_record || perf_env,
-        );
         crate::model_cosmetics::set_hats_replace_helmets(game_options.hat_replaces_helmet);
         let (assets, hd_capes) = {
             let names = game_options.resource_packs.clone();
@@ -4523,15 +4529,15 @@ impl App {
         let adventure_mode = self.gamemode == 2;
         let block_ticks = &mut self.block_ticks;
         let local = self.sandbox.is_some();
-        let projectiles = &self.projectiles;
         let held = self.attack_held && !camera_captured;
         let vehicle = self.vehicle;
-        self.sim.ride = self
-            .vehicle
-            .and_then(|id| mount_of(&self.world.entities, id));
-        self.sim.ride_anchor = self
-            .vehicle
-            .and_then(|id| self.projectiles.dropped_position(id));
+        board(
+            &mut self.sim,
+            &mut self.projectiles,
+            &self.world.entities,
+            vehicle,
+        );
+        let projectiles = &mut self.projectiles;
         self.world
             .entities
             .set_driven(self.sim.ride.filter(|m| m.boat).map(|m| m.vehicle));
@@ -4969,6 +4975,12 @@ impl App {
                     }
                     Ok(())
                 }
+                Phase::Vehicle(anchor, world) => {
+                    if let Some(at) = projectiles.tick_ridden(world) {
+                        *anchor = Some(at);
+                    }
+                    Ok(())
+                }
                 Phase::After(output, player, world) => {
                     if player.sprinting && player.on_ground {
                         let below = world.block(
@@ -4998,6 +5010,7 @@ impl App {
                     }
                 }
             })?;
+        self.projectiles.set_ridden_partial(self.sim.alpha() as f32);
         if let Some(ticks) = &mut self.block_ticks {
             let dirty = &mut ticks.output().dirty;
             self.mesh_queue.push(dirty);
@@ -7113,9 +7126,6 @@ impl App {
         }
         self.apply_mod_menu_options();
         self.follow_mod_menu_search();
-        if outcome.save_settings {
-            self.save_settings();
-        }
         if outcome.closed && self.in_game && self.game_focused() {
             self.set_grab(true);
         }
@@ -8929,6 +8939,25 @@ impl App {
             .map_or(0.0, |hat| hat.rise())
     }
 
+    fn own_name_already_shown(&self) -> bool {
+        let board = &self.world.scoreboard;
+        let local = self.hud.server_ui.local_name();
+        let feet = self.own_feet().to_array();
+        self.world.entities.iter().any(|(&id, entity)| {
+            let EntityKind::Player { uuid } = entity.kind else {
+                return false;
+            };
+            let Some(info) = self.world.players.get(uuid) else {
+                return false;
+            };
+            let (x, y, z) = entity.pos.to_blocks();
+            let hidden = invisible_to_viewer(board, local, &info.name, entity.is_invisible());
+            Some(id) != self.camera_entity
+                && is_own_copy(local, &info.name, [x, y, z], feet)
+                && name_tag_visible(board, local, &info.name, hidden)
+        })
+    }
+
     fn push_own_name_tag(&self, mesh: &mut EntityMesh, axes: (Vec3, Vec3)) {
         if !self.shows_own_name_tag()
             || self.hud.hidden
@@ -8937,6 +8966,9 @@ impl App {
             || self.sleeping.is_some()
             || !self.sim.is_active()
         {
+            return;
+        }
+        if self.own_name_already_shown() {
             return;
         }
         let ui = &self.hud.server_ui;
@@ -10132,6 +10164,7 @@ impl App {
             options.fullscreen_mode,
             options.fps_limit(),
         );
+        let meshes = game.take_meshes();
         let Some(renderer) = game.renderer_mut() else {
             return;
         };
@@ -10149,14 +10182,15 @@ impl App {
             fps_limit: fps_limit.unwrap_or(0),
             entities: view.entities,
             players: 0,
-            chunks_loaded: 0,
-            mesh_pending: 0,
+            chunks_loaded: view.chunks_loaded,
+            mesh_pending: view.mesh_pending,
             post: renderer.post_parts(),
         };
         renderer.drain_gpu_frames(|frame| perf.gpu(frame));
         perf.set_gpu_frame(renderer.gpu_frame());
-        if perf.end(Instant::now(), context, 0, None) {
-            perf.set_slow(0, renderer.world().stats().draw_calls);
+        let draw_calls = renderer.world().stats().draw_calls;
+        if perf.end(Instant::now(), context, meshes, Some(game.packets_mut())) {
+            perf.set_slow(game.player_count(), draw_calls);
         }
     }
 
@@ -10200,7 +10234,6 @@ impl App {
                 renderer.adapter_info(),
                 renderer.present_mode(),
                 renderer.gpu_timing_mode(),
-                mako_render::gpu_timing_requested(),
             );
             self.perf = crate::perfrec::dir()
                 .and_then(|dir| crate::perfrec::Recorder::start(dir, now, gpu));
@@ -11460,7 +11493,10 @@ impl App {
                 post: gfx.renderer.post_parts(),
             };
             let meshes = u32::try_from(self.chunk_updates).unwrap_or(u32::MAX);
-            let packets = self.net.as_mut().map(|net| net.packets_mut());
+            let packets = self
+                .net
+                .as_mut()
+                .map(|net| net.packets_mut() as &mut dyn crate::framestats::CountedPackets);
             if let Some(p) = &mut self.perf {
                 p.stage(10, t_phase.elapsed());
                 gfx.renderer.drain_gpu_frames(|frame| p.gpu(frame));
@@ -11564,6 +11600,9 @@ impl ApplicationHandler for App {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(perf) = &mut self.perf {
+            perf.window_event(&event);
+        }
         if self.hosted.is_some() {
             self.window_activity.event(&event);
             if let WindowEvent::CursorMoved { position, .. } = event {
@@ -12610,6 +12649,102 @@ mod tests {
         entities.spawn(9, mako_world::Entity::new(item, pos, 0, 0));
         assert_eq!(vehicle_top(&entities, 9), None);
         assert_eq!(vehicle_top(&entities, 8), None);
+    }
+
+    const RIDE_TRACES: [&str; 4] = [
+        include_str!("../../mako-difftest/traces/1.8.9-ride-projectile/pearl_ride.json"),
+        include_str!("../../mako-difftest/traces/1.8.9-ride-projectile/pearl_ride_moved.json"),
+        include_str!("../../mako-difftest/traces/1.8.9-ride-projectile/pearl_ride_detach.json"),
+        include_str!("../../mako-difftest/traces/1.8.9-ride-projectile/arrow_ride.json"),
+    ];
+
+    /// Rides on a thrown pearl and an arrow tick for tick as the real 1.8.9 client made them,
+    /// from the packets it was given: flight alone, a server move, a dismount and the removal.
+    #[test]
+    fn riders_of_projectiles_are_where_the_189_client_puts_them() {
+        for text in RIDE_TRACES {
+            replay_ride(&serde_json::from_str(text).unwrap());
+        }
+    }
+
+    fn replay_ride(trace: &serde_json::Value) {
+        use mako_physics::Input;
+        use mako_protocol::play::clientbound::SpawnObject;
+        let name = trace["scenario"].as_str().unwrap();
+        let ticks = trace["ticks"].as_array().unwrap();
+        let player = i32::try_from(ticks[0]["entity_id"].as_i64().unwrap()).unwrap();
+        let (mut net, mut server) = crate::net::tests::Server::connect(player);
+        let mut world = mako_world::World::new();
+        for x in -1..=0 {
+            for z in -1..=3 {
+                world.insert_column(mako_world::ColumnPos { x, z }, mako_world::Column::empty());
+            }
+        }
+        for x in -8..=8 {
+            for z in -8..=60 {
+                world.set_block(x, 3, z, mako_world::BlockState::new(1, 0));
+            }
+        }
+        let mut sim = Sim::new();
+        sim.spawn(0.5, 4.0, 0.5, 0.0, 0.0);
+        let mut projectiles = Projectiles::default();
+        let mut vehicle = None;
+        let mut ridden = 0;
+        for (number, state) in ticks.iter().skip(1).enumerate() {
+            for received in state["received"].as_array().into_iter().flatten() {
+                let mut packet = vec![u8::try_from(received["id"].as_u64().unwrap()).unwrap()];
+                packet.extend(hex(received["wire"].as_str().unwrap()));
+                server.send_raw(&packet);
+            }
+            let marker = 1_000_000 + i32::try_from(number).unwrap();
+            server.send(&SpawnObject {
+                entity_id: marker,
+                kind: 78,
+                pos: mako_world::FixedPos { x: 0, y: 0, z: 0 },
+                pitch: 0,
+                yaw: 0,
+                data: 0,
+                velocity: None,
+            });
+            let start = std::time::Instant::now();
+            let mut attached = None;
+            while world.entities.get(marker).is_none() {
+                assert!(
+                    start.elapsed() < Duration::from_secs(5),
+                    "{name}: no packets"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+                attached = net.poll(&mut world).unwrap().vehicle.or(attached);
+            }
+            projectiles.sync(&world.entities);
+            if let Some(attached) = attached {
+                vehicle = change_vehicle(&world.entities, vehicle, attached, &mut sim.player);
+            }
+            vehicle = vehicle.filter(|id| world.entities.get(*id).is_some());
+            board(&mut sim, &mut projectiles, &world.entities, vehicle);
+            ridden += usize::from(sim.ride.is_some());
+            sim.advance(
+                &mut world,
+                TICK_SECONDS as f32,
+                &Input::default(),
+                |phase| {
+                    if let crate::sim::Phase::Vehicle(anchor, world) = phase
+                        && let Some(at) = projectiles.tick_ridden(world)
+                    {
+                        *anchor = Some(at);
+                    }
+                    Ok(())
+                },
+            )
+            .unwrap();
+            projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+            let ours = [sim.player.x, sim.player.y, sim.player.z];
+            let java = ["x", "y", "z"].map(|key| {
+                f64::from_bits(u64::from_str_radix(state[key].as_str().unwrap(), 16).unwrap())
+            });
+            assert_eq!(ours, java, "{name} tick {}", state["tick"]);
+        }
+        assert!(ridden > 10, "{name}: rode for {ridden} ticks");
     }
 
     /// The server packets of AstralMC's join check at 2965 ms to 4103 ms of the recording
@@ -15337,6 +15472,37 @@ mod tests {
             br#"{"v":1,"type":"disable","mods":["cosmetics"]}"#,
         );
         assert!(!own_tag_drawn(&mut app));
+    }
+
+    #[test]
+    fn a_server_copy_of_the_player_leaves_only_one_name() {
+        let mut app = own_tag_app();
+        app.perspective = Perspective::Back;
+        app.world
+            .players
+            .apply(PlayerListUpdate::Add(vec![PlayerInfo {
+                uuid: 9,
+                name: app.player_name.clone(),
+                properties: Vec::new(),
+                gamemode: 0,
+                ping: 0,
+                display_name: None,
+                textures: None,
+            }]));
+        let own = &app.sim.player;
+        let (x, y, z) = (own.x, own.y, own.z);
+        let at = |east: f64| mako_world::FixedPos {
+            x: ((x + east) * 32.0) as i32,
+            y: (y * 32.0) as i32,
+            z: (z * 32.0) as i32,
+        };
+        let copy = |east| Entity::new(EntityKind::Player { uuid: 9 }, at(east), 0, 0);
+        app.world.entities.spawn(7, copy(40.0));
+        assert!(own_tag_drawn(&mut app));
+        app.world.entities.spawn(7, copy(0.0));
+        assert!(!own_tag_drawn(&mut app));
+        app.world.entities.set_flags(7, 0x20);
+        assert!(own_tag_drawn(&mut app));
     }
 
     #[test]

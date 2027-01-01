@@ -1,0 +1,20 @@
+{
+  "item": "sakura_lake",
+  "label": "Sakura Lake",
+  "hint": "Cherry blossoms over a blue lake",
+  "locked": "Buy it in the Store",
+  "about": "Cherry blossoms fall on a blue lake below a snowy mountain. Matches the Sakura theme.",
+  "order": 110,
+  "category": "cape",
+  "tags": [
+    "hd",
+    "pixel_art",
+    "nature",
+    "spring"
+  ],
+  "added": "2026-12-30",
+  "creator": null,
+  "collection": null,
+  "source": "coins",
+  "price_coins": 800
+}

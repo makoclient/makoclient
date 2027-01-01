@@ -1,3 +1,4 @@
+import { TitleDrag } from "../title_drag.slint";
 import { Theme, ThemeParts, UiSound } from "../theme.slint";
 import { StudioPart, PickZone } from "../pick.slint";
 import { Pressable, FocusTrap } from "../pressable.slint";
@@ -288,6 +289,8 @@ export component ImportDialog inherits Rectangle {
             }
         }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

@@ -186,10 +186,20 @@ pub fn run(args: &crate::ScreenshotArgs) -> Result<()> {
     if let Some(path) = background {
         crate::pages::show_picture(&app, path)?;
     }
-    // The developer theme override also shows its pictures here, to check a theme's art and figures.
+    // The developer theme override also shows its colours and pictures here, to check a theme's art and figures.
     if let Some(loaded) = std::env::var_os("MAKO_LAUNCHER_THEME").and_then(|path| {
         crate::theme_art::load(path.as_ref(), &crate::theme_art::PictureCache::default())
     }) {
+        loaded.look.apply(&app);
+        crate::theme_art::apply(&app, loaded);
+    }
+    // `MAKO_CONFIG_DIR`: what "Match game theme" shows for the game settings there.
+    if let Some(game) =
+        std::env::var_os("MAKO_CONFIG_DIR").and_then(|dir| mako_mods::GameTheme::read(dir.as_ref()))
+    {
+        let cache = crate::theme_art::PictureCache::default();
+        let loaded = crate::appearance::compose(None, None, Some(game), &cache);
+        loaded.look.apply(&app);
         crate::theme_art::apply(&app, loaded);
     }
     window.dispatch_event(WindowEvent::ScaleFactorChanged {

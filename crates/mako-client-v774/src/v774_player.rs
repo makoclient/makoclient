@@ -16,12 +16,12 @@ use mako_physics_v774::{
     ClickChanges, CollisionWorld, Dropped, EntityHit, EntityUse, EntityUseState, Glide, HeldAfter,
     Input, InteractionPacket, Interactor, ItemCooldowns, ItemUser, JumpCharge, LooseState,
     MAIN_HAND, MountKind, MountStats, MovePacket, OFF_HAND, PLAYER_RIDING_OFFSET, PickTarget,
-    Player, Pose, Posture, Pusher, Rear, RiderKeys, SpinTarget, Spot, UseAction, UseContext,
-    Viewer, WithBorder, WithEntityBoxes, WorldCollider, attack_knocks_back, attribute_value,
-    boat_seat, clamp_to_boat, classify_block, click, click_changes, entity_hit_point, floats,
-    held_item_key, mob_seat, movement_flags, passenger_attachment, pick_entity, pick_in_reach,
-    raycast_pick_block_in, raycast_still_water, rider_keys, seat_offset, turn_with_boat, vehicle,
-    view_vector, wire_is_alone, wire_state,
+    Player, Pose, Posture, Projectile, ProjectileKind, Pusher, Rear, RiderKeys, ServerState,
+    SpinTarget, Spot, UseAction, UseContext, Viewer, WithBorder, WithEntityBoxes, WorldCollider,
+    attack_knocks_back, attribute_value, boat_seat, clamp_to_boat, classify_block, click,
+    click_changes, entity_hit_point, floats, held_item_key, mob_seat, movement_flags,
+    passenger_attachment, pick_entity, pick_in_reach, raycast_pick_block_in, raycast_still_water,
+    rider_keys, seat_offset, turn_with_boat, vehicle, view_vector, wire_is_alone, wire_state,
 };
 use mako_protocol::v774::PlaySender;
 use mako_protocol::v774::entities::clientbound::{
@@ -66,6 +66,7 @@ use crate::v774_bob::{BobTick, ViewBob};
 use crate::v774_border;
 use crate::v774_command_block::{CommandBlockState, CommandTarget};
 use crate::v774_effects::{EffectMarks, METADATA_EFFECT_PARTICLES, METADATA_EFFECTS_AMBIENT};
+use crate::v774_game::entities::projectiles::server_state;
 use crate::v774_hand::SWING_TICKS;
 use crate::v774_hand_motion::{HandFrame, HandMotion, HandTick};
 use crate::v774_item_attack::{self, HeldAttack};
@@ -1045,6 +1046,9 @@ struct PassiveRide {
     walk: Option<Walk>,
     /// A dropped item under the player falls on its own (`ride_item`).
     dropped: Option<Dropped>,
+    /// A thrown item, arrow or trident under the player flies on its own between the server's
+    /// updates.
+    flight: Option<Projectile>,
 }
 
 impl PassiveRide {
@@ -1078,6 +1082,9 @@ impl PassiveRide {
                 .then(|| mount.shown.map_or_else(Walk::default, |shown| shown.walk)),
             dropped: (mount.name == DROPPED_ITEM)
                 .then(|| Dropped::aged(mount.id, mount.age, mount.loose())),
+            flight: mount
+                .flight
+                .map(|(kind, server)| Projectile::new(kind, server, mount.yaw, mount.pitch)),
         }
     }
 
@@ -1087,6 +1094,9 @@ impl PassiveRide {
         // The item is there at once and falls on from there (`ride_item_moved`).
         if let Some(item) = &mut self.dropped {
             item.sync(mount.loose());
+        }
+        if let (Some(flight), Some((_, server))) = (&mut self.flight, mount.flight) {
+            flight.sync(server);
         }
         if seen != self.seen {
             self.seen = seen;
@@ -1114,6 +1124,9 @@ impl PassiveRide {
         if let Some(item) = &mut self.dropped {
             item.tick(world, &mut Vec::new());
             self.at = item.position();
+        } else if let Some(flight) = &mut self.flight {
+            flight.tick(world, None, &mut Vec::new());
+            self.at = flight.position();
         } else {
             self.glide
                 .step(&mut self.at, &mut self.yaw, &mut 0.0, |_| true);
@@ -1280,6 +1293,8 @@ struct Mount<'a> {
     /// The player's place in the passenger list and its length.
     index: usize,
     count: usize,
+    /// Set on a projectile, which the client flies itself.
+    flight: Option<(ProjectileKind, ServerState)>,
 }
 
 impl Mount<'_> {
@@ -1456,6 +1471,7 @@ impl LocalPlayer {
                 .position(|id| *id == self.entity_id)
                 .unwrap_or(0),
             count: entity.passengers.len(),
+            flight: ProjectileKind::of_entity(name).map(|kind| (kind, server_state(entity))),
         });
         // The tick the item goes away is lost to its rider (`ride_in_limbo`).
         if let Some(gone) = mount.as_ref().filter(|mount| mount.vanishes)
@@ -6552,6 +6568,7 @@ mod tests {
             seatings: 0,
             index: 0,
             count: 1,
+            flight: None,
         }));
         assert!(local.is_riding());
         let forward = Input {
@@ -6611,6 +6628,7 @@ mod tests {
             seatings: 0,
             index: 0,
             count: 1,
+            flight: None,
         }
     }
 
@@ -6697,6 +6715,7 @@ mod tests {
             seatings: 0,
             index: 0,
             count: 1,
+            flight: None,
         }
     }
 
@@ -6791,6 +6810,7 @@ mod tests {
                 seatings: 0,
                 index: 0,
                 count: 1,
+                flight: None,
             }
         };
         let (mut cold_local, _) = joined();

@@ -19,7 +19,7 @@ impl FakeNet {
 }
 
 impl Net for FakeNet {
-    fn get(&self, url: &str, _timeout: Duration) -> Result<Box<dyn Read>> {
+    fn get(&self, url: &str, _timeout: Option<Duration>) -> Result<Box<dyn Read>> {
         self.asked.borrow_mut().push(url.to_string());
         match self.answers.get(url) {
             Some(body) => Ok(Box::new(Cursor::new(body.clone()))),
@@ -98,39 +98,6 @@ fn only_modrinth_cdn_urls_are_trusted() {
     assert!(!is_cdn_url("https://cdn.modrinth.com:8443/x.zip"));
     assert!(!is_cdn_url("file:///etc/passwd"));
     assert!(!is_cdn_url("not a url"));
-}
-
-#[test]
-fn file_names_stay_inside_the_pack_folder() {
-    assert_eq!(
-        sanitize_file_name("Faithful 32x.zip").as_deref(),
-        Some("Faithful 32x.zip")
-    );
-    assert_eq!(
-        sanitize_file_name("a/b\\c.ZIP").as_deref(),
-        Some("a_b_c.zip")
-    );
-    assert_eq!(
-        sanitize_file_name("../../evil.zip").as_deref(),
-        Some("_._evil.zip")
-    );
-    assert_eq!(sanitize_file_name("..zip").as_deref(), Some("pack.zip"));
-    assert_eq!(sanitize_file_name(".zip").as_deref(), Some("pack.zip"));
-    assert_eq!(sanitize_file_name("con.zip").as_deref(), Some("_con.zip"));
-    assert_eq!(sanitize_file_name("pack.jar"), None);
-    assert_eq!(sanitize_file_name("pack.zip.exe"), None);
-    let long = format!("{}.zip", "x".repeat(500));
-    assert_eq!(
-        sanitize_file_name(&long).map(|n| n.chars().count()),
-        Some(120)
-    );
-    for name in ["a/b.zip", "../x.zip", "c:\\x.zip", "q?.zip"] {
-        let clean = sanitize_file_name(name).unwrap();
-        assert!(
-            !clean.contains(['/', '\\', ':', '?']) && !clean.contains(".."),
-            "{clean}"
-        );
-    }
 }
 
 #[test]
@@ -282,6 +249,40 @@ fn install_never_overwrites_the_players_own_pack() {
 }
 
 #[test]
+fn a_name_with_colour_codes_installs_and_an_older_install_can_still_be_removed() {
+    let temp = tempfile::tempdir().unwrap();
+    let places = places(&temp);
+    let net = net_for(
+        FILE_URL,
+        "! §bOverflow [32x] edit.zip",
+        &sha512_hex(PACK_BYTES),
+        PACK_BYTES,
+    );
+    let name = install(&net, &places, PACK_ID, "Overflow", "MIT").unwrap();
+    assert_eq!(name, "! Overflow [32x] edit.zip");
+    assert!(places.pack_dir.join(&name).is_file());
+
+    let old = places.pack_dir.join("§6Old.zip");
+    fs::write(&old, b"a").unwrap();
+    let mut manifest = Manifest::load(&places.manifest);
+    manifest.add(
+        "1.8.9",
+        InstalledPack {
+            id: "Older123".into(),
+            title: "Old".into(),
+            file: "§6Old.zip".into(),
+            dir: places.pack_dir.clone(),
+            version: "1".into(),
+            license_id: String::new(),
+            license: String::new(),
+        },
+    );
+    manifest.save(&places.manifest).unwrap();
+    remove(&places, "Older123").unwrap();
+    assert!(!old.exists());
+}
+
+#[test]
 fn a_wrong_hash_keeps_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let places = places(&temp);
@@ -307,6 +308,35 @@ fn other_hosts_and_bad_names_are_refused_before_downloading() {
 
     assert!(install(&net, &places, "../x", "Cool", "MIT").is_err());
     assert!(net.asked.borrow().iter().all(|u| !u.contains("..")));
+}
+
+struct Watched(FakeNet, RefCell<Vec<(u64, u64)>>);
+
+impl Net for Watched {
+    fn get(&self, url: &str, timeout: Option<Duration>) -> Result<Box<dyn Read>> {
+        assert_eq!(timeout.is_none(), url == FILE_URL, "{url}");
+        self.0.get(url, timeout)
+    }
+
+    fn progress(&self, done: u64, total: u64) {
+        self.1.borrow_mut().push((done, total));
+    }
+}
+
+#[test]
+fn a_download_reports_progress_and_has_no_overall_time_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let places = places(&temp);
+    let net = net_for(
+        FILE_URL,
+        "Cool Pack.zip",
+        &sha512_hex(PACK_BYTES),
+        PACK_BYTES,
+    );
+    let net = Watched(net, RefCell::default());
+    install(&net, &places, PACK_ID, "Cool Pack", "MIT").unwrap();
+    let size = PACK_BYTES.len() as u64;
+    assert_eq!(net.1.borrow().last(), Some(&(size, size)));
 }
 
 #[test]

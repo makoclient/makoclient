@@ -1,3 +1,4 @@
+import { TitleDrag } from "../title_drag.slint";
 import { MakoMark } from "../mark.slint";
 import { Theme } from "../theme.slint";
 import { DialogButton } from "import.slint";
@@ -127,6 +128,8 @@ export component QuickSetupDialog inherits Rectangle {
             }
         }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

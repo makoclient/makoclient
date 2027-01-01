@@ -1,10 +1,12 @@
 use mako_world::World;
 
 use crate::player::{Effects, MovePacket, Player, TickOutput};
+use crate::projectile::ProjectileKind;
 use crate::rules::Ruleset;
 
 const PASSENGER_OFFSET: f64 = -0.35;
-const DROPPED_ITEM_SEAT: f64 = 0.25 * 0.75;
+const DROPPED_ITEM_SEAT: f64 = 0.25 * SEAT_OF_HEIGHT;
+const SEAT_OF_HEIGHT: f64 = 0.75;
 const JUMP_COOLDOWN: i32 = -10;
 const JUMP_RAMP_TICKS: i32 = 10;
 const JUMP_RAMP_STEP: f32 = 0.1;
@@ -69,8 +71,12 @@ pub fn mounted_offset(object_kind: Option<u8>, mob_kind: Option<u8>) -> f64 {
         // a seat of its own, fitted to AstralMC's join check: the real client stands the rider
         // 0.1625 below the item (0.1875 - 0.35, the passenger offset).
         (Some(2), _) => DROPPED_ITEM_SEAT,
+        (Some(kind), _) if ProjectileKind::of_object(kind).is_some() => {
+            mako_world::object_size(kind)
+                .map_or(0.0, |size| f64::from(size.height) * SEAT_OF_HEIGHT)
+        }
         (_, Some(kind)) => {
-            mako_world::mob_size(kind).map_or(0.0, |size| f64::from(size.height) * 0.75)
+            mako_world::mob_size(kind).map_or(0.0, |size| f64::from(size.height) * SEAT_OF_HEIGHT)
         }
         _ => 0.0,
     }

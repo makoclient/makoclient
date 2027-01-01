@@ -1169,6 +1169,8 @@ fn only_a_saddled_horse_charges_a_jump() {
 #[test]
 fn mount_offsets_by_vehicle() {
     assert_eq!(crate::mounted_offset(Some(10), None), 0.0);
+    assert_eq!(crate::mounted_offset(Some(65), None), 0.1875);
+    assert_eq!(crate::mounted_offset(Some(60), None), 0.375);
     assert_eq!(
         crate::mounted_offset(None, Some(100)),
         f64::from(1.6f32) * 0.75

@@ -643,31 +643,27 @@ pub fn turn_element_point(element: &Value, point: [f32; 3]) -> [f32; 3] {
 }
 
 fn rotate_element_point(rot: &ElementRotation, point: [f32; 3]) -> [f32; 3] {
+    let turned = |p: [f32; 3]| match rot.angles {
+        RotationAngles::Single { axis, angle } => rotate_about(axis, angle, p),
+        RotationAngles::Euler(angles) => {
+            (0..3).fold(p, |p, axis| rotate_about(axis, angles[axis], p))
+        }
+    };
     let mut rel = [
         point[0] - rot.origin[0],
         point[1] - rot.origin[1],
         point[2] - rot.origin[2],
     ];
-    match rot.angles {
-        RotationAngles::Single { axis, angle } => {
-            rel = rotate_about(axis, angle, rel);
-            if rot.rescale {
-                let scale = 1.0 / angle.to_radians().cos().abs().max(0.01);
-                for (i, value) in rel.iter_mut().enumerate() {
-                    if i != axis {
-                        *value *= scale;
-                    }
-                }
-            }
-        }
-        RotationAngles::Euler(angles) => {
-            for (axis, &angle) in angles.iter().enumerate() {
-                if angle != 0.0 {
-                    rel = rotate_about(axis, angle, rel);
-                }
-            }
+    if rot.rescale {
+        for (axis, value) in rel.iter_mut().enumerate() {
+            let mut unit = [0.0; 3];
+            unit[axis] = 1.0;
+            *value /= turned(unit)
+                .iter()
+                .fold(0.0, |most: f32, v| most.max(v.abs()));
         }
     }
+    let rel = turned(rel);
     [
         rel[0] + rot.origin[0],
         rel[1] + rot.origin[1],

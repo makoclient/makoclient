@@ -1,0 +1,20 @@
+{
+  "item": "moonlit_lake",
+  "label": "Moonlit Lake",
+  "hint": "A waterfall under a full moon",
+  "locked": "Buy it in the Store",
+  "about": "A waterfall runs into a quiet mountain lake. The moon lights the water. Matches the Mako theme.",
+  "order": 100,
+  "category": "cape",
+  "tags": [
+    "hd",
+    "pixel_art",
+    "nature",
+    "night"
+  ],
+  "added": "2026-12-30",
+  "creator": null,
+  "collection": null,
+  "source": "coins",
+  "price_coins": 800
+}

@@ -67,6 +67,8 @@ pub struct Launcher {
     setup_cache: Option<setup::SetupCache>,
     updates: Arc<Updates>,
     updated_to: Option<String>,
+    /// Another process saves the same preferences file (the pop-out Theme Studio beside the launcher).
+    shares_preferences: bool,
 }
 
 /// The state shared by the event loop, the worker threads and the window watcher.
@@ -147,7 +149,9 @@ impl Launcher {
             None,
             None,
         ));
-        Self::with_parts(&folders, client_path()?, accounts)
+        let mut launcher = Self::with_parts(&folders, client_path()?, accounts)?;
+        launcher.shares_preferences = true;
+        Ok(launcher)
     }
 
     pub fn with_parts(
@@ -166,7 +170,8 @@ impl Launcher {
             client_path,
             warning,
             process: ClientProcess::with_crash_dir(crash::reports_dir())
-                .with_exit_notes(crash::client_dir().map(|dir| dir.join("telemetry"))),
+                .with_exit_notes(crash::client_dir().map(|dir| dir.join("telemetry")))
+                .with_theme_studio(),
             launch_in_progress: false,
             accounts,
             import_in_progress: false,
@@ -175,6 +180,7 @@ impl Launcher {
             offers: Arc::new(kept_offers(folders)),
             game_files_ready: false,
             setup_cache: None,
+            shares_preferences: false,
             // `open` replaces this with the real updater; without it the launcher never checks for updates.
             updates: Arc::new(Updates::new(None, false, crate::VERSION.to_owned())),
             updated_to: None,
@@ -256,6 +262,11 @@ impl Launcher {
         &mut self,
         edit: impl FnOnce(&mut Preferences),
     ) -> Result<Preferences> {
+        if self.shares_preferences
+            && let (saved, None) = load_preferences(&self.config_path)
+        {
+            self.preferences = saved;
+        }
         let mut next = self.preferences.clone();
         edit(&mut next);
         if next != self.preferences {
@@ -766,6 +777,22 @@ pub mod tests {
                 .is_err()
         );
         assert_eq!(launcher.preferences.player_name, "MakoDev");
+        assert!(!preferences::load(&path)?.vertical_sync);
+        Ok(())
+    }
+
+    #[test]
+    fn the_studio_window_keeps_what_the_launcher_saved_meanwhile() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut studio = launcher(dir.path(), dir.path().join("none"))?;
+        studio.shares_preferences = true;
+        let mut main = launcher(dir.path(), dir.path().join("none"))?;
+        main.change_preferences(|next| next.vertical_sync = false)?;
+        let saved = studio.change_preferences(|next| {
+            next.launcher_theme = Some("mine.makotheme".into());
+        })?;
+        assert!(!saved.vertical_sync);
+        let path = dir.path().join("config/preferences.json");
         assert!(!preferences::load(&path)?.vertical_sync);
         Ok(())
     }

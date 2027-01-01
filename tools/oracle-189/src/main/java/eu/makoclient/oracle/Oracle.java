@@ -107,6 +107,8 @@ import net.minecraft.network.packet.s2c.play.EntityStatusS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityVelocityUpdateS2CPacket;
 import net.minecraft.network.packet.s2c.play.EntityAnimationS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntitiesDestroyS2CPacket;
+import net.minecraft.network.packet.s2c.play.EntityAttachS2CPacket;
 import net.minecraft.network.packet.s2c.play.ExplosionS2CPacket;
 import net.minecraft.network.packet.s2c.play.ParticleS2CPacket;
 import net.minecraft.network.packet.s2c.play.GameStateChangeS2CPacket;
@@ -168,6 +170,7 @@ public final class Oracle {
 	private boolean capturing;
 	private final List<Entity> targets = new ArrayList<>();
 	private Entity mounted;
+	private Entity ridden;
 	private Map<String, Object> attachRecord;
 	private final List<Integer> spawnedEntities = new ArrayList<>();
 	private List<Map<String, Object>> boxes;
@@ -1159,6 +1162,10 @@ public final class Oracle {
 					player.networkHandler.sendPacket(new EntityAnimationS2CPacket(player, 0));
 				});
 			}
+			if (event.rideProjectile != null) {
+				Scenario.RideProjectile ride = event.rideProjectile;
+				server.submit(() -> rideProjectile(serverPlayer(mc), ride));
+			}
 			if (event.dismount != null) {
 				server.submit(() -> serverPlayer(mc).startRiding(null));
 			}
@@ -1676,6 +1683,35 @@ public final class Oracle {
 		}
 		mc.player.startRiding(entity);
 		mounted = entity;
+	}
+
+	private void rideProjectile(ServerPlayerEntity player, Scenario.RideProjectile ride) {
+		if ("start".equals(ride.action)) {
+			ridden = EntityType.createInstanceFromName(ride.name, player.world);
+			if (ridden == null) {
+				throw new IllegalStateException("cannot create projectile " + ride.name);
+			}
+			place(player, ride.offset);
+			ridden.velocityX = ride.velocity[0];
+			ridden.velocityY = ride.velocity[1];
+			ridden.velocityZ = ride.velocity[2];
+			player.networkHandler.sendPacket(new EntitySpawnS2CPacket(ridden, ride.type));
+			player.networkHandler.sendPacket(new EntityVelocityUpdateS2CPacket(ridden));
+			player.networkHandler.sendPacket(new EntityAttachS2CPacket(0, player, ridden));
+		} else if ("move".equals(ride.action)) {
+			place(player, ride.offset);
+			player.networkHandler.sendPacket(new EntityPositionS2CPacket(ridden));
+		} else if ("detach".equals(ride.action)) {
+			player.networkHandler.sendPacket(new EntityAttachS2CPacket(0, player, null));
+		} else if ("destroy".equals(ride.action)) {
+			player.networkHandler.sendPacket(new EntitiesDestroyS2CPacket(ridden.getEntityId()));
+		} else {
+			throw new IllegalStateException("unknown ride action " + ride.action);
+		}
+	}
+
+	private void place(ServerPlayerEntity player, double[] offset) {
+		ridden.refreshPositionAndAngles(player.x + offset[0], player.y + offset[1], player.z + offset[2], 0.0F, 0.0F);
 	}
 
 	private void removeMount(MinecraftClient mc) {

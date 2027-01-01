@@ -12,7 +12,8 @@ use zip::ZipArchive;
 use crate::{Error, Image, MAX_ENTRY_BYTES, MinecraftDir, Result, decode_png_limited};
 
 const MAX_PACKS: usize = 512;
-const MAX_PACK_BYTES: u64 = 2048 * 1024 * 1024;
+/// The largest pack archive that is downloaded, imported or opened: 1024x packs are hundreds of MB.
+pub const MAX_PACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const MAX_ENTRIES: usize = 65_536;
 const MAX_DEPTH: usize = 32;
 const MAX_METADATA_BYTES: u64 = 256 * 1024;

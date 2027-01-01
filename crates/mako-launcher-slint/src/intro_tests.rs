@@ -89,6 +89,16 @@ impl Show {
         self.pass(1000);
     }
 
+    pub fn press_at(&self, x: f32, y: f32) {
+        let position = LogicalPosition::new(x, y);
+        let button = PointerEventButton::Left;
+        self.window
+            .dispatch_event(WindowEvent::PointerPressed { position, button });
+        self.window
+            .dispatch_event(WindowEvent::PointerReleased { position, button });
+        self.pass(1000);
+    }
+
     pub fn activate(&self, active: bool) {
         self.window
             .dispatch_event(WindowEvent::WindowActiveChanged(active));

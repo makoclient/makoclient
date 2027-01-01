@@ -12,6 +12,12 @@ test("the page names the real number of mods", () => {
   assert.ok(named.every((count) => count === mods.length), `${named} should be ${mods.length}`);
 });
 
+test("the page not found page works from any address", () => {
+  const page = file("404.html");
+  assert.match(page, /<meta name="robots" content="noindex">/);
+  assert.doesNotMatch(page, /(?:href|src)="(?!\/|#|https:|mailto:)/);
+});
+
 test("the page links the server feature list", () => {
   assert.match(file("index.html"), /href="\/server-control">For servers/);
 });

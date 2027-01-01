@@ -165,8 +165,13 @@ pub fn pill(view: &View, ctx: &Context) -> Pill {
             Pill::new(PillKind::Installing, format!("Installing {version}…"))
         }
         Phase::Failed { message } => {
-            let mut pill = Pill::new(PillKind::Failed, "Update failed".into())
-                .with_action(Act::Retry, "Retry");
+            let text = if message == update::BLOCKED_BY_WINDOWS {
+                "Windows blocked the update"
+            } else {
+                "Update failed"
+            };
+            let mut pill =
+                Pill::new(PillKind::Failed, text.into()).with_action(Act::Retry, "Retry");
             pill.title.clone_from(message);
             pill
         }
@@ -288,8 +293,12 @@ fn settings() -> Option<update::Settings> {
 /// finished update, finish or undo an interrupted delta update, and detect how this install can update itself.
 pub fn boot(config_dir: &Path) -> Result<Boot> {
     let version = crate::VERSION.to_owned();
-    let updated_to =
-        update::take_install_confirmation(&config_dir.join(update::INSTALL_MARKER), &version);
+    let marker = config_dir.join(update::INSTALL_MARKER);
+    let updated_to = update::take_install_confirmation(&marker, &version);
+    let failed_install = update::failed_install(&marker, &version);
+    if let Some(target) = &failed_install {
+        crate::startup::note(&format!("the update to {target} did not install"));
+    }
     let kind = InstallKind::detect();
     let appimage = std::env::var_os("APPIMAGE")
         .is_some_and(|image| update::appimage_replaceable(image.as_ref()));
@@ -323,6 +332,7 @@ pub fn boot(config_dir: &Path) -> Result<Boot> {
     let updates = Updates::new(settings(), can_self_update, version).with_delta_dir(delta_dir);
     #[cfg(target_os = "macos")]
     let updates = resume_app(updates, &mut start);
+    let updates = updates.with_failed_install(failed_install);
     Ok(Boot {
         updates: Arc::new(updates),
         updated_to,
@@ -1091,6 +1101,13 @@ mod tests {
         assert_eq!(failed.text, "Update failed");
         assert_eq!(failed.title, "Could not reach the update server.");
         assert_eq!(failed.action.map(|action| action.act), Some(Act::Retry));
+        let blocked = pill(
+            &view(Phase::Failed {
+                message: update::BLOCKED_BY_WINDOWS.into(),
+            }),
+            &ctx(),
+        );
+        assert_eq!(blocked.text, "Windows blocked the update");
         let offline = pill(&view(Phase::Offline), &ctx());
         assert_eq!(offline.text, "Can't check for updates");
         assert_eq!(offline.title, "No connection to the update server.");

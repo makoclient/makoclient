@@ -1,3 +1,4 @@
+import { TitleDrag } from "../title_drag.slint";
 import { Theme, UiSound } from "../theme.slint";
 import { StudioPart, PickZone } from "../pick.slint";
 import { PlayState } from "play.slint";
@@ -344,6 +345,8 @@ component FormDialog inherits Rectangle {
 
     TouchArea { }
 
+    TitleDrag { }
+
     FocusTrap {
         take-focus: false;
         escape => {
@@ -426,6 +429,8 @@ component RemoveDialog inherits Rectangle {
     background: Theme.a(Theme.bg, 224);
 
     TouchArea { }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

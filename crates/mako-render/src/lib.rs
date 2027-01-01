@@ -97,8 +97,7 @@ pub use frustum::{Frustum, OriginFrustum};
 pub use glsl::ShaderPlayer;
 pub use gpu::{
     EarlyGpu, OpenedGpu, Presented, RenderError, RenderTimings, Renderer, Screenshot,
-    backend_candidates, backend_candidates_preferring, gpu_timing_requested, instance_flags,
-    request_gpu_timing,
+    backend_candidates, backend_candidates_preferring, instance_flags,
 };
 pub use gpu_timing::{GpuFrame, GpuTimings, PASSES, SECTIONS, SectionTiming, TimingMode};
 pub use lod::LodStats;

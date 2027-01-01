@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use base64::Engine;
+use mako_assets::pack_file_name;
 use serde::{Deserialize, Serialize};
 use sha1::Sha1;
 use sha2::{Digest, Sha512};
@@ -30,13 +31,11 @@ pub const PAGE_SIZE: u32 = 20;
 const MAX_OFFSET: u32 = 10_000;
 const MAX_QUERY_CHARS: usize = 100;
 const MAX_TITLE_CHARS: usize = 100;
-const MAX_FILE_NAME_CHARS: usize = 120;
-pub const MAX_PACK_BYTES: u64 = 256 * 1024 * 1024;
+pub use mako_assets::MAX_PACK_BYTES;
 pub const MAX_ICON_BYTES: u64 = 512 * 1024;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const API_TIMEOUT: Duration = Duration::from_secs(20);
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const SORTS: &[&str] = &["relevance", "downloads", "follows", "newest", "updated"];
 const OFFLINE: &str = "Modrinth is offline. Packs you installed still work.";
 const PART_SUFFIX: &str = ".mako-part";
@@ -63,10 +62,19 @@ fn key_version(key: &str) -> &str {
 
 /// The one way this module reaches the network, so tests can hand in canned answers.
 pub trait Net {
-    fn get(&self, url: &str, timeout: Duration) -> Result<Box<dyn Read>>;
+    /// Without a `timeout` the whole answer may take any time, as long as it does not stall.
+    fn get(&self, url: &str, timeout: Option<Duration>) -> Result<Box<dyn Read>>;
+
+    /// How much of a pack has arrived.
+    fn progress(&self, _done: u64, _total: u64) {}
 }
 
-pub struct Http(reqwest::blocking::Client);
+type Report = Box<dyn Fn(u64, u64)>;
+
+pub struct Http {
+    client: reqwest::blocking::Client,
+    report: Option<Report>,
+}
 
 impl Http {
     pub fn new() -> Result<Self> {
@@ -84,21 +92,36 @@ impl Http {
             }))
             .build()
             .context("Could not start the download client.")?;
-        Ok(Self(client))
+        Ok(Self {
+            client,
+            report: None,
+        })
+    }
+
+    pub fn reporting(mut self, report: impl Fn(u64, u64) + 'static) -> Self {
+        self.report = Some(Box::new(report));
+        self
     }
 }
 
 impl Net for Http {
-    fn get(&self, url: &str, timeout: Duration) -> Result<Box<dyn Read>> {
-        let response = self
-            .0
-            .get(url)
-            .timeout(timeout)
+    fn get(&self, url: &str, timeout: Option<Duration>) -> Result<Box<dyn Read>> {
+        let mut request = self.client.get(url);
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let response = request
             .send()
             .context(OFFLINE)?
             .error_for_status()
             .context("Modrinth did not answer as expected. Try again later.")?;
         Ok(Box::new(response))
+    }
+
+    fn progress(&self, done: u64, total: u64) {
+        if let Some(report) = &self.report {
+            report(done, total);
+        }
     }
 }
 
@@ -318,46 +341,6 @@ pub fn valid_id(id: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-const RESERVED: &[&str] = &[
-    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-];
-
-/// A safe file name from Modrinth's `filename`: no folders, no `..`, nothing Windows refuses, and it ends in `.zip`.
-pub fn sanitize_file_name(raw: &str) -> Option<String> {
-    let lower = raw.to_ascii_lowercase();
-    if !lower.ends_with(".zip") {
-        return None;
-    }
-    let stem = &raw[..raw.len() - 4];
-    let mut clean: String = stem
-        .chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            c if c.is_control() => '_',
-            c => c,
-        })
-        .collect();
-    while clean.contains("..") {
-        clean = clean.replace("..", ".");
-    }
-    let clean = clean.trim_matches(|c: char| c == '.' || c.is_whitespace());
-    let mut clean: String = clean.chars().take(MAX_FILE_NAME_CHARS - 4).collect();
-    clean = clean.trim_end_matches(['.', ' ']).to_string();
-    if clean.is_empty() {
-        clean = "pack".to_string();
-    }
-    let base = clean
-        .split('.')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_uppercase();
-    if RESERVED.contains(&base.as_str()) {
-        clean.insert(0, '_');
-    }
-    Some(format!("{clean}.zip"))
-}
-
 /// A free name in `dir`: the wanted one, or `name (2).zip` and so on. `ours` may be reused (an update in place).
 fn free_name(dir: &Path, wanted: &str, ours: Option<&Path>) -> Result<String> {
     let stem = &wanted[..wanted.len() - 4];
@@ -445,7 +428,7 @@ fn copy_checked(
         }
         total += read as u64;
         if total > limit {
-            bail!("The pack is too big to install.");
+            bail!("The pack is too big to install (over 2 GB).");
         }
         hasher.update(&buffer[..read]);
         out.write_all(&buffer[..read])
@@ -469,7 +452,7 @@ fn read_limited(from: impl Read, limit: u64) -> Result<Vec<u8>> {
 }
 
 fn get_json<T: for<'de> Deserialize<'de>>(net: &dyn Net, url: &str) -> Result<T> {
-    let body = read_limited(net.get(url, API_TIMEOUT)?, MAX_JSON_BYTES)?;
+    let body = read_limited(net.get(url, Some(API_TIMEOUT))?, MAX_JSON_BYTES)?;
     serde_json::from_slice(&body).context("Modrinth sent an answer the launcher could not read.")
 }
 
@@ -573,15 +556,41 @@ fn pick(versions: Vec<Version>) -> Option<(Version, VersionFile)> {
     Some((newest, file))
 }
 
-fn download_to(net: &dyn Net, url: &str, part: &Path, expected: &Expected) -> Result<()> {
-    let mut out = fs::File::create(part).context("Could not write the pack.")?;
-    copy_checked(
-        net.get(url, DOWNLOAD_TIMEOUT)?,
-        &mut out,
-        MAX_PACK_BYTES,
-        expected,
-    )?;
-    out.sync_all().context("Could not write the pack.")
+struct Counted<'a> {
+    file: fs::File,
+    net: &'a dyn Net,
+    done: u64,
+    total: u64,
+}
+
+impl Write for Counted<'_> {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        let written = self.file.write(bytes)?;
+        self.done += written as u64;
+        self.net.progress(self.done, self.total);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
+}
+
+fn download_to(
+    net: &dyn Net,
+    url: &str,
+    part: &Path,
+    total: u64,
+    expected: &Expected,
+) -> Result<()> {
+    let mut out = Counted {
+        file: fs::File::create(part).context("Could not write the pack.")?,
+        net,
+        done: 0,
+        total,
+    };
+    copy_checked(net.get(url, None)?, &mut out, MAX_PACK_BYTES, expected)?;
+    out.file.sync_all().context("Could not write the pack.")
 }
 
 pub fn install(
@@ -610,18 +619,18 @@ pub fn install(
         );
     }
     if file.size > MAX_PACK_BYTES {
-        bail!("{title} is too big to install (over 256 MB).");
+        bail!("{title} is too big to install (over 2 GB).");
     }
     let expected = expected_hash(&file.hashes).with_context(|| {
         format!("{title} has no checksum on Modrinth, so it was not installed.")
     })?;
-    let wanted = sanitize_file_name(&file.filename)
-        .with_context(|| format!("{title} is not a .zip pack."))?;
+    let wanted =
+        pack_file_name(&file.filename).with_context(|| format!("{title} is not a .zip pack."))?;
 
     let dir = &places.pack_dir;
     fs::create_dir_all(dir).context("Could not create the resource pack folder.")?;
     let part = dir.join(format!(".{id}{PART_SUFFIX}"));
-    let written = download_to(net, &file.url, &part, &expected);
+    let written = download_to(net, &file.url, &part, file.size, &expected);
     if let Err(error) = written {
         let _ = fs::remove_file(&part);
         return Err(error);
@@ -680,7 +689,7 @@ pub fn remove(places: &Places, id: &str) -> Result<()> {
         bail!("The launcher did not install that pack, so it will not remove it.");
     };
     let path = pack.path();
-    let safe = sanitize_file_name(&pack.file).as_deref() == Some(pack.file.as_str());
+    let safe = Path::new(&pack.file).file_name() == Some(pack.file.as_ref());
     if safe && path.is_file() && !manifest.owns(&path) {
         fs::remove_file(&path).context("Could not remove the pack file.")?;
     }
@@ -698,7 +707,7 @@ pub fn icon(net: &dyn Net, url: &str) -> Option<String> {
     if !is_cdn_url(url) {
         return None;
     }
-    let bytes = read_limited(net.get(url, API_TIMEOUT).ok()?, MAX_ICON_BYTES).ok()?;
+    let bytes = read_limited(net.get(url, Some(API_TIMEOUT)).ok()?, MAX_ICON_BYTES).ok()?;
     let mime = image_mime(&bytes)?;
     let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Some(format!("data:{mime};base64,{encoded}"))

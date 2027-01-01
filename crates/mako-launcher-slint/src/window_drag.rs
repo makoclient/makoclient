@@ -1,6 +1,9 @@
 //! Moving the frameless window by its top bar. A left press on the empty bar starts the system's own window move
-//! at once (`drag_window`), as native title bars do, so Windows, macOS, X11 and Wayland all move the window
-//! smoothly. A second press soon after on the same spot is a double click on a title bar.
+//! at once, as native title bars do, so Windows, macOS, X11 and Wayland all move the window smoothly. A second press
+//! soon after on the same spot is a double click on a title bar.
+//!
+//! Windows does not go through winit's `drag_window`: winit 0.30 remembers a move until Windows reports its end, and
+//! a mere click on the bar of a maximised window starts none, so every later move was ignored.
 
 use std::cell::Cell;
 use std::time::{Duration, Instant};
@@ -8,7 +11,7 @@ use std::time::{Duration, Instant};
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 
-use crate::ui::AppWindow;
+use crate::ui::{AppWindow, TitleBar};
 
 /// Two presses closer than this count as a double click.
 const DOUBLE_CLICK: Duration = Duration::from_millis(450);
@@ -44,6 +47,12 @@ fn classify(last: Option<(Instant, Spot)>, now: Instant, spot: Spot) -> Press {
 
 pub fn init(app: &AppWindow) {
     let window = app.as_weak();
+    app.global::<TitleBar>().on_pressed(move || {
+        if let Some(app) = window.upgrade() {
+            app.invoke_title_bar_pressed();
+        }
+    });
+    let window = app.as_weak();
     let last = Cell::new(None);
     app.on_title_bar_pressed(move || {
         let Some(app) = window.upgrade() else {
@@ -59,15 +68,24 @@ pub fn init(app: &AppWindow) {
             }
             Press::Move => {
                 last.set(Some((now, spot)));
-                // Not a winit window (the headless screenshot mode): nothing to move.
-                let _ = app
-                    .window()
-                    .with_winit_window(|window| window.drag_window());
-                #[cfg(target_os = "macos")]
-                release_pointer(&app);
+                start_move(&app);
             }
         }
     });
+}
+
+/// Not a winit window (the headless screenshot mode): nothing to move.
+fn start_move(app: &AppWindow) {
+    app.window().with_winit_window(|window| {
+        #[cfg(windows)]
+        if let Some(handle) = crate::front::handle(window) {
+            mako_sysmem::desktop::start_window_move(handle);
+        }
+        #[cfg(not(windows))]
+        let _ = window.drag_window();
+    });
+    #[cfg(any(windows, target_os = "macos"))]
+    release_pointer(app);
 }
 
 /// Maximises or restores the window, or does what the player chose for title bars in the settings of macOS.
@@ -81,9 +99,9 @@ fn double_click(window: &slint::Window) {
     window.set_maximized(!window.is_maximized());
 }
 
-/// macOS keeps the mouse release of a window move to itself. Without one Slint would think the bar is still
-/// pressed and send it the next clicks. The spot is outside the window, so nothing there is clicked.
-#[cfg(target_os = "macos")]
+/// Windows and macOS keep the mouse release of a window move to themselves. Without one Slint would think the bar is
+/// still pressed and send it the next clicks. The spot is outside the window, so nothing there is clicked.
+#[cfg(any(windows, target_os = "macos"))]
 fn release_pointer(app: &AppWindow) {
     let window = app.as_weak();
     slint::Timer::single_shot(Duration::ZERO, move || {

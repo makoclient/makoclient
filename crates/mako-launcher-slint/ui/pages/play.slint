@@ -1,3 +1,4 @@
+import { TitleDrag } from "../title_drag.slint";
 import { Theme, ThemeArt, ThemeParticles, ParticleShape } from "../theme.slint";
 import { ParticleLayer } from "../particles.slint";
 import { BackgroundPicture } from "../background.slint";
@@ -518,6 +519,8 @@ component VersionDialog inherits Rectangle {
         clicked => { root.close(); }
     }
 
+    TitleDrag { }
+
     FocusTrap {
         escape => {
             root.close();
@@ -654,17 +657,17 @@ export component PlayPage inherits Rectangle {
                 // Night falls on the lower edge and the sides, so the controls and the page below read well.
                 Rectangle {
                     border-radius: Theme.radius-lg;
-                    background: @linear-gradient(0deg, Theme.a(Theme.bg, 199) 0%, Theme.a(Theme.bg, 0) 46%);
+                    background: @linear-gradient(0deg, Theme.a(Theme.bg, ThemeArt.has-background ? 120 : Theme.dark-text ? 0 : 199) 0%, Theme.a(Theme.bg, 0) 46%);
                 }
 
                 Rectangle {
                     border-radius: Theme.radius-lg;
-                    background: @linear-gradient(90deg, Theme.a(Theme.bg, 115) 0%, Theme.a(Theme.bg, 0) 40%);
+                    background: @linear-gradient(90deg, Theme.a(Theme.bg, ThemeArt.has-background ? 60 : Theme.dark-text ? 0 : 115) 0%, Theme.a(Theme.bg, 0) 40%);
                 }
 
                 Rectangle {
                     border-radius: Theme.radius-lg;
-                    background: @linear-gradient(270deg, Theme.a(Theme.bg, 89) 0%, Theme.a(Theme.bg, 0) 28%);
+                    background: @linear-gradient(270deg, Theme.a(Theme.bg, ThemeArt.has-background ? 40 : Theme.dark-text ? 0 : 89) 0%, Theme.a(Theme.bg, 0) 28%);
                 }
 
                 // A theme's figures: placed in, sized by and clipped to the hero, under its buttons.

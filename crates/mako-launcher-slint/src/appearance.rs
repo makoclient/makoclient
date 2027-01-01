@@ -19,6 +19,7 @@ use mako_mods::{
 };
 use slint::{Color, ComponentHandle, Weak};
 
+use crate::builtin_themes::{self, Builtin};
 use crate::theme_art;
 use crate::ui::{AppWindow, Theme, UiSound};
 use crate::ui_sound::{Cue, UiSounds};
@@ -367,6 +368,63 @@ impl ThemeEntry {
             },
         })
     }
+
+    fn builtin(builtin: &Builtin) -> Option<Self> {
+        let mut entry = Self::from_bundle(builtin.id.to_owned(), &builtin.bundle()?)?;
+        builtin.name.clone_into(&mut entry.name);
+        entry.author = None;
+        entry.tags.clear();
+        Some(entry)
+    }
+}
+
+pub fn builtin_entries() -> impl Iterator<Item = ThemeEntry> {
+    builtin_themes::ALL.iter().filter_map(ThemeEntry::builtin)
+}
+
+/// What a choice puts on the window. `game` is the game's theme while "Match game theme" is on: with Default or
+/// a built-in theme chosen the launcher shows the built-in theme of the game's menu theme, and with a theme of
+/// the player's own it keeps its pictures and sounds and takes the game's colours.
+pub fn compose(
+    chosen: Option<&str>,
+    path: Option<&Path>,
+    game: Option<GameTheme>,
+    cache: &theme_art::PictureCache,
+) -> theme_art::Loaded {
+    let picked = chosen.and_then(builtin_themes::by_id);
+    let matched = game.filter(|_| picked.is_some() || (chosen.is_none() && path.is_none()));
+    let builtin = match matched {
+        Some(game) => builtin_themes::of(game.menu_theme),
+        None => picked,
+    };
+    if let Some(bundle) = builtin.and_then(Builtin::bundle)
+        && let Some(mut loaded) = theme_art::from_bundle(&bundle, cache)
+    {
+        if let Some(game) = matched
+            && let Some(launcher) = bundle.theme().launcher()
+        {
+            let mut launcher = theme_art::scheme_of(launcher, None);
+            game.tint(&mut launcher.palette);
+            loaded.look = Look::from_theme(&launcher);
+        }
+        return loaded;
+    }
+    let mut loaded = path
+        .and_then(|path| theme_art::load(path, cache))
+        .unwrap_or_default();
+    if let Some(game) = game {
+        loaded.look = Look::from_theme(&game.launcher());
+    }
+    loaded
+}
+
+/// The game shows the launcher's chosen theme from the themes folder, so a chosen built-in theme is put there.
+fn install_builtin(themes_dir: &Path, builtin: &Builtin) {
+    if fs::read(themes_dir.join(builtin.id)).ok().as_deref() != Some(builtin.bytes)
+        && let Err(error) = write_theme(themes_dir, builtin.id, builtin.bytes)
+    {
+        log::warn!("could not write the theme {}: {error}", builtin.id);
+    }
 }
 
 /// A file name that is safe to join onto the themes folder.
@@ -443,12 +501,13 @@ fn slug(name: &str) -> String {
 fn free_id(themes_dir: &Path, name: &str) -> String {
     let base = slug(name);
     let id = format!("{base}.{THEME_FILE_EXTENSION}");
-    if !themes_dir.join(&id).exists() {
+    let free = |id: &str| !themes_dir.join(id).exists() && builtin_themes::by_id(id).is_none();
+    if free(&id) {
         return id;
     }
     (2..)
         .map(|n| format!("{base}-{n}.{THEME_FILE_EXTENSION}"))
-        .find(|id| !themes_dir.join(id).exists())
+        .find(|id| free(id))
         .unwrap_or(id)
 }
 
@@ -494,7 +553,10 @@ pub fn import_theme(
     let bundle = ThemeBundle::from_bytes(bytes.clone())
         .map_err(|error| format!("That is not a valid theme: {error}."))?;
     let (bytes, bundle) = without_metadata(bytes, bundle)?;
-    let id = format!("{}.{THEME_FILE_EXTENSION}", slug(&bundle.theme().name));
+    let mut id = format!("{}.{THEME_FILE_EXTENSION}", slug(&bundle.theme().name));
+    if builtin_themes::by_id(&id).is_some() {
+        id = free_id(themes_dir, &bundle.theme().name);
+    }
     let entry =
         ThemeEntry::from_bundle(id, &bundle).ok_or("That theme has nothing for the launcher.")?;
     write_theme(themes_dir, &entry.id, &bytes).map_err(|_| "Could not save the theme.")?;
@@ -698,6 +760,9 @@ impl Appearance {
     /// The file of the chosen installed theme, to open it in the Theme Studio. `None` for the default look.
     pub fn chosen_file(&self) -> Option<PathBuf> {
         let chosen = self.chosen.lock().ok()?.clone()?;
+        if builtin_themes::by_id(&chosen).is_some() {
+            return None;
+        }
         Some(self.themes_dir.join(chosen)).filter(|path| path.is_file())
     }
 
@@ -719,6 +784,8 @@ impl Appearance {
             *shown = chosen.map(str::to_owned);
         }
         let game = self.match_game.load(Ordering::Acquire);
+        let themes_dir = self.themes_dir.clone();
+        let chosen = chosen.map(str::to_owned);
         let window = self.window.clone();
         let sounds = self.sounds.clone();
         let (hand, taken) = wait
@@ -728,13 +795,14 @@ impl Appearance {
             })
             .unzip();
         std::thread::spawn(move || {
-            let mut loaded = path
-                .as_deref()
-                .and_then(|path| theme_art::load(path, &cache))
-                .unwrap_or_default();
-            if game && let Some(theme) = game_config_dir().and_then(|dir| GameTheme::read(&dir)) {
-                loaded.look = Look::from_theme(&theme.launcher());
+            let chosen = chosen.as_deref();
+            if let Some(builtin) = chosen.and_then(builtin_themes::by_id) {
+                install_builtin(&themes_dir, builtin);
             }
+            let game = game
+                .then(|| game_config_dir().and_then(|dir| GameTheme::read(&dir)))
+                .flatten();
+            let mut loaded = compose(chosen, path.as_deref(), game, &cache);
             if let Some(hand) = hand {
                 match hand.send(loaded) {
                     Ok(()) => return,
@@ -798,9 +866,14 @@ impl Appearance {
         self.select(chosen.as_deref());
     }
 
-    /// The installed themes, plus the old `launcher.makotheme` if it is there. Reads files.
+    /// The built-in themes, the installed ones and the old `launcher.makotheme` if it is there. Reads files.
     pub fn list(&self) -> Vec<ThemeEntry> {
-        let mut entries = list_themes(&self.themes_dir);
+        let mut entries: Vec<_> = builtin_entries().collect();
+        entries.extend(
+            list_themes(&self.themes_dir)
+                .into_iter()
+                .filter(|entry| builtin_themes::by_id(&entry.id).is_none()),
+        );
         let legacy = self.config_dir.join(theme_art::FILE_NAME);
         if let Ok(bundle) = ThemeBundle::load_file(&legacy)
             && let Some(entry) = ThemeEntry::from_bundle(theme_art::FILE_NAME.to_owned(), &bundle)
@@ -942,6 +1015,7 @@ impl Appearance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mako_mods::MenuTheme;
     use mako_mods::active_theme::theme_id_valid;
     use mako_mods::{LauncherGradient, LauncherPalette};
 
@@ -974,6 +1048,23 @@ mod tests {
         );
         assert_ne!(accent(), before);
         assert_eq!(accent(), Color::from_rgb_u8(0xe0, 0x50, 0x8a));
+    }
+
+    #[test]
+    fn matching_the_game_shows_the_picture_of_its_menu_theme() {
+        let cache = theme_art::PictureCache::default();
+        let game = |menu_theme, accent| Some(GameTheme { menu_theme, accent });
+        let accent = mako_mods::DEFAULT_ACCENT;
+        for builtin in &builtin_themes::ALL {
+            let picked = compose(Some(builtin.id), None, None, &cache);
+            let matched = compose(None, None, game(builtin.preset, accent), &cache);
+            assert!(picked.has_background(), "{}", builtin.id);
+            assert!(matched.has_background(), "{}", builtin.id);
+            assert_eq!(picked.look, matched.look);
+        }
+        let tinted = compose(None, None, game(MenuTheme::Winter, 0x123456), &cache);
+        assert_eq!(tinted.look.accent, 0x123456);
+        assert!(!compose(None, None, None, &cache).has_background());
     }
 
     #[test]

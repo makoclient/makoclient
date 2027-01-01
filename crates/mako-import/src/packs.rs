@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::report::{Reason, Unmapped, note};
 
 pub(crate) const PACK_FOLDER: &str = "resourcepacks";
-pub(crate) const MAX_PACK_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_PACK_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 pub(crate) const MAX_PACKS: usize = 128;
 const MAX_NAME_CHARS: usize = 128;
 const MAX_ENTRIES: usize = 1024;

@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { Theme, UiSound } from "theme.slint";
 import { Pressable, FocusTrap } from "pressable.slint";
 
@@ -156,6 +157,8 @@ export component ChangelogDialog inherits Rectangle {
     TouchArea {
         clicked => { ChangelogState.open = false; }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

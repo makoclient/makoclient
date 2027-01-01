@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { Theme, ThemeParts, UiSound } from "theme.slint";
 import { Pressable, FocusTrap } from "pressable.slint";
 
@@ -190,6 +191,8 @@ export component CrashDialog inherits Rectangle {
     TouchArea {
         clicked => { CrashState.close(); }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

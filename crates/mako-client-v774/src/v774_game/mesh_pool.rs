@@ -194,6 +194,12 @@ impl MeshPool {
         self.arrivals = true;
     }
 
+    /// The sections a worker or a missing neighbour still holds back.
+    pub fn pending(&self) -> usize {
+        let parked: usize = self.parked.values().map(|parked| parked.ys.len()).sum();
+        self.flights.len() + parked
+    }
+
     pub fn is_idle(&self) -> bool {
         self.flights.is_empty() && self.parked.is_empty()
     }

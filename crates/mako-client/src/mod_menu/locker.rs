@@ -692,9 +692,6 @@ impl ModMenu {
             content,
         );
 
-        if self.only.is_some() {
-            return;
-        }
         let footer = Rect::new(col.x, col.y + col.h - footer_h, col.w, footer_h);
         let hit = Hit::Redeem;
         let hovered = self.is_hovered(hit);
@@ -760,7 +757,7 @@ impl ModMenu {
         let picked = self.locker_pick;
         let locked = !hats_tab && !cosmetics::unlocked(picked);
         let way = way_to(picked.item().as_deref(), !locked);
-        let code = self.only.is_none() && locked && picked.offer() == Some(Offer::Code);
+        let code = locked && picked.offer() == Some(Offer::Code);
         let bar_h = if progress(way.as_deref()).is_some() {
             8.0
         } else {

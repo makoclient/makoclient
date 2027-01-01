@@ -140,6 +140,9 @@ final class Scenario {
 		@SerializedName("mount_above")
 		Double mountAbove;
 		Boolean dismount;
+		/** Packets about a projectile the server keeps out of its world and seats the player on. */
+		@SerializedName("ride_projectile")
+		RideProjectile rideProjectile;
 		/** The server sends a swing Animation (0) for the player's own entity. */
 		@SerializedName("self_swing")
 		Boolean selfSwing;
@@ -297,6 +300,17 @@ final class Scenario {
 		double z;
 		float yaw;
 		boolean saddled;
+	}
+
+	static final class RideProjectile {
+		/** "start", "move", "detach" or "destroy". */
+		String action;
+		String name;
+		/** With "start": the object type of the spawn packet. */
+		int type;
+		/** From the server player: where "start" spawns the projectile and "move" puts it. */
+		double[] offset;
+		double[] velocity;
 	}
 
 	static final class Target {

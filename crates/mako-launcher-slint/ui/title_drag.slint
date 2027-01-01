@@ -1,0 +1,19 @@
+import { Theme } from "theme.slint";
+
+export global TitleBar {
+    callback pressed();
+}
+
+/// Keeps the top bar moving the window under a dialog. Put it above the dialog's backdrop and below its panel.
+export component TitleDrag inherits TouchArea {
+    callback bar-pressed();
+    y: 0;
+    height: Theme.bar;
+
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            TitleBar.pressed();
+            root.bar-pressed();
+        }
+    }
+}

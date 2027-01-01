@@ -57,8 +57,8 @@ pub struct Session {
     pub crash: Option<String>,
 }
 
-/// Tells the game where the launcher program is (`mako-launcher --theme-studio`).
-pub const LAUNCHER_EXE_ENV: &str = "MAKO_LAUNCHER_EXE";
+/// Tells the game which program opens the Theme Studio (`--theme-studio`).
+pub const STUDIO_EXE_ENV: &str = "MAKO_THEME_STUDIO_EXE";
 
 /// This launcher as a program the game can start: the AppImage file when it runs from one (the mounted copy
 /// goes away with this process), else this program.
@@ -83,6 +83,8 @@ pub struct ClientProcess {
     ended: Option<Session>,
     /// The game was asked to quit by "Stop game" and has not ended yet.
     stopping: bool,
+    /// This launcher has the Theme Studio.
+    theme_studio: bool,
 }
 
 const EXIT_NOTE: &str = "last-exit";
@@ -183,6 +185,12 @@ impl ClientProcess {
 
     pub fn with_exit_notes(mut self, dir: Option<PathBuf>) -> Self {
         self.exit_note_dir = dir;
+        self
+    }
+
+    /// For a launcher that has the Theme Studio: the game is told to open it with this program.
+    pub fn with_theme_studio(mut self) -> Self {
+        self.theme_studio = true;
         self
     }
 
@@ -338,8 +346,10 @@ impl ClientProcess {
             command.env("MAKO_MINECRAFT_DIR", dir);
         }
         // The game's "Edit theme" starts the launcher's Theme Studio window with this program.
-        if let Some(launcher) = launcher_exe() {
-            command.env(LAUNCHER_EXE_ENV, launcher);
+        if self.theme_studio
+            && let Some(launcher) = launcher_exe()
+        {
+            command.env(STUDIO_EXE_ENV, launcher);
         }
         std::thread::spawn(move || client_log::pump(reader, sink));
         #[cfg(windows)]

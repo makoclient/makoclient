@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod appearance;
+mod builtin_themes;
 mod contrast;
 mod file_pick;
 mod focus;
@@ -82,9 +83,6 @@ fn main() -> Result<()> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     if let Some(theme) = studio_window::parse(&list)? {
-        if !studio_window::AVAILABLE {
-            bail!("the Theme Studio is not available in this build");
-        }
         select_backend()?;
         return studio_window::run(theme);
     }

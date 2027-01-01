@@ -7,9 +7,10 @@ use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY, MONITORINFO,
     MonitorFromPoint, MonitorFromWindow,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, FLASHW_TIMERNOFG, FLASHW_TRAY, FLASHWINFO, FlashWindowEx,
-    GetCursorPos, GetForegroundWindow,
+    GetCursorPos, GetForegroundWindow, HTCAPTION, PostMessageW, WM_NCLBUTTONDOWN,
 };
 
 /// The part of a screen that is left for windows, without the taskbar, in pixels of the whole desktop.
@@ -69,6 +70,27 @@ pub fn work_area_of_window(window: isize) -> Option<WorkArea> {
 pub fn is_in_front(window: isize) -> bool {
     // SAFETY: the call takes nothing and only answers.
     window != 0 && unsafe { GetForegroundWindow() } as isize == window
+}
+
+/// Starts the system's own move of the window with this `HWND` while the left button is down, as a press on a title
+/// bar does. Call from the window's thread. Nothing is remembered, so a press that starts no move costs nothing.
+pub fn start_window_move(window: isize) {
+    let mut at = POINT { x: 0, y: 0 };
+    // SAFETY: the call writes one POINT to a pointer that is valid for it.
+    if unsafe { GetCursorPos(&mut at) } == 0 {
+        return;
+    }
+    let point = u32::from(at.x as u16) | (u32::from(at.y as u16) << 16);
+    // SAFETY: both calls take plain values. A window that is gone only makes the post fail.
+    unsafe {
+        ReleaseCapture();
+        PostMessageW(
+            window as HWND,
+            WM_NCLBUTTONDOWN,
+            HTCAPTION as usize,
+            point as isize,
+        );
+    }
 }
 
 /// Lets the taskbar button of the window with this `HWND` blink until the window is in front.

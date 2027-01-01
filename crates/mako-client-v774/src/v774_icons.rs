@@ -181,6 +181,8 @@ struct Model {
     textures: HashMap<String, String>,
     elements: Vec<Value>,
     generated: bool,
+    /// A parent is not there and no elements stand in for its shape.
+    lost: bool,
     /// The `display.gui` transform: rotation, translation (sixteenths) and scale.
     gui: Option<Gui>,
     /// `gui_light` is `front`: flat lighting instead of the side lights of block items.
@@ -226,6 +228,7 @@ fn resolve_model(read: &mut Reader, id: &str, depth: usize) -> Option<Model> {
             textures: HashMap::new(),
             elements: Vec::new(),
             generated: true,
+            lost: false,
             gui: None,
             front_light: false,
         });
@@ -239,6 +242,7 @@ fn resolve_model(read: &mut Reader, id: &str, depth: usize) -> Option<Model> {
             textures: HashMap::new(),
             elements: Vec::new(),
             generated: false,
+            lost: true,
             gui: None,
             front_light: false,
         }),
@@ -246,6 +250,7 @@ fn resolve_model(read: &mut Reader, id: &str, depth: usize) -> Option<Model> {
             textures: HashMap::new(),
             elements: Vec::new(),
             generated: false,
+            lost: false,
             gui: None,
             front_light: false,
         },
@@ -259,6 +264,7 @@ fn resolve_model(read: &mut Reader, id: &str, depth: usize) -> Option<Model> {
     }
     if let Some(elements) = json.get("elements").and_then(Value::as_array) {
         model.elements = elements.clone();
+        model.lost = false;
     }
     if let Some(gui) = json.get("display").and_then(|d| d.get("gui")) {
         model.gui = Some(Gui {
@@ -330,6 +336,7 @@ fn missing_model() -> Model {
         textures: HashMap::new(),
         elements: vec![block],
         generated: false,
+        lost: false,
         gui: None,
         front_light: false,
     }
@@ -1060,6 +1067,7 @@ pub fn build_frame_icon(read: &mut Reader, texture: &str) -> Option<Image> {
         textures: HashMap::new(),
         elements: Vec::new(),
         generated: true,
+        lost: false,
         gui: None,
         front_light: false,
     };
@@ -1158,7 +1166,7 @@ fn build_look_icon<'a>(
         let resolved = (model != MISSING_MODEL)
             .then(|| resolve_model(read, model, 0))
             .flatten()
-            .filter(|model| model.generated || !model.elements.is_empty());
+            .filter(|model| !model.lost);
         let mut resolved = resolved.unwrap_or_else(missing_model);
         resolved.gui.get_or_insert(FRONT_GUI);
         for texture in resolved.textures.values_mut() {
@@ -2219,6 +2227,36 @@ mod tests {
     #[test]
     fn missing_definitions_and_textures_build_nothing() {
         assert!(build_icon(&mut reader(), "minecraft:nothing").is_none());
+    }
+
+    #[test]
+    fn a_look_of_an_empty_model_is_clear_and_of_a_lost_one_is_the_missing_block() {
+        let mut read = files(&[
+            (
+                "assets/shop/models/blank.json",
+                br#"{"elements":[]}"#.to_vec(),
+            ),
+            ("assets/shop/models/bare.json", b"{}".to_vec()),
+            (
+                "assets/shop/models/child.json",
+                br#"{"parent":"shop:blank"}"#.to_vec(),
+            ),
+            (
+                "assets/shop/models/orphan.json",
+                br#"{"parent":"shop:nowhere"}"#.to_vec(),
+            ),
+        ]);
+        let clear = |image: &Image| image.rgba.iter().skip(3).step_by(4).all(|a| *a == 0);
+        for name in ["blank", "bare", "child"] {
+            let icon = build_icon(&mut read, &format!("look:shop:{name}")).unwrap();
+            assert!(clear(&icon), "{name}");
+        }
+        let missing = build_icon(&mut read, "look:minecraft:builtin/missing").unwrap();
+        assert!(!clear(&missing));
+        for name in ["orphan", "nowhere"] {
+            let icon = build_icon(&mut read, &format!("look:shop:{name}")).unwrap();
+            assert!(icon == missing, "{name}");
+        }
     }
 
     #[test]

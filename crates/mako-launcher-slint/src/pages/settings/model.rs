@@ -7,6 +7,7 @@ use mako_launcher_core::servers::Saved;
 use mako_launcher_core::update::Channel;
 
 use crate::appearance::{Preview, ThemeEntry};
+use crate::builtin_themes;
 
 /// The label of the "Start in" choice that opens the main menu, as the web launcher words it.
 pub const TITLE_SCREEN: &str = "Title screen";
@@ -56,6 +57,8 @@ pub struct Model {
     /// The installed theme behind each label; `None` is the default look.
     pub theme_values: Vec<Option<String>>,
     pub theme_index: usize,
+    /// The chosen theme is a file of the player's own, which the Theme Studio can open.
+    pub theme_editable: bool,
     /// Author and tags of the chosen theme.
     pub theme_detail: String,
     pub light_launcher: bool,
@@ -126,11 +129,11 @@ impl Model {
             theme_values.push(Some(theme.id.clone()));
             theme_cards.push(ThemeCard {
                 name: theme.name.clone(),
-                byline: theme
-                    .author
-                    .as_ref()
-                    .map(|author| format!("by {author}"))
-                    .unwrap_or_default(),
+                byline: match &theme.author {
+                    _ if builtin_themes::by_id(&theme.id).is_some() => BUILT_IN.to_owned(),
+                    Some(author) => format!("by {author}"),
+                    None => String::new(),
+                },
                 preview: theme.preview.clone(),
             });
         }
@@ -166,6 +169,11 @@ impl Model {
             theme_cards,
             theme_values,
             theme_index,
+            theme_editable: theme_index > 0
+                && preferences
+                    .launcher_theme
+                    .as_deref()
+                    .is_none_or(|id| builtin_themes::by_id(id).is_none()),
             theme_detail,
             light_launcher: preferences.light_launcher,
             match_game_theme: preferences.match_game_theme,

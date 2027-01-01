@@ -109,6 +109,11 @@ impl Cosmetics {
         }
     }
 
+    pub fn badge_key(&self) -> (u64, bool) {
+        let generation = self.sync.as_ref().map(CosmeticsSync::badge_generation);
+        (generation.unwrap_or_default(), self.allowed)
+    }
+
     pub fn badge(&self, uuid: u128, own: bool) -> Badge {
         let mako = own || self.sync.as_ref().is_some_and(|sync| sync.is_mako(uuid));
         if !self.allowed || !mako {

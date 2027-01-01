@@ -168,6 +168,10 @@ export global SettingsState {
     /// Open Theme Studio: Rust starts the studio as its own window, or opens it here when that fails.
     callback open-studio();
     callback studio-closed();
+    /// Whether closing the studio now would lose work; takes the name field.
+    callback studio-unsaved(string) -> bool;
+    /// The studio's own window asks before it closes with unsaved work.
+    in-out property <bool> studio-leaving;
     callback editor-swatch-picked(int);
     callback editor-hex-submitted(string);
     callback editor-style-picked(int);
@@ -197,8 +201,6 @@ export global SettingsState {
     callback editor-test-sound(int);
     callback editor-use-sound(int, string);
     callback editor-clear-sound(int);
-    /// Shows the ways into the Theme Studio. Off outside Dev builds.
-    in property <bool> studio-available;
     /// The chosen theme is an installed file the Studio can open.
     in property <bool> theme-editable;
     callback theme-edit();
@@ -1430,7 +1432,7 @@ export component SettingsPage inherits Rectangle {
                             current: SettingsState.theme-index;
                             picked(index) => { SettingsState.theme-picked(index); }
                         }
-                        if SettingsState.studio-available && SettingsState.theme-editable: Row {
+                        if SettingsState.theme-editable: Row {
                             name: "Edit this theme";
                             tip: "Opens the theme in the Theme Studio. Save theme there replaces it here and in the game.";
 
@@ -1497,7 +1499,7 @@ export component SettingsPage inherits Rectangle {
                         }
                         ToggleRow {
                             name: "Match game theme";
-                            tip: "Launcher colours follow your in-game menu theme and accent. Updates when the game closes.";
+                            tip: "The launcher follows your in-game menu theme and accent. Updates when the game closes.";
                             checked: SettingsState.match-game-theme;
                             toggled(on) => { SettingsState.match-game-toggled(on); }
                         }
@@ -1516,7 +1518,7 @@ export component SettingsPage inherits Rectangle {
                         }
                     }
 
-                    if SettingsState.studio-available && SettingsState.section == 1: Section {
+                    if SettingsState.section == 1: Section {
                         title: "Make a theme";
 
                         Row {

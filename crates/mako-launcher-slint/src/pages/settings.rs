@@ -9,7 +9,7 @@ mod model;
 mod parts;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -39,7 +39,6 @@ const TONE_ERROR: i32 = 2;
 
 pub fn init(app: &AppWindow) {
     let state = app.global::<SettingsState>();
-    state.set_studio_available(crate::studio_window::AVAILABLE);
     state.set_editor_swatches(ModelRc::new(VecModel::from(
         editor::SWATCHES
             .iter()
@@ -369,6 +368,10 @@ struct Controller {
     draft: Mutex<Draft>,
     /// The studio's undo and redo.
     history: Mutex<editor::History>,
+    /// The draft as it was opened, saved or discarded last.
+    clean: Mutex<Draft>,
+    /// Opening another theme replaced a draft with unsaved work, which only undo still holds.
+    replaced: AtomicBool,
 }
 
 /// The picture on the clipboard for `slot`: a copied picture, or a copied picture file (its path in the text).
@@ -456,6 +459,10 @@ enum Edit {
     Discard,
 }
 
+fn differs(draft: &Draft, clean: &Draft, name: Option<&str>) -> bool {
+    draft != clean || name.is_some_and(|name| name != clean.name)
+}
+
 /// Runs the jobs one at a time, in the order they arrive, until every sender is gone.
 fn work<T>(jobs: Receiver<T>, mut run: impl FnMut(T)) {
     for job in jobs {
@@ -490,6 +497,8 @@ pub fn attach(app: &AppWindow, launcher: Handle, appearance: Arc<Appearance>) ->
         themes: Mutex::new(Vec::new()),
         draft: Mutex::new(Draft::default()),
         history: Mutex::new(editor::History::default()),
+        clean: Mutex::new(Draft::default()),
+        replaced: AtomicBool::new(false),
     });
     std::thread::spawn({
         let controller = controller.clone();
@@ -810,6 +819,10 @@ pub fn attach(app: &AppWindow, launcher: Handle, appearance: Arc<Appearance>) ->
     state.on_studio_opened({
         let controller = controller.clone();
         move || controller.edit(Edit::Reopen)
+    });
+    state.on_studio_unsaved({
+        let controller = controller.clone();
+        move |name| controller.unsaved(&name)
     });
     state.on_studio_closed({
         let controller = controller.clone();
@@ -1160,6 +1173,10 @@ impl Controller {
                     );
                     // An unsaved draft is not lost: Ctrl+Z brings it back.
                     let keep = before != editor::Draft::default() && before != loaded;
+                    if self.unsaved_draft(&before, None) {
+                        self.replaced.store(true, Ordering::Release);
+                    }
+                    self.set_clean(loaded.clone());
                     draft = loaded;
                     self.change_history(|history| {
                         history.end_run(&before);
@@ -1293,7 +1310,11 @@ impl Controller {
             Edit::Discard => {
                 studio_compare::set_source(&self.window, studio_compare::BeforeSource::Default);
                 self.change_history(editor::History::clear);
+                self.forget_unsaved();
                 self.set_draft(Draft::default(), false);
+                let _ = self.window.upgrade_in_event_loop(|app| {
+                    app.global::<SettingsState>().set_editor_name("".into());
+                });
                 self.appearance.restore();
                 self.show_feedback(TONE_NONE, "");
                 return;
@@ -1322,6 +1343,33 @@ impl Controller {
             }
             Err(message) => self.show_feedback(TONE_ERROR, &message),
         }
+    }
+
+    /// Whether closing the studio now would lose work; `name` is what the name field holds.
+    fn unsaved(&self, name: &str) -> bool {
+        self.pending.load(Ordering::Acquire) > 0
+            || self.replaced.load(Ordering::Acquire)
+            || self
+                .draft
+                .lock()
+                .is_ok_and(|draft| self.unsaved_draft(&draft, Some(name)))
+    }
+
+    fn unsaved_draft(&self, draft: &Draft, name: Option<&str>) -> bool {
+        self.clean
+            .lock()
+            .is_ok_and(|clean| differs(draft, &clean, name))
+    }
+
+    fn set_clean(&self, draft: Draft) {
+        if let Ok(mut clean) = self.clean.lock() {
+            *clean = draft;
+        }
+    }
+
+    fn forget_unsaved(&self) {
+        self.set_clean(Draft::default());
+        self.replaced.store(false, Ordering::Release);
     }
 
     /// Changes the undo history and shows whether undo and redo can be used.
@@ -1385,6 +1433,7 @@ impl Controller {
             studio_compare::before_source(self.appearance.file_of(&id).as_deref()),
         );
         self.appearance.select(Some(&id));
+        self.forget_unsaved();
         self.set_draft(Draft::default(), false);
         if self.save(&Change::LauncherTheme(Some(id))) {
             let message = if in_game {
@@ -1573,7 +1622,7 @@ fn apply(app: &AppWindow, model: &Model, with_name: bool) {
         model.theme_cards.iter().map(card).collect::<Vec<_>>(),
     )));
     state.set_theme_index(index(model.theme_index));
-    state.set_theme_editable(model.theme_index > 0);
+    state.set_theme_editable(model.theme_editable);
     state.set_theme_detail(model.theme_detail.as_str().into());
     state.set_light_launcher(model.light_launcher);
     state.set_match_game_theme(model.match_game_theme);
@@ -1712,11 +1761,11 @@ pub fn fixture(app: &AppWindow, name: &str) -> Result<()> {
             6
         }
         other => bail!(
-            "unknown settings state {other}, use one of game, game-no-servers, game-same-names, servers, performance, api, privacy, privacy-off, updates, import, discord, discord-sign-in, discord-error, discord-browser, discord-linked, discord-problem, about, appearance, appearance-light, theme-editor, studio, studio-simple, studio-other, studio-window, studio-window-mods, studio-window-packs, studio-window-servers, studio-window-settings, studio-window-edit, studio-window-light, studio-window-dark, studio-window-contrast, studio-window-game, studio-window-game-edit, studio-window-safe-area, studio-window-game-safe-area, studio-window-game-brand, studio-window-layers, studio-window-layers-game, studio-window-compare, studio-window-game-compare, studio-frame, saved, error"
+            "unknown settings state {other}, use one of game, game-no-servers, game-same-names, servers, performance, api, privacy, privacy-off, updates, import, discord, discord-sign-in, discord-error, discord-browser, discord-linked, discord-problem, about, appearance, appearance-light, theme-editor, studio, studio-simple, studio-other, studio-window, studio-window-mods, studio-window-packs, studio-window-servers, studio-window-settings, studio-window-edit, studio-window-light, studio-window-dark, studio-window-contrast, studio-window-game, studio-window-game-edit, studio-window-safe-area, studio-window-game-safe-area, studio-window-game-brand, studio-window-layers, studio-window-layers-game, studio-window-compare, studio-window-game-compare, studio-window-leaving, studio-frame, saved, error"
         ),
     };
     state.set_section(section);
-    let themes = [
+    let own = [
         ThemeEntry {
             id: "sakura-garden.makotheme".into(),
             name: "Sakura Garden".into(),
@@ -1742,6 +1791,8 @@ pub fn fixture(app: &AppWindow, name: &str) -> Result<()> {
             },
         },
     ];
+    let mut themes: Vec<_> = crate::appearance::builtin_entries().collect();
+    themes.extend(own);
     // Three servers with the game's default name, as a player who never renamed them has.
     let same_name: Vec<Saved> = ["mc.example.net", "play.example.org", "192.168.1.20:25570"]
         .into_iter()
@@ -1944,6 +1995,7 @@ pub fn fixture(app: &AppWindow, name: &str) -> Result<()> {
         state.set_feedback("Preview. Save the theme to keep it.".into());
         state.set_studio_open(true);
         state.set_editor_can_frame(true);
+        state.set_studio_leaving(name == "studio-window-leaving");
         if name == "studio-frame"
             && let Some(sky) = draft
                 .picture
@@ -2032,6 +2084,20 @@ mod tests {
         // The name goes along with its figure.
         change_figure(&mut figures, 1, FigureChange::Reorder(0));
         assert_eq!(figures[0].name, "big surfer");
+    }
+
+    #[test]
+    fn only_changes_since_the_last_open_or_save_are_unsaved() {
+        let clean = Draft {
+            name: "Reef".into(),
+            ..Draft::default()
+        };
+        assert!(!differs(&clean, &clean, Some("Reef")));
+        assert!(differs(&clean, &clean, Some("Reef 2")));
+        let mut changed = clean.clone();
+        changed.contain = true;
+        assert!(differs(&changed, &clean, Some("Reef")));
+        assert!(differs(&changed, &clean, None));
     }
 
     #[test]

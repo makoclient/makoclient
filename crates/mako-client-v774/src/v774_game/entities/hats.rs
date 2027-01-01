@@ -426,6 +426,7 @@ mod tests {
         world.inventory.player_slots.resize(46, Slot::default());
         let mut client = client(None);
         let stand = |hat: Option<&str>, pictured: Option<&str>| LockerStand {
+            player: true,
             feet: (100.0, 200.0),
             height: 60.0,
             yaw: 155.0,
@@ -454,6 +455,12 @@ mod tests {
         let hatted = quads(&mut client, &world, &stand(Some(HAT), None));
         assert!(hatted > bare);
         assert!(quads(&mut client, &world, &stand(None, Some(HAT))) > bare);
+        let alone = LockerStand {
+            player: false,
+            ..stand(None, Some(HAT))
+        };
+        let pictured = quads(&mut client, &world, &alone);
+        assert!(pictured > 0 && pictured < bare);
         assert_eq!(client.cosmetics.hats.own, None);
 
         world.inventory.player_slots[6] = stack(ELYTRA);

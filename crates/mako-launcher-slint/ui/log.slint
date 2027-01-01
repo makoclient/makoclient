@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { Theme, UiSound } from "theme.slint";
 import { Pressable, FocusTrap } from "pressable.slint";
 import { CloseButton } from "changelog.slint";
@@ -72,6 +73,8 @@ export component LogDialog inherits Rectangle {
     TouchArea {
         clicked => { LogState.close(); }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

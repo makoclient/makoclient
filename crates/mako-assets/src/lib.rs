@@ -14,6 +14,7 @@ mod mips;
 mod mobs;
 mod pack;
 mod pack_blocks;
+mod pack_name;
 mod skin;
 mod store;
 mod tile_items;
@@ -64,7 +65,8 @@ pub use mobs::{
     GLINT_SIZE, MOB_AREA_HEIGHT, MOB_AREA_WIDTH, MOB_ORIGINS, MOB_TEXTURE_COUNT, MOB_TEXTURES,
     MobTexture, MobTextureSpec,
 };
-pub use pack::ResourcePack;
+pub use pack::{MAX_PACK_BYTES, ResourcePack};
+pub use pack_name::pack_file_name;
 pub use skin::{
     CAPE_HEIGHT, CAPE_WIDTH, LEGACY_SKIN_HEIGHT, MAX_TEXTURE_BYTES, convert_skin, player_cape,
     player_skin, player_skin_189,

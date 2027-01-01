@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
 
-use mako_assets::ResourcePack;
+use mako_assets::{MAX_PACK_BYTES, ResourcePack, pack_file_name};
 use reqwest::Url;
 use reqwest::blocking::{Client, Response};
 use serde::Deserialize;
@@ -16,11 +16,9 @@ const USER_AGENT: &str = concat!(
     env!("CARGO_PKG_VERSION"),
     " (resource pack browser)"
 );
-pub const MAX_PACK_BYTES: u64 = 200 * 1024 * 1024;
 pub const PAGE_SIZE: usize = 10;
 const MAX_JSON_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_ICON_BYTES: u64 = 1024 * 1024;
-const MAX_NAME_BYTES: usize = 100;
 const MAX_TITLE_CHARS: usize = 64;
 const MAX_DESCRIPTION_CHARS: usize = 300;
 const MAX_NAME_COLLISIONS: u32 = 99;
@@ -69,7 +67,6 @@ pub enum Failure {
     BadHash,
     SizeMismatch,
     TooLarge,
-    BadName,
     BadUrl,
     NoFile,
     Cancelled,
@@ -87,8 +84,7 @@ impl fmt::Display for Failure {
             Self::BadData => f.write_str("Modrinth sent data the client cannot read."),
             Self::BadHash => f.write_str("The download is damaged (hash does not match)."),
             Self::SizeMismatch => f.write_str("The download has the wrong size."),
-            Self::TooLarge => f.write_str("The pack is larger than 200 MB."),
-            Self::BadName => f.write_str("The pack file name is not safe."),
+            Self::TooLarge => f.write_str("The pack is larger than 2 GB."),
             Self::BadUrl => f.write_str("The pack link is not on Modrinth."),
             Self::NoFile => f.write_str("No ZIP file for this game version."),
             Self::Cancelled => f.write_str("Download cancelled."),
@@ -324,13 +320,14 @@ pub fn parse_versions(bytes: &[u8], game_version: &str) -> Result<PackFile, Fail
 }
 
 fn pack_file(file: &RawFile) -> Result<PackFile, Failure> {
-    if !file_name_is_safe(&file.filename) {
-        return Err(Failure::BadName);
-    }
+    let file_name = pack_file_name(&file.filename).ok_or(Failure::NoFile)?;
     if !Url::parse(&file.url).is_ok_and(|url| allowed_url(&url)) {
         return Err(Failure::BadUrl);
     }
-    if file.size == 0 || file.size > MAX_PACK_BYTES {
+    if file.size == 0 {
+        return Err(Failure::BadData);
+    }
+    if file.size > MAX_PACK_BYTES {
         return Err(Failure::TooLarge);
     }
     let sha512 = file.hashes.sha512.to_ascii_lowercase();
@@ -339,41 +336,10 @@ fn pack_file(file: &RawFile) -> Result<PackFile, Failure> {
     }
     Ok(PackFile {
         url: file.url.clone(),
-        file_name: file.filename.clone(),
+        file_name,
         sha512,
         size: file.size,
     })
-}
-
-pub fn file_name_is_safe(name: &str) -> bool {
-    const RESERVED: [&str; 4] = ["con", "prn", "aux", "nul"];
-    let Some(stem) = name
-        .len()
-        .checked_sub(4)
-        .filter(|_| name.len() <= MAX_NAME_BYTES)
-        .and_then(|at| name.get(..at).zip(name.get(at..)))
-        .filter(|(_, ext)| ext.eq_ignore_ascii_case(".zip"))
-        .map(|(stem, _)| stem)
-    else {
-        return false;
-    };
-    let lower = stem.to_ascii_lowercase();
-    let numbered = |prefix: &str| {
-        lower
-            .strip_prefix(prefix)
-            .is_some_and(|n| matches!(n.as_bytes(), [b'1'..=b'9']))
-    };
-    !stem.is_empty()
-        && stem == stem.trim()
-        && !stem.starts_with('.')
-        && !stem.ends_with('.')
-        && !stem.contains("..")
-        && !RESERVED.contains(&lower.as_str())
-        && !numbered("com")
-        && !numbered("lpt")
-        && stem
-            .chars()
-            .all(|c| c.is_alphanumeric() || " -_.()[]+,'&#!@~=".contains(c))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -496,9 +462,7 @@ pub fn store(
     file: &PackFile,
     progress: &Progress,
 ) -> Result<String, Failure> {
-    if !file_name_is_safe(&file.file_name) {
-        return Err(Failure::BadName);
-    }
+    let file_name = pack_file_name(&file.file_name).ok_or(Failure::NoFile)?;
     let limit = file.size.min(MAX_PACK_BYTES);
     std::fs::create_dir_all(dir).map_err(|_| Failure::Disk)?;
     let mut temp = tempfile::Builder::new()
@@ -537,7 +501,7 @@ pub fn store(
         return Err(Failure::BadHash);
     }
     temp.flush().map_err(|_| Failure::Disk)?;
-    let (path, name) = persist(temp, dir, &file.file_name)?;
+    let (path, name) = persist(temp, dir, &file_name)?;
     if ResourcePack::open(&path).is_err() {
         let _ = std::fs::remove_file(&path);
         return Err(Failure::InvalidPack);
@@ -575,6 +539,10 @@ mod tests {
     use std::io::Cursor;
 
     use super::*;
+    use crate::game_options::GameOptions;
+    use crate::pack_menu::{PackEntry, PackMenu};
+    use mako_assets::MinecraftDir;
+    use mako_client_v774::v774_packs;
 
     fn sha512_hex(bytes: &[u8]) -> String {
         hex(&Sha512::digest(bytes))
@@ -723,11 +691,7 @@ mod tests {
         let hash = "a".repeat(128);
         let cdn = "https://cdn.modrinth.com/data/a/Pack.zip";
         let cases = [
-            (
-                version_json("../Pack.zip", cdn, &hash, 10),
-                Failure::BadName,
-            ),
-            (version_json("Pack.jar", cdn, &hash, 10), Failure::BadName),
+            (version_json("Pack.jar", cdn, &hash, 10), Failure::NoFile),
             (
                 version_json("Pack.zip", "https://evil.example/Pack.zip", &hash, 10),
                 Failure::BadUrl,
@@ -741,11 +705,20 @@ mod tests {
                 version_json("Pack.zip", cdn, &hash, MAX_PACK_BYTES + 1),
                 Failure::TooLarge,
             ),
-            (version_json("Pack.zip", cdn, &hash, 0), Failure::TooLarge),
+            (version_json("Pack.zip", cdn, &hash, 0), Failure::BadData),
         ];
         for (json, failure) in cases {
             assert_eq!(parse_versions(json.as_bytes(), "1.8.9"), Err(failure));
         }
+    }
+
+    #[test]
+    fn a_pack_of_several_hundred_megabytes_is_accepted() {
+        let hash = "a".repeat(128);
+        let cdn = "https://cdn.modrinth.com/data/a/Pack.zip";
+        let json = version_json("Pack.zip", cdn, &hash, 900 * 1024 * 1024);
+        let file = parse_versions(json.as_bytes(), "1.8.9").unwrap();
+        assert_eq!(file.size, 900 * 1024 * 1024);
     }
 
     #[test]
@@ -758,43 +731,6 @@ mod tests {
         assert!(!ok("http://cdn.modrinth.com/a.zip"));
         assert!(!ok("https://user@cdn.modrinth.com/a.zip"));
         assert!(!ok("https://cdn.modrinth.com:8443/a.zip"));
-    }
-
-    #[test]
-    fn file_names_must_be_plain_zip_names() {
-        for good in [
-            "Pack.zip",
-            "Faithful 32x - 1.8.9.zip",
-            "a_b-c (2).ZIP",
-            "Zel\u{e9}.zip",
-        ] {
-            assert!(file_name_is_safe(good), "{good}");
-        }
-        let long = format!("{}.zip", "a".repeat(100));
-        for bad in [
-            "",
-            ".zip",
-            "pack.jar",
-            "pack",
-            "a/b.zip",
-            "a\\b.zip",
-            "..\\x.zip",
-            "a..b.zip",
-            ".hidden.zip",
-            "pack..zip",
-            "C:pack.zip",
-            "con.zip",
-            "NUL.zip",
-            "com1.zip",
-            "lpt9.zip",
-            " pack.zip",
-            "pa\0ck.zip",
-            "pa\nck.zip",
-            "pa?ck.zip",
-            long.as_str(),
-        ] {
-            assert!(!file_name_is_safe(bad), "{bad:?}");
-        }
     }
 
     #[test]
@@ -874,12 +810,55 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_name_is_refused_before_any_write() {
-        let dir = tempfile::tempdir().unwrap();
+    fn a_name_with_colour_codes_is_listed_and_downloaded_under_a_plain_name() {
+        let bytes = zip_bytes();
+        for game_version in ["1.8.9", "1.21.11"] {
+            let json = version_json(
+                "! §bOverflow [32x] edit.zip",
+                "https://cdn.modrinth.com/data/a/versions/b/pack.zip",
+                &sha512_hex(&bytes),
+                bytes.len() as u64,
+            )
+            .replace("1.8.9", game_version);
+            let file = parse_versions(json.as_bytes(), game_version).unwrap();
+            assert_eq!(file.file_name, "! Overflow [32x] edit.zip");
+
+            let root = tempfile::tempdir().unwrap();
+            let minecraft = MinecraftDir::at(root.path());
+            let dir = minecraft.resource_pack_dir();
+            let name = store(Cursor::new(bytes.clone()), &dir, &file, &Progress::new()).unwrap();
+            assert_eq!(name, file.file_name);
+
+            let installed = minecraft.resource_packs().unwrap();
+            let entries = || installed.iter().map(PackEntry::from).collect::<Vec<_>>();
+            assert_eq!(installed[0].name, name);
+
+            let mut menu = PackMenu::new(entries(), &[]);
+            menu.refresh(entries(), &name);
+            assert_eq!(menu.selected(), std::slice::from_ref(&name));
+
+            let mut options = GameOptions::parse("");
+            options.resource_packs = menu.selected();
+            let saved = GameOptions::parse(&options.to_text());
+            assert_eq!(saved.resource_packs, std::slice::from_ref(&name));
+            let stack = v774_packs::local_stack(&minecraft, &saved);
+            assert_eq!(stack.len(), 1);
+            assert_eq!(stack[0].name, name);
+        }
+    }
+
+    #[test]
+    fn a_hostile_name_stays_in_the_folder_and_overwrites_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("resourcepacks");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("_evil.zip"), b"mine").unwrap();
         let bytes = zip_bytes();
         let file = file_for(&bytes, "..\\evil.zip");
-        let result = store(Cursor::new(bytes), dir.path(), &file, &Progress::new());
-        assert_eq!(result, Err(Failure::BadName));
+        let name = store(Cursor::new(bytes), &dir, &file, &Progress::new()).unwrap();
+        assert_eq!(name, "_evil (2).zip");
+        assert_eq!(std::fs::read(dir.join("_evil.zip")).unwrap(), b"mine");
+        assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 1);
     }
 
     #[test]

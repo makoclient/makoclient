@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { Theme, ThemeArt } from "theme.slint";
 import { StudioPart, PickZone } from "pick.slint";
 import { Pressable, FocusTrap } from "pressable.slint";
@@ -436,6 +437,8 @@ export component SignInDialog inherits Rectangle {
     TouchArea {
         clicked => { root.close(); }
     }
+
+    TitleDrag { }
 
     FocusTrap {
         escape => {

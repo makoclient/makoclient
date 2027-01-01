@@ -1,4 +1,4 @@
-//! The models of the Cosmetics page: the own player in what is picked there, and hats alone on their tiles.
+//! The models of the Cosmetics and Store pages: the own player in what is picked there, and hats alone on their tiles.
 
 use glam::{Mat4, Vec3};
 use mako_render::player_model::{InventoryLook, inventory_matrix};
@@ -39,7 +39,12 @@ impl EntitiesV774Client {
             layers: ALL_LAYERS,
             bare: true,
         };
-        self.fill_inventory_player(world, uuid, hands, look, matrix, mesh);
+        if stand.player {
+            self.fill_inventory_player(world, uuid, hands, look, matrix, mesh);
+        } else {
+            mesh.clear();
+            mesh.set_gui_lamps(true);
+        }
         for picture in &stand.pictures {
             self.draw_picture(picture, stand.feet, mesh);
         }

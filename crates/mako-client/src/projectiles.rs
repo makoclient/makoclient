@@ -225,6 +225,9 @@ pub struct Projectiles {
     accumulator: f64,
     by_id: HashMap<i32, Tracked>,
     drops: HashMap<i32, TrackedDrop>,
+    /// The projectile the player sits on, which flies on the player's ticks.
+    ridden: Option<i32>,
+    ridden_partial: f32,
     scratch: Vec<Aabb>,
     boxes: Vec<HitBox>,
     /// Whom the orbs may fly to in this tick.
@@ -237,6 +240,7 @@ impl Projectiles {
     pub fn clear(&mut self) {
         self.by_id.clear();
         self.drops.clear();
+        self.ridden = None;
         self.impacts.clear();
         self.trails.clear();
         self.accumulator = 0.0;
@@ -290,6 +294,31 @@ impl Projectiles {
         self.drops.get(&id).map(|tracked| tracked.item.position())
     }
 
+    /// Where a rider's vehicle is when the client moves it itself.
+    pub fn ridden_position(&self, id: i32) -> Option<[f64; 3]> {
+        self.dropped_position(id).or_else(|| self.position(id))
+    }
+
+    pub fn ride(&mut self, vehicle: Option<i32>) {
+        self.ridden = vehicle;
+    }
+
+    /// One flight tick of the ridden projectile, which the rider's tick follows.
+    pub fn tick_ridden(&mut self, world: &World) -> Option<[f64; 3]> {
+        let tracked = self.by_id.get_mut(&self.ridden?)?;
+        tracked.projectile.tick(world, &[], &mut self.scratch);
+        if let Some(at) = tracked.projectile.take_impact()
+            && self.impacts.len() < MAX_IMPACTS
+        {
+            self.impacts.push((tracked.object, at));
+        }
+        Some(tracked.projectile.position())
+    }
+
+    pub fn set_ridden_partial(&mut self, partial: f32) {
+        self.ridden_partial = partial;
+    }
+
     pub fn hidden(&self, id: i32) -> bool {
         self.by_id
             .get(&id)
@@ -313,7 +342,10 @@ impl Projectiles {
                 break;
             }
             hit_boxes(&world.entities, own_box, &mut self.boxes);
-            for tracked in self.by_id.values_mut() {
+            for (id, tracked) in &mut self.by_id {
+                if self.ridden == Some(*id) {
+                    continue;
+                }
                 tracked
                     .projectile
                     .tick(world, &self.boxes, &mut self.scratch);
@@ -352,6 +384,11 @@ impl Projectiles {
                 shake: 0.0,
             });
         }
+        let t = if self.ridden == Some(id) {
+            self.ridden_partial
+        } else {
+            t
+        };
         self.by_id
             .get(&id)
             .map(|tracked| tracked.projectile.sample(t))

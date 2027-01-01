@@ -13,6 +13,8 @@ const MAX_TICKS_PER_FRAME: u32 = 10;
 pub enum Phase<'a> {
     Tick,
     Before(&'a mut Player, &'a mut World, &'a mut Input),
+    /// Where the ridden vehicle is, for whoever moves it before its rider's tick.
+    Vehicle(&'a mut Option<[f64; 3]>, &'a World),
     After(&'a TickOutput, &'a Player, &'a World),
 }
 
@@ -182,6 +184,7 @@ impl Sim {
             if self.ready(world) {
                 let mut tick_input = *input;
                 each(Phase::Before(&mut self.player, world, &mut tick_input))?;
+                each(Phase::Vehicle(&mut self.ride_anchor, world))?;
                 let output = self.move_player(world, &tick_input);
                 each(Phase::After(&output, &self.player, world))?;
             }

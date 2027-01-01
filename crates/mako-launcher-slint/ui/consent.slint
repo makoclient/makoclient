@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { Theme } from "theme.slint";
 import { DialogButton } from "updates.slint";
 import { FocusTrap } from "pressable.slint";
@@ -15,6 +16,8 @@ export component ConsentDialog inherits Rectangle {
 
     // Swallows clicks: the question stays until it is answered.
     TouchArea { }
+
+    TitleDrag { }
 
     // No Escape: the question has no close button either.
     FocusTrap {

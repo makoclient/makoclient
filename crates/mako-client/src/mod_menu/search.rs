@@ -401,7 +401,7 @@ impl ModMenu {
             self.open_peakstone();
         }
         for (place, name, hint, keywords) in PLACES {
-            if everything || place == Place::Locker {
+            if everything || matches!(place, Place::Locker | Place::Store(_)) {
                 index.add(Target::Place(place), name, "Page", (hint, ""), keywords);
             }
         }
@@ -421,8 +421,8 @@ impl ModMenu {
         }
         self.index_settings(&mut index);
         self.index_locker(&mut index);
+        self.index_cosmetics(&mut index);
         if everything {
-            self.index_cosmetics(&mut index);
             for (at, status) in self.peakstone.installed.iter().enumerate() {
                 index.add(
                     Target::Installed(at),

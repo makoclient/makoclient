@@ -1,3 +1,4 @@
+import { TitleDrag } from "title_drag.slint";
 import { MakoMark } from "mark.slint";
 import { Theme, ThemeParts, ThemeArt, UiSound, Tip } from "theme.slint";
 import { PartsSection, HudSection } from "studio_parts.slint";
@@ -595,6 +596,8 @@ component FrameDialog inherits Rectangle {
         scroll-event(event) => { accept }
     }
 
+    TitleDrag { }
+
     panel := Rectangle {
         property <length> view-width: min(root.width - 6 * Theme.rem, 44 * Theme.rem,
             (root.height - 12 * Theme.rem) * SettingsState.frame-aspect);
@@ -731,6 +734,65 @@ component FrameDialog inherits Rectangle {
     }
 }
 
+/// Asks before the studio's window closes with unsaved work.
+component LeaveDialog inherits Rectangle {
+    callback confirmed;
+    background: Theme.a(Theme.bg, 224);
+
+    TouchArea {
+        clicked => { SettingsState.studio-leaving = false; }
+    }
+
+    TitleDrag { }
+
+    FocusTrap {
+        escape => { SettingsState.studio-leaving = false; }
+
+        Rectangle {
+            width: min(28 * Theme.rem, root.width - 2 * Theme.rem);
+            height: box.preferred-height;
+            background: Theme.surface;
+            border-radius: Theme.radius;
+            border-width: 1px;
+            border-color: Theme.edge;
+
+            TouchArea { }
+
+            box := VerticalLayout {
+                padding: 1.25 * Theme.rem;
+                spacing: Theme.rem;
+
+                Text {
+                    text: "Close without saving?";
+                    color: Theme.text;
+                    font-size: 1.125 * Theme.rem;
+                    font-weight: Theme.semibold;
+                }
+                Text {
+                    text: "Your changes to this theme are not saved.";
+                    color: Theme.soft;
+                    font-size: 0.875 * Theme.rem;
+                    wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    spacing: 0.5 * Theme.rem;
+
+                    DialogButton {
+                        label: "Close without saving";
+                        clicked => { root.confirmed(); }
+                    }
+                    DialogButton {
+                        label: "Keep editing";
+                        accent: true;
+                        clicked => { SettingsState.studio-leaving = false; }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The Theme Studio: the editor on the left, the live launcher on the right. Every change shows on the preview at
 /// once (Rust previews the draft); Save writes a `.makotheme`. In its own window (`window-mode`) its header is the
 /// window's title bar.
@@ -750,6 +812,15 @@ export component ThemeStudio inherits Rectangle {
     changed alt-held => { Snapping.alt = root.alt-held; }
 
     function close() {
+        if root.window-mode && SettingsState.studio-unsaved(SettingsState.editor-name) {
+            SettingsState.studio-leaving = true;
+            return;
+        }
+        root.leave();
+    }
+
+    function leave() {
+        SettingsState.studio-leaving = false;
         SettingsState.studio-open = false;
         StudioLayers.reset();
         SettingsState.studio-closed();
@@ -826,7 +897,9 @@ export component ThemeStudio inherits Rectangle {
         FocusTrap {
             takes-paste: true;
             escape => {
-                if SettingsState.frame-open {
+                if SettingsState.studio-leaving {
+                    SettingsState.studio-leaving = false;
+                } else if SettingsState.frame-open {
                     SettingsState.frame-open = false;
                 } else if StudioEdit.edit-mode {
                     StudioEdit.edit-mode = false;
@@ -1075,7 +1148,7 @@ export component ThemeStudio inherits Rectangle {
                                 Rectangle { horizontal-stretch: 1; }
                             }
                             if SettingsState.editor-gradient-on: Field {
-                                label: "Colours";
+                                label: "From";
                                 PathField {
                                     width: 6.5 * Theme.rem;
                                     text <=> SettingsState.editor-gradient-from;
@@ -1086,6 +1159,10 @@ export component ThemeStudio inherits Rectangle {
                                             SettingsState.editor-gradient-angle);
                                     }
                                 }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
+                            if SettingsState.editor-gradient-on: Field {
+                                label: "To";
                                 PathField {
                                     width: 6.5 * Theme.rem;
                                     text <=> SettingsState.editor-gradient-to;
@@ -1438,7 +1515,7 @@ export component ThemeStudio inherits Rectangle {
                         label: "Compare";
                         icon: "M12 3v18M4 6h5v12H4zM15 6h5v12h-5z";
                         on: StudioCompare.on;
-                        tip: "Before is the last saved version, or the default look for a new theme.";
+                        tip: "Before is the last saved version, or the default look for a new theme. Drag the divider to compare.";
                         toggled => { StudioCompare.on = !StudioCompare.on; }
                     }
                     VerticalLayout {
@@ -1447,16 +1524,12 @@ export component ThemeStudio inherits Rectangle {
                             text: "Safe area: shows what figures should not cover (the Play button, the navigation, the text; in game the logo, buttons and notes). Dragged figures snap to the preview's edges and centre, to other figures and to these boxes. Hold Alt to drag freely.";
                         }
                     }
-                    VerticalLayout {
-                        alignment: center;
-                        InfoTip {
-                            text: "Before is the last saved version, or the default look for a new theme. Drag the divider to compare.";
-                        }
-                    }
                     ContrastChip { }
                     Text {
                         horizontal-stretch: 1;
-                        text: stage.tight ? "" : StudioEdit.edit-mode ? "Click a part to edit it" : "Alt-click a part to edit it";
+                        text: stage.tight ? "" : StudioEdit.edit-mode ? "Click a part" : "Alt-click a part";
+                        // Gone rather than cut off when the warning chip takes the room.
+                        visible: self.width >= self.preferred-width;
                         color: Theme.muted;
                         font-size: 0.8125 * Theme.rem;
                         vertical-alignment: center;
@@ -1523,6 +1596,9 @@ export component ThemeStudio inherits Rectangle {
             }
 
             if SettingsState.frame-open: FrameDialog { }
+            if SettingsState.studio-leaving: LeaveDialog {
+                confirmed => { root.leave(); }
+            }
         }
     }
 }

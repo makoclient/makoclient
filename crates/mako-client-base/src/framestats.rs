@@ -1,7 +1,11 @@
+use std::fmt::{self, Write as _};
+use std::mem::{Discriminant, discriminant};
 use std::time::{Duration, Instant};
 
+use mako_protocol::client::ServerEvent;
 use mako_render::GpuTimings;
 use mako_world::{BlockState, Entity, EntityKind, FixedPos, SectionPos, World};
+use rustc_hash::FxHashMap;
 
 pub const PHASES: [&str; 13] = [
     "game tick",
@@ -29,6 +33,7 @@ pub const EVENTS: usize = LABELS + 1;
 pub const RECORD_STAGES: usize = PHASES.len() + RECORD_PHASES.len();
 
 const SLOW_INPUT_MS: f32 = 1.0;
+const PACKET_TYPES: usize = 256;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlowInput {
@@ -66,6 +71,124 @@ impl StageRecord {
 
     pub fn take(&mut self) -> Option<[Duration; RECORD_STAGES]> {
         self.0.as_mut().map(std::mem::take)
+    }
+}
+
+#[derive(Default)]
+struct NameWriter {
+    name: String,
+}
+
+impl fmt::Write for NameWriter {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        for c in text.chars() {
+            if !(c.is_ascii_alphanumeric() || c == '_') || self.name.len() >= 48 {
+                return Err(fmt::Error);
+            }
+            self.name.push(c);
+        }
+        Ok(())
+    }
+}
+
+/// Counts the packets of one game by their kind, for the performance recording.
+pub struct PacketCounter<E = ServerEvent> {
+    enabled: bool,
+    arrived: bool,
+    index: FxHashMap<Discriminant<E>, usize>,
+    names: Vec<String>,
+    counts: Vec<u32>,
+}
+
+impl<E> Default for PacketCounter<E> {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            arrived: false,
+            index: FxHashMap::with_capacity_and_hasher(PACKET_TYPES, Default::default()),
+            names: Vec::with_capacity(PACKET_TYPES),
+            counts: Vec::with_capacity(PACKET_TYPES),
+        }
+    }
+}
+
+impl<E: fmt::Debug> PacketCounter<E> {
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    /// Whether a packet came in since the last call, recorder on or off.
+    pub fn take_arrived(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
+    }
+
+    pub fn count(&mut self, event: &E) {
+        self.arrived = true;
+        if !self.enabled {
+            return;
+        }
+        let key = discriminant(event);
+        let slot = match self.index.get(&key) {
+            Some(&slot) => slot,
+            None => self.add(key, event),
+        };
+        if let Some(count) = self.counts.get_mut(slot) {
+            *count = count.saturating_add(1);
+        }
+    }
+
+    fn add(&mut self, key: Discriminant<E>, event: &E) -> usize {
+        let mut writer = NameWriter::default();
+        let _ = write!(writer, "{event:?}");
+        let slot = self.names.len();
+        self.names.push(writer.name);
+        self.counts.push(0);
+        self.index.insert(key, slot);
+        slot
+    }
+
+    /// A packet that reaches the game in another shape than an event.
+    pub fn count_named(&mut self, name: &str) {
+        self.arrived = true;
+        if !self.enabled {
+            return;
+        }
+        let slot = match self.names.iter().position(|known| known == name) {
+            Some(slot) => slot,
+            None => {
+                self.names.push(name.to_owned());
+                self.counts.push(0);
+                self.names.len() - 1
+            }
+        };
+        if let Some(count) = self.counts.get_mut(slot) {
+            *count = count.saturating_add(1);
+        }
+    }
+}
+
+pub trait CountedPackets {
+    /// Adds what was counted since the last call to `totals` and returns how much that was.
+    fn drain_into(&mut self, totals: &mut FxHashMap<String, u32>) -> u32;
+}
+
+impl<E> CountedPackets for PacketCounter<E> {
+    fn drain_into(&mut self, totals: &mut FxHashMap<String, u32>) -> u32 {
+        let mut all = 0u32;
+        for (name, count) in self.names.iter().zip(self.counts.iter_mut()) {
+            if *count == 0 {
+                continue;
+            }
+            all = all.saturating_add(*count);
+            match totals.get_mut(name.as_str()) {
+                Some(total) => *total = total.saturating_add(*count),
+                None => {
+                    totals.insert(name.clone(), *count);
+                }
+            }
+            *count = 0;
+        }
+        all
     }
 }
 
@@ -755,6 +878,30 @@ pub fn tick_heavy(world: &mut World, tick: u64, dirty: &mut Vec<SectionPos>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_arrival_is_reported_once_with_the_recorder_off() {
+        let mut packets: PacketCounter = PacketCounter::default();
+        assert!(!packets.take_arrived());
+        packets.count(&ServerEvent::Statistics(Vec::new()));
+        assert!(packets.names.is_empty());
+        assert!(packets.take_arrived());
+        assert!(!packets.take_arrived());
+    }
+
+    #[test]
+    fn packets_counted_by_name_add_up_with_those_counted_by_kind() {
+        let mut packets: PacketCounter = PacketCounter::default();
+        packets.set_enabled(true);
+        packets.count(&ServerEvent::Statistics(Vec::new()));
+        packets.count_named("Statistics");
+        packets.count_named("Chunk");
+        let mut totals = FxHashMap::default();
+        assert_eq!(packets.drain_into(&mut totals), 3);
+        assert_eq!(totals.get("Statistics"), Some(&2));
+        assert_eq!(totals.get("Chunk"), Some(&1));
+        assert_eq!(packets.drain_into(&mut totals), 0);
+    }
 
     #[test]
     fn stages_are_kept_only_while_the_recording_is_on() {

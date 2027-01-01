@@ -423,6 +423,10 @@ impl World {
         }
     }
 
+    pub fn column_count(&self) -> usize {
+        self.columns.len()
+    }
+
     pub fn set_has_sky_light(&mut self, has_sky_light: bool) {
         self.has_sky_light = has_sky_light;
     }

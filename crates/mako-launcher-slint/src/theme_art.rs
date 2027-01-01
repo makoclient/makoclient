@@ -304,6 +304,13 @@ fn mirror(pixels: &mut Pixels) {
     }
 }
 
+impl Loaded {
+    #[cfg(test)]
+    pub fn has_background(&self) -> bool {
+        self.background.is_some()
+    }
+}
+
 pub fn load(path: &Path, cache: &PictureCache) -> Option<Loaded> {
     from_bundle(&ThemeBundle::load_file(path).ok()?, cache)
 }

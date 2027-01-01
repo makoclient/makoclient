@@ -47,7 +47,6 @@ impl DirtyQueue {
         self.columns.is_empty()
     }
 
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.columns.values().map(Vec::len).sum()
     }

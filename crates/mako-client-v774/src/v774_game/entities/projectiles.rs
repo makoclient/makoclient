@@ -115,7 +115,7 @@ pub fn trident_glints(entity: &Entity) -> bool {
     )
 }
 
-fn server_state(entity: &Entity) -> ServerState {
+pub(crate) fn server_state(entity: &Entity) -> ServerState {
     let flags = match entity.metadata.get(&ARROW_FLAGS_INDEX) {
         Some(EntityDataValue::Byte(flags)) => *flags,
         _ => 0,

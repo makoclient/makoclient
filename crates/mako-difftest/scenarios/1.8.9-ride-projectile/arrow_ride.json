@@ -1,0 +1,60 @@
+{
+ "name": "arrow_ride",
+ "projectiles": true,
+ "wire": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    8,
+    3,
+    60
+   ],
+   "id": 1,
+   "meta": 0
+  }
+ ],
+ "steps": [
+  {
+   "ticks": 26,
+   "keys": ""
+  }
+ ],
+ "events": [
+  {
+   "tick": 3,
+   "ride_projectile": {
+    "action": "start",
+    "name": "Arrow",
+    "type": 60,
+    "offset": [
+     0.0,
+     3.0,
+     0.0
+    ],
+    "velocity": [
+     0.0,
+     0.4,
+     0.8
+    ]
+   }
+  },
+  {
+   "tick": 20,
+   "ride_projectile": {
+    "action": "destroy"
+   }
+  }
+ ]
+}

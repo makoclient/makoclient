@@ -19,9 +19,14 @@ pub enum Section {
     Hud,
     Post,
     World,
+    EntityBoxes,
+    EntityPictures,
+    EntityWorn,
+    EntityEffects,
+    EntityShared,
 }
 
-pub const SECTIONS: [Section; 15] = [
+pub const SECTIONS: [Section; 20] = [
     Section::Cull,
     Section::Sky,
     Section::FarTerrain,
@@ -37,6 +42,11 @@ pub const SECTIONS: [Section; 15] = [
     Section::Hud,
     Section::Post,
     Section::World,
+    Section::EntityBoxes,
+    Section::EntityPictures,
+    Section::EntityWorn,
+    Section::EntityEffects,
+    Section::EntityShared,
 ];
 
 impl Section {
@@ -57,6 +67,11 @@ impl Section {
             Self::Hud => "hud and text",
             Self::Post => "post and blur",
             Self::World => "world pass",
+            Self::EntityBoxes => "entity boxes and shadows",
+            Self::EntityPictures => "entity maps and large pictures",
+            Self::EntityWorn => "entity armour and held items",
+            Self::EntityEffects => "entity glint and see-through layers",
+            Self::EntityShared => "entity names and displays",
         }
     }
 

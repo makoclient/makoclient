@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use url::Url;
@@ -19,6 +20,7 @@ pub const INSTALL_HANDOFF_DELAY: Duration = Duration::from_secs(2);
 pub const INSTALL_MARKER: &str = "update-target";
 const AUTO_INSTALL_DELAY: Duration = Duration::from_secs(4);
 const CHANNEL_TOKEN: &str = "{channel}";
+pub const BLOCKED_BY_WINDOWS: &str = "Windows app control, for example Smart App Control, blocked the installer because Mako is not code signed yet. You can keep playing this version.";
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -312,7 +314,10 @@ impl Staged {
                     "The update could not be installed.".to_string()
                 }),
         };
-        if result.is_err() {
+        if result
+            .as_ref()
+            .is_err_and(|message| message != BLOCKED_BY_WINDOWS)
+        {
             let _ = fs::remove_file(marker);
         }
         result
@@ -356,13 +361,24 @@ fn record_install(path: &Path, version: &str) -> io::Result<()> {
     fs::write(path, version)
 }
 
-pub fn take_install_confirmation(path: &Path, current_version: &str) -> Option<String> {
+fn install_target(path: &Path) -> Option<String> {
     let mut target = String::new();
     File::open(path)
         .ok()?
         .take(256)
         .read_to_string(&mut target)
         .ok()?;
+    Some(target)
+}
+
+pub fn failed_install(path: &Path, current_version: &str) -> Option<String> {
+    let target = install_target(path)?;
+    let newer = Version::parse(&target).ok()? > Version::parse(current_version).ok()?;
+    newer.then_some(target)
+}
+
+pub fn take_install_confirmation(path: &Path, current_version: &str) -> Option<String> {
+    let target = install_target(path)?;
     if target != current_version {
         return None;
     }
@@ -421,6 +437,13 @@ impl Updates {
         let failed = install_dir.as_deref().and_then(delta::failed_version);
         self.with_inner(|inner| inner.failed_version = failed);
         self.delta_dir = install_dir;
+        self
+    }
+
+    pub fn with_failed_install(self, version: Option<String>) -> Self {
+        if version.is_some() {
+            self.with_inner(|inner| inner.failed_version = version);
+        }
         self
     }
 
@@ -923,6 +946,46 @@ mod tests {
         );
         assert_eq!(take_install_confirmation(&marker, "0.2.0"), None);
         Ok(())
+    }
+
+    #[test]
+    fn an_install_that_did_not_arrive_is_not_repeated_on_its_own() {
+        let dir = tempfile::tempdir().expect("dir");
+        let marker = dir.path().join(INSTALL_MARKER);
+        assert_eq!(failed_install(&marker, "0.1.35"), None);
+        fs::write(&marker, "0.2.0").expect("marker");
+        assert_eq!(failed_install(&marker, "0.2.0"), None);
+        assert_eq!(failed_install(&marker, "0.2.1"), None);
+        let failed = failed_install(&marker, "0.1.35");
+        assert_eq!(failed.as_deref(), Some("0.2.0"));
+        let updates = enabled().with_failed_install(failed);
+        let failed = updates.failed_version();
+        assert_eq!(retry_plan(failed.as_deref(), "0.2.0", false), Retry::Skip);
+        assert_eq!(
+            retry_plan(failed.as_deref(), "0.2.0", true),
+            Retry::FullOnly
+        );
+        assert_eq!(retry_plan(failed.as_deref(), "0.2.1", false), Retry::Normal);
+    }
+
+    #[test]
+    fn an_install_that_windows_blocked_is_remembered_at_the_next_start() {
+        struct Fails(&'static str);
+        impl FullInstall for Fails {
+            fn install(self: Box<Self>) -> Result<(), String> {
+                Err(self.0.into())
+            }
+        }
+        let dir = tempfile::tempdir().expect("dir");
+        let marker = dir.path().join(INSTALL_MARKER);
+        for (message, left) in [
+            ("The update could not be written to disk.", None),
+            (BLOCKED_BY_WINDOWS, Some("0.2.0")),
+        ] {
+            let staged = Staged::full("0.2.0".into(), Box::new(Fails(message)));
+            assert_eq!(staged.install(&marker, &marker), Err(message.to_string()));
+            assert_eq!(failed_install(&marker, "0.1.35").as_deref(), left);
+        }
     }
 
     #[test]

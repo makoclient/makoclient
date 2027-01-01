@@ -123,7 +123,6 @@ impl Run<'_> {
             .or_else(|| window.available_monitors().next())
             .and_then(|monitor| monitor.refresh_rate_millihertz());
         let mut opened = None;
-        mako_render::request_gpu_timing(true);
         for backends in backend_candidates() {
             let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
                 backends,

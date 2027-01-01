@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           files="$(gh api --paginate "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files" --jq '.[] | .filename, (.previous_filename // empty)')"
           unused='\.md$|^docs/images/|^brand/'
-          used='^docs/(server-control-features|16-server-mod-control)\.md$|^docs/images/wallpapers/|^brand/(icons|cosmetics)/'
+          used='^docs/(server-control-features|16-server-mod-control)\.md$|^docs/images/wallpapers/|^brand/(icons|cosmetics|pixel-themes/themes)/'
           docs_only=false
           if [ -n "$files" ] && ! grep -qvE "$unused" <<<"$files" && ! grep -qE "$used" <<<"$files"; then
             docs_only=true

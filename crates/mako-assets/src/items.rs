@@ -6,6 +6,7 @@ use rayon::prelude::*;
 use rustc_hash::FxHashMap;
 use serde_json::Value;
 
+use crate::block_models::turn_element_point;
 use crate::item_definitions::{
     MISSING_MODEL, is_model_texture, look_parts, missing_texture, special_item,
 };
@@ -884,39 +885,6 @@ fn vec3(value: Option<&Value>) -> Option<Vec3> {
     Some([get(0)?, get(1)?, get(2)?])
 }
 
-fn element_rotation(element: &Value, p: Vec3) -> Vec3 {
-    let Some(rotation) = element.get("rotation") else {
-        return p;
-    };
-    let origin = vec3(rotation.get("origin")).unwrap_or([8.0, 8.0, 8.0]);
-    let angle = rotation.get("angle").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-    let axis = rotation.get("axis").and_then(Value::as_str).unwrap_or("y");
-    let rescale = rotation
-        .get("rescale")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let d = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
-    let mut r = match axis {
-        "x" => rotate_x(d, angle),
-        "z" => rotate_z(d, angle),
-        _ => rotate_y(d, angle),
-    };
-    if rescale {
-        let k = 1.0 / angle.to_radians().cos();
-        let keep = match axis {
-            "x" => 0,
-            "z" => 2,
-            _ => 1,
-        };
-        for (i, v) in r.iter_mut().enumerate() {
-            if i != keep {
-                *v *= k;
-            }
-        }
-    }
-    [r[0] + origin[0], r[1] + origin[1], r[2] + origin[2]]
-}
-
 pub(crate) fn bake_element(
     element: &Value,
     textures: &HashMap<String, String>,
@@ -936,8 +904,8 @@ pub(crate) fn bake_element(
             continue;
         };
         let rotated_normal =
-            element_rotation(element, [8.0 + normal[0], 8.0 + normal[1], 8.0 + normal[2]]);
-        let pivot = element_rotation(element, [8.0, 8.0, 8.0]);
+            turn_element_point(element, [8.0 + normal[0], 8.0 + normal[1], 8.0 + normal[2]]);
+        let pivot = turn_element_point(element, [8.0, 8.0, 8.0]);
         let local = normalize([
             rotated_normal[0] - pivot[0],
             rotated_normal[1] - pivot[1],
@@ -970,7 +938,7 @@ pub(crate) fn bake_element(
         let mut tex = [[0.0; 2]; 4];
         let mut depth = 0.0;
         for (i, &(s, t)) in corners.iter().enumerate() {
-            let p = element_rotation(element, face_point(face, from, to, s, t));
+            let p = turn_element_point(element, face_point(face, from, to, s, t));
             let q = transform.point([p[0] / 16.0, p[1] / 16.0, p[2] / 16.0]);
             pos[i] = [q[0], q[1]];
             depth += q[2];
@@ -1029,8 +997,9 @@ pub(crate) fn bake_held_element(
             _ => default_uv(face, from, to),
         };
         let turns = spec.get("rotation").and_then(Value::as_i64).unwrap_or(0) / 90;
-        let pivot = element_rotation(element, [8.0, 8.0, 8.0]);
-        let pushed = element_rotation(element, [8.0 + normal[0], 8.0 + normal[1], 8.0 + normal[2]]);
+        let pivot = turn_element_point(element, [8.0, 8.0, 8.0]);
+        let pushed =
+            turn_element_point(element, [8.0 + normal[0], 8.0 + normal[1], 8.0 + normal[2]]);
         let normal = normalize([
             pushed[0] - pivot[0],
             pushed[1] - pivot[1],
@@ -1042,7 +1011,7 @@ pub(crate) fn bake_held_element(
             .iter()
             .enumerate()
         {
-            let p = element_rotation(element, face_point(face, from, to, s, t));
+            let p = turn_element_point(element, face_point(face, from, to, s, t));
             corners[i] = p.map(|v| v / 16.0);
             let (su, tv) = match turns.rem_euclid(4) {
                 1 => (t, 1.0 - s),
@@ -1695,6 +1664,9 @@ fn bake_look<'a>(
         let Some(mut sprite) = baked.or_else(missing_model) else {
             continue;
         };
+        if sprite.model.quads.is_empty() {
+            continue;
+        }
         let shown = |quad: &HeldQuad| tints.get(usize::from(quad.tint)) != Some(&None);
         sprite.model.quads.retain(shown);
         let tints: Vec<Tint> = tints
@@ -2128,7 +2100,7 @@ fn bake_model_v774(
 }
 
 /// [`bake_model_v774`]; with `stand_in`, a texture that is not there shows the missing one instead
-/// of leaving its faces out.
+/// of leaving its faces out, and a model without any shape has no quads.
 fn bake_model_with(
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     model: &str,
@@ -2194,7 +2166,13 @@ fn bake_model_with(
             }
         }
     }
-    if wanted.is_empty() || wanted.len() > (HELD_COLUMNS * HELD_COLUMNS) as usize {
+    let faceless = |element: &Value| {
+        let faces = element.get("faces").and_then(Value::as_object);
+        faces.is_none_or(serde_json::Map::is_empty)
+    };
+    let blank =
+        stand_in && elements.map_or(layers.is_empty(), |elements| elements.iter().all(faceless));
+    if wanted.is_empty() && !blank || wanted.len() > (HELD_COLUMNS * HELD_COLUMNS) as usize {
         return None;
     }
     // The spears' in-hand textures are twice the usual size, and only they keep it in the first
@@ -2251,7 +2229,7 @@ fn bake_model_with(
             }
         }
     }
-    if quads.is_empty() {
+    if quads.is_empty() && !blank {
         return None;
     }
     let display = |keys: [&str; 2]| {
@@ -2830,6 +2808,14 @@ mod tests {
                 "assets/minecraft/models/item/generated.json",
                 r#"{"parent":"builtin/generated"}"#.to_string(),
             ),
+            (
+                "assets/shop/models/blank.json",
+                r#"{"elements":[]}"#.to_string(),
+            ),
+            (
+                "assets/shop/models/orphan.json",
+                r#"{"parent":"shop:nowhere"}"#.to_string(),
+            ),
         ]);
         let png = crate::encode_png(&Image {
             width: 16,
@@ -2874,6 +2860,11 @@ mod tests {
         assert!(bake_held_v774(&mut read, "look:", ICON).is_none());
         let lost = bake_held_v774(&mut read, "look:minecraft:builtin/missing", ICON).unwrap();
         assert_eq!(lost.model.quads.len(), 6);
+        assert!(bake_held_v774(&mut read, "look:shop:blank", ICON).is_none());
+        let beside = bake_held_v774(&mut read, "look:shop:blank+shop:item/a", ICON).unwrap();
+        assert_eq!(beside.model.quads.len(), half);
+        let orphan = bake_held_v774(&mut read, "look:shop:orphan", ICON).unwrap();
+        assert_eq!(orphan, lost);
         let at = |[x, y]: [f32; 2]| (y as u32 * HELD_ATLAS + x as u32) as usize * 4;
         let first = at(lost.textures[0].at);
         assert_eq!(lost.atlas.rgba[first..first + 4], [0, 0, 0, 255]);
@@ -2922,6 +2913,40 @@ mod tests {
         let top = bake_state_v774(&mut read, "oak_slab", &[("type", "top")], 0, ICON).unwrap();
         assert_eq!(face(bottom), (0.5, 1.0));
         assert_eq!(face(top), (0.5, -1.0));
+    }
+
+    /// 1.21.11 turns an element about x, then y, then z.
+    #[test]
+    fn an_element_of_a_look_turns_about_three_axes() {
+        let model = r##"{"textures":{"t":"shop:item/a"},"elements":[{
+            "from":[8,0,8],"to":[8,8,16],
+            "rotation":{"origin":[8,8,8],"x":90,"y":90,"z":30},
+            "faces":{"east":{"texture":"#t"}}
+        }]}"##;
+        let png = crate::encode_png(&Image {
+            width: 16,
+            height: 16,
+            rgba: vec![255; 16 * 16 * 4],
+        })
+        .unwrap();
+        let mut read = |path: &str| match path {
+            "assets/shop/models/item/a.json" => Some(model.as_bytes().to_vec()),
+            "assets/shop/textures/item/a.png" => Some(png.clone()),
+            _ => None,
+        };
+        let sprite = bake_held_v774(&mut read, "look:shop:item/a", ICON).unwrap();
+        let (sin, cos) = 30f32.to_radians().sin_cos();
+        let corners = sprite.model.quads[0].corners;
+        for want in [
+            [0.0, 0.0],
+            [-cos, -sin],
+            [sin, -cos],
+            [sin - cos, -sin - cos],
+        ] {
+            let want = [0.5 + want[0] / 2.0, 0.5 + want[1] / 2.0, 0.5];
+            let near = |p: &[f32; 3]| (0..3).all(|i| (p[i] - want[i]).abs() < 1e-4);
+            assert!(corners.iter().any(near), "{want:?} {corners:?}");
+        }
     }
 
     /// The recorded brightness of both planes of a poppy in eight turns is that of a face along z

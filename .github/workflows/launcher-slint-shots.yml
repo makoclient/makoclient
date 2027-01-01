@@ -6,6 +6,8 @@ on:
     paths:
       - 'crates/mako-launcher-slint/**'
       - 'launcher/assets/**'
+      - 'crates/mako-mods/src/game_theme.rs'
+      - 'brand/pixel-themes/themes/**'
       - 'tools/measure-launcher-start.py'
       - '.github/workflows/launcher-slint-shots.yml'
   workflow_dispatch:
@@ -53,6 +55,16 @@ jobs:
           for state in performance privacy privacy-off updates import about servers error theme-editor; do
             target/debug/mako-launcher-slint --screenshot "shots/settings-$state.png" --page settings --state "$state"
           done
+          for state in appearance studio studio-simple studio-other studio-frame studio-window studio-window-mods \
+            studio-window-packs studio-window-servers studio-window-settings studio-window-edit studio-window-light \
+            studio-window-dark studio-window-contrast studio-window-game studio-window-game-edit \
+            studio-window-safe-area studio-window-layers studio-window-layers-game studio-window-compare \
+            studio-window-leaving; do
+            target/debug/mako-launcher-slint --screenshot "shots/settings-$state.png" --page settings --state "$state"
+          done
+          for state in studio studio-window; do
+            target/debug/mako-launcher-slint --screenshot "shots/settings-$state-1024x528.png" --page settings --state "$state" --size 1024x528
+          done
           target/debug/mako-launcher-slint --screenshot shots/play-1024x640.png --size 1024x640
           # The smallest screen the pages are made for: 1280x720 at 125 % with a taskbar.
           for page in play mods packs servers settings; do
@@ -84,6 +96,22 @@ jobs:
           for state in list empty add edit error remove locked; do
             target/debug/mako-launcher-slint --screenshot "shots/servers-$state.png" --page servers --state "$state"
           done
+      - name: The four themes, as their theme files and as "Match game theme" shows them
+        run: |
+          set -euo pipefail
+          for theme in mako sakura autumn winter; do
+            MAKO_LAUNCHER_THEME="$PWD/brand/pixel-themes/themes/$theme-pixel.makotheme" \
+              target/debug/mako-launcher-slint --screenshot "shots/theme-file-$theme.png" --page play --state signed-in
+          done
+          for theme in Default Sakura Autumn Winter; do
+            mkdir -p "game-$theme/mods"
+            printf '{"version":1,"menu_theme":"%s"}' "$theme" > "game-$theme/mods/player.json"
+            for page in play mods packs servers settings; do
+              MAKO_CONFIG_DIR="$PWD/game-$theme" target/debug/mako-launcher-slint --screenshot "shots/game-$theme-$page.png" --page "$page"
+            done
+          done
+      - name: The theme picker
+        run: target/debug/mako-launcher-slint --screenshot shots/settings-appearance.png --page settings --state appearance
       - uses: actions/upload-artifact@v7
         with:
           name: launcher-slint-shots

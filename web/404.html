@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page not found · Mako Client</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#02060f">
+<link rel="icon" href="/assets/mako-favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/favicon-48.png" sizes="48x48" type="image/png">
+<link rel="icon" href="/assets/favicon-96.png" sizes="96x96" type="image/png">
+<link rel="icon" href="/assets/favicon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
+<link rel="preload" href="/assets/fonts/poppins-latin-600-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<canvas id="world" aria-hidden="true"></canvas>
+<div class="world-veil" aria-hidden="true"></div>
+
+<nav class="nav" aria-label="Main">
+  <div class="nav-in">
+    <a class="brand" href="/" aria-label="Mako Client home">
+      <svg viewBox="0 -2 462 302" aria-hidden="true">
+        <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+        <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+        <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+      </svg>
+      <span>mako <em>client</em></span>
+    </a>
+    <div class="nav-links">
+      <a href="/#menu">In game</a>
+      <a href="/#why">Why Mako</a>
+      <a class="wide-only" href="/#faq">FAQ</a>
+      <a class="wide-only" href="/server-control">For servers</a>
+      <a class="nav-icon" href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer" aria-label="Discord" title="Discord"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"/></svg></a>
+      <a class="nav-icon" href="https://github.com/makoclient/makoclient" rel="noopener noreferrer" aria-label="Source code on GitHub" title="Source code on GitHub"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    </div>
+    <a class="btn btn-sm" href="/download"><svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 2v8M4.5 6.8 8 10.3l3.5-3.5M2.5 13.5h11"/></svg>Download</a>
+  </div>
+</nav>
+
+<main id="content" class="page">
+  <section class="head">
+    <h1>Page not found.</h1>
+    <p class="lead">There is nothing at this address.</p>
+    <p><a class="btn" href="/">Go to the home page</a> <a class="btn ghost" href="/download">Download</a></p>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="foot-grid">
+    <div class="foot-brand">
+      <a class="brand" href="/" aria-label="Mako Client home">
+        <svg viewBox="0 -2 462 302" aria-hidden="true">
+          <path fill="#EEF4FA" d="M1.5 216.2C21.8 189.5 48 166.5 74.3 145.5C100.7 124.5 130 105.9 159.9 90.7C165.7 60.3 153.9 27.5 138.8 0.6C181.6 -3 225.8 26.2 256 56C289.4 49.5 325.2 44.3 359 46.3C391.4 48.1 431.1 52.2 459 69.1C424.4 87.8 383.4 106.8 344.7 106.7C304.3 106.6 263.9 112.4 224.5 121.3C185 130.3 146.1 142.8 108.8 158.2C71.3 173.7 36 194.6 1.5 216.2Z"/>
+          <path fill="#0772FE" d="M31.3 212.4C79.2 185.1 133.2 166.1 186.9 153.1C180.6 175.6 182.1 193.3 195.3 212.2C200.9 192.2 212.2 173.2 227.5 158.9C242.8 144.8 260.6 132.2 281.2 127.7C301.5 123.3 322.4 119.2 343.2 119.3C363.2 119.4 383.8 107.4 401.6 98.1C420 88.5 438.7 78.5 457.6 70C441.7 93.9 416.2 112.2 391 127.2C365.8 142.3 338.1 153.9 309.8 162.5C282.2 171 255.2 191.6 242.8 217.8C230.7 243.2 248.9 277.1 268.2 297.4C240.8 287.4 216 269.2 193 251C170 232.8 148 207.8 119 203.2C90 198.5 59.8 207.1 31.3 212.4Z"/>
+          <path fill="#0772FE" d="M344.1 69.2C360.5 70.1 377.4 70.2 393.5 73.4C385.9 77.7 376 79.1 367.1 82.3C364.3 83.3 346.4 73.2 344.1 69.2Z"/>
+        </svg>
+        <span>mako <em>client</em></span>
+      </a>
+      <p>Rust PvP client for Minecraft: Java Edition.</p>
+    </div>
+    <nav aria-label="Client">
+      <b class="foot-h">Client</b>
+      <a href="/#menu">In game</a>
+      <a href="/#why">Why Mako</a>
+      <a href="/download">Download</a>
+      <a href="https://github.com/makoclient/makoclient" rel="noopener noreferrer">Source code</a>
+    </nav>
+    <nav aria-label="Trust and servers">
+      <b class="foot-h">Trust &amp; Servers</b>
+      <a href="/server-control">For servers</a>
+      <a href="/privacy">Privacy</a>
+      <a href="/stats">Player stats</a>
+      <a href="/download">Official downloads</a>
+      <a href="/#faq">FAQ</a>
+    </nav>
+    <nav aria-label="Community">
+      <b class="foot-h">Community</b>
+      <a href="https://discord.gg/nRaSdfs26F" rel="noopener noreferrer">Discord</a>
+      <a href="mailto:privacy@makoclient.com">Contact privacy</a>
+    </nav>
+  </div>
+  <div class="foot-bar">
+    <div class="foot-legal">
+      <p>© 2026 Mako Client · Not an official Minecraft product. Not approved by or associated with Mojang or Microsoft.</p>
+      <a class="foot-up" href="#content">Back to top ↑</a>
+    </div>
+  </div>
+</footer>
+<script src="/world.js"></script>
+<script src="/world-bg.js"></script>
+</body>
+</html>

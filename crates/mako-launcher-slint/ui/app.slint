@@ -22,8 +22,9 @@ import { StudioPick, StudioPart, StudioEdit, StudioLayers, StudioIssues, Contras
 import { StudioCompare } from "studio_compare.slint";
 import { Snapping, SnapQuery, SnapHit } from "snap.slint";
 import { Intro, IntroDrop, IntroSheet } from "intro.slint";
+import { TitleBar, TitleDrag } from "title_drag.slint";
 
-export { Messages, Intro, StudioVariants, StudioParts, PartColorRow, PartNumberRow, PartSwatch, Theme, ThemeParts, ThemeArt, UiSound, ThemeParticles, ParticleShape, Drift, PlayState, AccountState, ServersState, Reach, ServerRow, ModsState, PacksState, ImportState, QuickSetupState, UpdateState, CrashState, PillKind, SettingsState, ThemeCard, StudioSlot, ConsentState, DiscordState, DiscordStep, ChangelogState, NoteLine, ReleaseEntry, LogState, FocusMemory, Page, StudioPick, StudioPart, StudioEdit, StudioLayers, StudioIssues, ContrastRow, Snapping, SnapQuery, SnapHit, StudioCompare }
+export { Messages, Intro, StudioVariants, StudioParts, PartColorRow, PartNumberRow, PartSwatch, Theme, ThemeParts, ThemeArt, UiSound, ThemeParticles, ParticleShape, Drift, PlayState, AccountState, ServersState, Reach, ServerRow, ModsState, PacksState, ImportState, QuickSetupState, UpdateState, CrashState, PillKind, SettingsState, ThemeCard, StudioSlot, ConsentState, DiscordState, DiscordStep, ChangelogState, NoteLine, ReleaseEntry, LogState, FocusMemory, Page, StudioPick, StudioPart, StudioEdit, StudioLayers, StudioIssues, ContrastRow, Snapping, SnapQuery, SnapHit, StudioCompare, TitleBar }
 
 
 export component AppWindow inherits Window {
@@ -71,7 +72,9 @@ export component AppWindow inherits Window {
     title: root.studio-only ? "Theme Studio" : root.product-name;
     icon: @image-url("../../../launcher/assets/mark.svg");
     no-frame: !Theme.native-title-bar;
-    resize-border-width: 6px;
+    // A maximised window has no edges to resize; its top edge moves it, as in every Windows program.
+    out property <length> resize-edge: root.maximized ? 0px : 6px;
+    resize-border-width: root.resize-edge;
     preferred-width: min(root.wanted-width, root.room-width);
     preferred-height: min(root.wanted-height, root.room-height);
     min-width: min(1024px, root.room-width);
@@ -146,6 +149,10 @@ export component AppWindow inherits Window {
         // Click-away layer: a click anywhere else closes the menu.
         TouchArea {
             clicked => { AccountState.menu-open = false; }
+        }
+
+        TitleDrag {
+            bar-pressed => { AccountState.menu-open = false; }
         }
 
         FocusTrap {

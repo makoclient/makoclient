@@ -1,6 +1,6 @@
 //! The whole window without a screen: messages on every page, the keyboard on long pages, small windows.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,8 +10,8 @@ use slint::{ComponentHandle, Rgb8Pixel};
 use crate::intro_tests::{Show, different};
 use crate::messages;
 use crate::ui::{
-    AccountState, ConsentState, DiscordState, DiscordStep, Messages, Page, PlayState,
-    SettingsState, UpdateState,
+    AccountState, ChangelogState, ConsentState, CrashState, DiscordState, DiscordStep, ImportState,
+    LogState, Messages, Page, PlayState, QuickSetupState, ServersState, SettingsState, UpdateState,
 };
 
 const PAGES: [(Page, &str); 5] = [
@@ -211,4 +211,62 @@ fn the_sign_in_code_can_be_copied() {
     show.press(Key::Tab);
     show.press(Key::Return);
     assert_eq!(show.copied(), Some(code.to_string()));
+}
+
+#[test]
+fn the_top_bar_moves_the_window_under_every_dialog() {
+    let show = Show::open("signed-in");
+    let presses = Rc::new(Cell::new(0));
+    show.app.on_title_bar_pressed({
+        let presses = presses.clone();
+        move || presses.set(presses.get() + 1)
+    });
+    let app = &show.app;
+    let press_bar = |dialog: &str| {
+        show.picture();
+        let before = presses.get();
+        show.press_at(8.0, 36.0);
+        assert_eq!(presses.get(), before + 1, "no move under {dialog}");
+    };
+    press_bar("nothing");
+
+    let account = app.global::<AccountState>();
+    account.set_menu_open(true);
+    press_bar("the account menu");
+    assert!(!account.get_menu_open());
+    account.set_dialog_open(true);
+    press_bar("the sign-in");
+    assert!(account.get_dialog_open());
+    account.set_dialog_open(false);
+
+    macro_rules! dialog {
+        ($state:ty, $set:ident, $get:ident) => {
+            let state = app.global::<$state>();
+            state.$set(true);
+            press_bar(stringify!($state));
+            assert!(state.$get(), "{} closed", stringify!($state));
+            state.$set(false);
+        };
+    }
+    dialog!(ChangelogState, set_open, get_open);
+    dialog!(LogState, set_open, get_open);
+    dialog!(CrashState, set_open, get_open);
+    dialog!(ImportState, set_dialog_open, get_dialog_open);
+    dialog!(QuickSetupState, set_dialog_open, get_dialog_open);
+    dialog!(ConsentState, set_open, get_open);
+    dialog!(PlayState, set_picker_open, get_picker_open);
+
+    show.turn_to(Page::Servers, "list");
+    dialog!(ServersState, set_form_open, get_form_open);
+    dialog!(ServersState, set_remove_open, get_remove_open);
+}
+
+#[test]
+fn a_maximised_window_has_no_resize_edges() {
+    let show = Show::open("signed-in");
+    assert_eq!(show.app.get_resize_edge(), 6.0);
+    show.app.window().set_maximized(true);
+    assert_eq!(show.app.get_resize_edge(), 0.0);
+    show.app.window().set_maximized(false);
+    assert_eq!(show.app.get_resize_edge(), 6.0);
 }

@@ -14,9 +14,6 @@ use slint::ComponentHandle;
 use crate::ui::{Page, SettingsState};
 use crate::{appearance, front, launcher, pages, placement};
 
-/// Whether players can open the studio: only in Dev builds, until it is ready.
-pub const AVAILABLE: bool = mako_launcher_core::account::DEV_BUILD;
-
 pub const FLAG: &str = "--theme-studio";
 pub const THEME_FLAG: &str = "--theme";
 
@@ -175,7 +172,15 @@ pub fn run(theme: Option<PathBuf>) -> Result<()> {
         None => settings.invoke_studio_opened(),
     }
     watch_requests(folders.config.clone(), studio.clone(), app.as_weak());
-    app.window().on_close_requested(|| {
+    let window = app.as_weak();
+    app.window().on_close_requested(move || {
+        if let Some(app) = window.upgrade() {
+            let settings = app.global::<SettingsState>();
+            if settings.invoke_studio_unsaved(settings.get_editor_name()) {
+                settings.set_studio_leaving(true);
+                return slint::CloseRequestResponse::KeepWindowShown;
+            }
+        }
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
@@ -192,11 +197,6 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|arg| (*arg).to_owned()).collect()
-    }
-
-    #[test]
-    fn the_studio_is_offered_only_in_a_dev_build() {
-        assert_eq!(AVAILABLE, cfg!(feature = "dev"));
     }
 
     #[test]

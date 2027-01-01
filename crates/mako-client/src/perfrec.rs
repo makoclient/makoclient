@@ -1,18 +1,18 @@
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 use std::fs::File;
 use std::io::{BufWriter, Write as _};
-use std::mem::{Discriminant, discriminant};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use mako_protocol::client::ServerEvent;
 use mako_render::{GpuFrame, PASSES, SECTIONS, TimingMode};
 use rustc_hash::FxHashMap;
+use winit::event::WindowEvent;
 
+pub use crate::framestats::PacketCounter;
 use crate::framestats::{
-    EVENTS, LOOP_GAP, NETWORK, PHASES, RECORD_PHASES, RECORD_STAGES, SlowInput,
+    CountedPackets, EVENTS, LOOP_GAP, NETWORK, PHASES, RECORD_PHASES, RECORD_STAGES, SlowInput,
 };
 
 pub const STAGES: usize = RECORD_STAGES;
@@ -295,9 +295,8 @@ impl GpuInfo {
         info: &wgpu::AdapterInfo,
         present_mode: wgpu::PresentMode,
         mode: TimingMode,
-        requested: bool,
     ) -> Self {
-        let timed = requested && mode != TimingMode::Unsupported;
+        let timed = mode != TimingMode::Unsupported;
         Self {
             adapter: info.name.clone(),
             backend: format!("{:?}", info.backend),
@@ -306,11 +305,7 @@ impl GpuInfo {
                 .trim()
                 .to_owned(),
             present_mode: format!("{present_mode:?}"),
-            timing: if requested {
-                mode.name()
-            } else {
-                "off until restart"
-            },
+            timing: mode.name(),
             timed,
         }
     }
@@ -451,6 +446,37 @@ struct Second {
     draw_calls: u32,
 }
 
+const FOCUS_LOST: u8 = 1;
+const FOCUS_GAINED: u8 = 2;
+const RESIZED: u8 = 4;
+const MOVED: u8 = 8;
+const CURSOR_LEFT: u8 = 16;
+const SYSTEM_KEY: u8 = 32;
+const WINDOW_NAMES: [(u8, &str); 6] = [
+    (FOCUS_LOST, "focus lost"),
+    (FOCUS_GAINED, "focus gained"),
+    (RESIZED, "resized"),
+    (MOVED, "moved"),
+    (CURSOR_LEFT, "cursor left"),
+    (SYSTEM_KEY, "alt or system key"),
+];
+
+fn window_change(event: &WindowEvent) -> u8 {
+    match event {
+        WindowEvent::Focused(false) => FOCUS_LOST,
+        WindowEvent::Focused(true) => FOCUS_GAINED,
+        WindowEvent::Resized(_) => RESIZED,
+        WindowEvent::Moved(_) => MOVED,
+        WindowEvent::CursorLeft { .. } => CURSOR_LEFT,
+        WindowEvent::ModifiersChanged(modifiers)
+            if modifiers.state().alt_key() || modifiers.state().super_key() =>
+        {
+            SYSTEM_KEY
+        }
+        _ => 0,
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Spike {
     at: f32,
@@ -459,6 +485,7 @@ struct Spike {
     cause: usize,
     stages: [f32; STAGES],
     input: Option<SlowInput>,
+    window: u8,
     context: Context,
     second: Second,
     gpu_frame: u64,
@@ -534,6 +561,20 @@ impl Spike {
                 input.event, input.screen, input.ms,
             );
         }
+        if self.window != 0 {
+            out.push_str(",\"window\":[");
+            let mut first = true;
+            for (bit, name) in WINDOW_NAMES {
+                if self.window & bit != 0 {
+                    if !first {
+                        out.push(',');
+                    }
+                    first = false;
+                    let _ = write!(out, "\"{name}\"");
+                }
+            }
+            out.push(']');
+        }
         out.push_str(",\"ctx\":");
         self.context.write_json(out);
         let _ = write!(
@@ -582,97 +623,6 @@ impl Minute {
     }
 }
 
-#[derive(Default)]
-struct NameWriter {
-    name: String,
-}
-
-impl fmt::Write for NameWriter {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        for c in text.chars() {
-            if !(c.is_ascii_alphanumeric() || c == '_') || self.name.len() >= 48 {
-                return Err(fmt::Error);
-            }
-            self.name.push(c);
-        }
-        Ok(())
-    }
-}
-
-pub struct PacketCounter {
-    enabled: bool,
-    arrived: bool,
-    index: FxHashMap<Discriminant<ServerEvent>, usize>,
-    names: Vec<String>,
-    counts: Vec<u32>,
-}
-
-impl Default for PacketCounter {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            arrived: false,
-            index: FxHashMap::with_capacity_and_hasher(PACKET_TYPES, Default::default()),
-            names: Vec::with_capacity(PACKET_TYPES),
-            counts: Vec::with_capacity(PACKET_TYPES),
-        }
-    }
-}
-
-impl PacketCounter {
-    pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled = enabled;
-    }
-
-    /// Whether a packet came in since the last call, recorder on or off.
-    pub fn take_arrived(&mut self) -> bool {
-        std::mem::take(&mut self.arrived)
-    }
-
-    pub fn count(&mut self, event: &ServerEvent) {
-        self.arrived = true;
-        if !self.enabled {
-            return;
-        }
-        let key = discriminant(event);
-        let slot = match self.index.get(&key) {
-            Some(&slot) => slot,
-            None => self.add(key, event),
-        };
-        if let Some(count) = self.counts.get_mut(slot) {
-            *count = count.saturating_add(1);
-        }
-    }
-
-    fn add(&mut self, key: Discriminant<ServerEvent>, event: &ServerEvent) -> usize {
-        let mut writer = NameWriter::default();
-        let _ = write!(writer, "{event:?}");
-        let slot = self.names.len();
-        self.names.push(writer.name);
-        self.counts.push(0);
-        self.index.insert(key, slot);
-        slot
-    }
-
-    fn drain_into(&mut self, totals: &mut FxHashMap<String, u32>) -> u32 {
-        let mut all = 0u32;
-        for (name, count) in self.names.iter().zip(self.counts.iter_mut()) {
-            if *count == 0 {
-                continue;
-            }
-            all = all.saturating_add(*count);
-            match totals.get_mut(name.as_str()) {
-                Some(total) => *total = total.saturating_add(*count),
-                None => {
-                    totals.insert(name.clone(), *count);
-                }
-            }
-            *count = 0;
-        }
-        all
-    }
-}
-
 fn top_packets(totals: &FxHashMap<String, u32>) -> Vec<(String, u32)> {
     let mut rows: Vec<(String, u32)> = totals
         .iter()
@@ -693,6 +643,7 @@ pub struct Recorder {
     last_end: Option<Instant>,
     stages: [f32; STAGES],
     input: Option<SlowInput>,
+    window: u8,
     ring: Vec<f32>,
     scratch: Vec<f32>,
     head: usize,
@@ -747,6 +698,7 @@ impl Recorder {
             last_end: None,
             stages: [0.0; STAGES],
             input: None,
+            window: 0,
             ring: vec![0.0; RING],
             scratch: vec![0.0; RING],
             head: 0,
@@ -829,7 +781,13 @@ impl Recorder {
         }
         self.stages = [0.0; STAGES];
         self.input = None;
+        self.window = 0;
         self.gap_spent = 0.0;
+    }
+
+    /// Notes what happened to the window, so that a long frame says whether the player left it.
+    pub fn window_event(&mut self, event: &WindowEvent) {
+        self.window |= window_change(event);
     }
 
     pub fn input(&mut self, input: SlowInput) {
@@ -863,7 +821,7 @@ impl Recorder {
         now: Instant,
         context: Context,
         meshes: u32,
-        packets: Option<&mut PacketCounter>,
+        packets: Option<&mut dyn CountedPackets>,
     ) -> bool {
         self.last_end = Some(now);
         self.context = Context {
@@ -985,6 +943,7 @@ impl Recorder {
                     cause,
                     stages,
                     input: self.input,
+                    window: self.window,
                     context,
                     second: self.second,
                     gpu_frame: self.gpu_frame,
@@ -1169,6 +1128,7 @@ mod tests {
             cause: EVENTS,
             stages: [0.0; STAGES],
             input: recorder.input,
+            window: 0,
             context: Context::default(),
             second: Second::default(),
             gpu_frame: 0,
@@ -1265,6 +1225,7 @@ mod tests {
             cause: cause(40.0, &stages),
             stages,
             input: None,
+            window: 0,
             context: Context {
                 in_game: true,
                 entities: 120,
@@ -1300,7 +1261,7 @@ mod tests {
         let t0 = Instant::now();
         let mut recorder =
             Recorder::start(dir.path().to_path_buf(), t0, GpuInfo::default()).expect("recorder");
-        let mut packets = PacketCounter::default();
+        let mut packets = <PacketCounter>::default();
         let context = Context {
             in_game: true,
             ..Context::default()
@@ -1345,22 +1306,12 @@ mod tests {
     }
 
     #[test]
-    fn an_arrival_is_reported_once_with_the_recorder_off() {
-        let mut packets = PacketCounter::default();
-        assert!(!packets.take_arrived());
-        packets.count(&ServerEvent::Statistics(Vec::new()));
-        assert!(packets.names.is_empty());
-        assert!(packets.take_arrived());
-        assert!(!packets.take_arrived());
-    }
-
-    #[test]
     fn frames_outside_a_world_or_without_focus_are_ignored() {
         let dir = tempfile::tempdir().expect("temp dir");
         let t0 = Instant::now();
         let mut recorder =
             Recorder::start(dir.path().to_path_buf(), t0, GpuInfo::default()).expect("recorder");
-        let mut packets = PacketCounter::default();
+        let mut packets = <PacketCounter>::default();
         let mut at = t0;
         for context in [
             Context::default(),
@@ -1426,6 +1377,48 @@ mod tests {
     }
 
     #[test]
+    fn a_spike_says_that_the_player_left_the_window_during_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let t0 = Instant::now();
+        let mut recorder =
+            Recorder::start(dir.path().to_path_buf(), t0, GpuInfo::default()).expect("recorder");
+        let context = Context {
+            in_game: true,
+            ..Context::default()
+        };
+        let mut at = t0;
+        let mut frame = |recorder: &mut Recorder, ms: u64, left: bool| {
+            recorder.begin(at);
+            at += Duration::from_millis(ms);
+            recorder.end(at, context, 0, None);
+            if left {
+                recorder.window_event(&WindowEvent::Focused(false));
+            }
+        };
+        for _ in 0..400 {
+            frame(&mut recorder, 8, false);
+        }
+        frame(&mut recorder, 40, true);
+        frame(&mut recorder, 40, false);
+        recorder.begin(at);
+        drop(recorder);
+        let file = std::fs::read_dir(dir.path())
+            .expect("dir")
+            .next()
+            .expect("file")
+            .expect("entry")
+            .path();
+        let text = std::fs::read_to_string(file).expect("read");
+        let spikes: Vec<_> = text
+            .lines()
+            .filter(|line| line.contains("\"kind\":\"spike\""))
+            .collect();
+        assert_eq!(spikes.len(), 2);
+        assert!(spikes[0].contains("\"window\":[\"focus lost\"]"));
+        assert!(!spikes[1].contains("\"window\""));
+    }
+
+    #[test]
     fn spike_and_minute_lines_carry_gpu_pass_times() {
         let spike = Spike {
             at: 3.0,
@@ -1434,6 +1427,7 @@ mod tests {
             cause: UNMEASURED,
             stages: [0.0; STAGES],
             input: None,
+            window: 0,
             context: Context::default(),
             second: Second::default(),
             gpu_frame: 7,
@@ -1498,7 +1492,7 @@ mod tests {
             ..GpuInfo::default()
         };
         let mut recorder = Recorder::start(dir.path().to_path_buf(), t0, gpu).expect("recorder");
-        let mut packets = PacketCounter::default();
+        let mut packets = <PacketCounter>::default();
         let context = Context {
             in_game: true,
             ..Context::default()

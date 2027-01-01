@@ -2205,7 +2205,7 @@ impl GlslPipeline {
                 if let Some(shadows) = parts.shadows {
                     shadows.draw(pass);
                 }
-                parts.entities_v774.draw(pass);
+                parts.entities_v774.draw(pass, None);
                 if self.entities.is_some() {
                     parts.entities.draw_extras(pass);
                 } else {

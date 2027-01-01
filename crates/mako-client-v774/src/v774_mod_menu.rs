@@ -79,9 +79,10 @@ pub struct MenuReply {
     pub kill_sound: bool,
 }
 
-/// The player model of the Cosmetics page. Places and sizes are in GUI pixels.
+/// The models of the Cosmetics and Store pages. Places and sizes are in GUI pixels.
 #[derive(Debug, Clone)]
 pub struct LockerStand {
+    pub player: bool,
     pub feet: (f32, f32),
     pub height: f32,
     pub yaw: f32,

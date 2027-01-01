@@ -106,31 +106,55 @@ impl GameTheme {
     /// The launcher look for the menu preset. A custom accent colour replaces the preset's.
     pub fn launcher(&self) -> LauncherTheme {
         let mut palette = preset_palette(self.menu_theme);
-        if self.accent != DEFAULT_ACCENT {
-            palette.accent = Some(self.accent);
-        }
+        self.tint(&mut palette);
         LauncherTheme {
             palette,
             ..LauncherTheme::default()
         }
     }
+
+    /// Puts a custom accent colour over a palette.
+    pub fn tint(&self, palette: &mut LauncherPalette) {
+        if self.accent != DEFAULT_ACCENT {
+            palette.accent = Some(self.accent);
+            palette.accent_hover = None;
+            palette.accent_bright = None;
+        }
+    }
 }
 
 fn preset_palette(theme: MenuTheme) -> LauncherPalette {
-    let colors = |bg, surface, surface_hover, text, text_dim, accent| LauncherPalette {
+    let colors = |[
+        bg,
+        surface,
+        surface_hover,
+        text,
+        text_dim,
+        accent,
+        accent_hover,
+        accent_bright,
+    ]: [u32; 8]| LauncherPalette {
         bg: Some(bg),
         surface: Some(surface),
         surface_hover: Some(surface_hover),
         text: Some(text),
         text_dim: Some(text_dim),
         accent: Some(accent),
+        accent_hover: Some(accent_hover),
+        accent_bright: Some(accent_bright),
         ..LauncherPalette::default()
     };
     match theme {
         MenuTheme::Default => LauncherPalette::default(),
-        MenuTheme::Sakura => colors(0x180d14, 0x23141d, 0x3a2231, 0xfdeef4, 0xb58a9f, 0xe0508a),
-        MenuTheme::Autumn => colors(0x16100a, 0x211810, 0x382919, 0xf8eddc, 0xb39a78, 0xe07a2f),
-        MenuTheme::Winter => colors(0x0a1118, 0x111b25, 0x1d2f40, 0xeaf5ff, 0x8aa6bd, 0x5ab4e8),
+        MenuTheme::Sakura => colors([
+            0xffe3ec, 0xfff8fa, 0xffcfde, 0x43162c, 0xa03a66, 0xf0447f, 0xe63a76, 0xd62a68,
+        ]),
+        MenuTheme::Autumn => colors([
+            0xffe8cc, 0xfffaf2, 0xffd6a3, 0x4a1c0c, 0x9a4a1c, 0xe8541a, 0xdc4c14, 0xc4400c,
+        ]),
+        MenuTheme::Winter => colors([
+            0xdcecff, 0xfafdff, 0xbfdcff, 0x0e2850, 0x2f62a3, 0x1f7fe6, 0x1a74d8, 0x1263c2,
+        ]),
     }
 }
 
@@ -164,7 +188,7 @@ mod tests {
             }
         }
         let sakura = &palettes[1].palette;
-        assert_eq!(sakura.accent, Some(0xe0508a));
+        assert_eq!(sakura.accent, Some(0xf0447f));
         assert!(sakura.bg.is_some() && sakura.surface.is_some() && sakura.text.is_some());
     }
 
@@ -174,7 +198,7 @@ mod tests {
         assert_eq!(plain.logo_accent(None), BRAND_BLUE);
         assert_eq!(plain.logo_accent(Some(0x123456)), 0x123456);
         let sakura = config(MenuTheme::Sakura, DEFAULT_ACCENT);
-        assert_eq!(sakura.logo_accent(None), 0xe0508a);
+        assert_eq!(sakura.logo_accent(None), 0xf0447f);
         let custom = config(MenuTheme::Sakura, 0x445566);
         assert_eq!(custom.logo_accent(None), 0x445566);
         assert_eq!(custom.logo_accent(Some(0x123456)), 0x123456);
@@ -195,7 +219,9 @@ mod tests {
     fn a_custom_accent_replaces_the_preset_accent() {
         let theme = GameTheme::from_config(&config(MenuTheme::Winter, 0x123456));
         assert_eq!(theme.launcher().palette.accent, Some(0x123456));
-        assert_eq!(theme.launcher().palette.bg, Some(0x0a1118));
+        assert_eq!(theme.launcher().palette.bg, Some(0xdcecff));
+        assert_eq!(theme.launcher().palette.accent_hover, None);
+        assert_eq!(theme.launcher().palette.accent_bright, None);
         let plain = GameTheme::from_config(&config(MenuTheme::Default, 0x123456));
         assert_eq!(plain.launcher().palette.accent, Some(0x123456));
         assert_eq!(plain.launcher().palette.bg, None);

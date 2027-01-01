@@ -7,6 +7,7 @@
 
 mod logic;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,8 @@ use crate::launcher::{self, Handle};
 use crate::messages;
 use crate::ui::{AppWindow, ListRow, Messages, PacksState, RowTag};
 use logic::{Card, View};
+
+const PROGRESS_TIME: Duration = Duration::from_secs(60);
 
 pub const NAME: &str = "packs";
 
@@ -237,14 +240,24 @@ impl Controller {
                 rows.set_row_data(index, row);
             }
         }
+        let window = self.window.clone();
         self.task(move |places| {
-            let file = packs::install(
-                &packs::Http::new()?,
-                places,
-                &card.id,
-                &card.title,
-                &card.license_id,
-            )?;
+            let title = card.title.clone();
+            let shown = Cell::new(u64::MAX);
+            let http = packs::Http::new()?.reporting(move |done, total| {
+                let Some(percent) = (done * 100).checked_div(total) else {
+                    return;
+                };
+                if shown.replace(percent) != percent {
+                    let size = total.div_ceil(1024 * 1024);
+                    messages::post(
+                        &window,
+                        &format!("Downloading {title}: {percent}% of {size} MB"),
+                        PROGRESS_TIME,
+                    );
+                }
+            });
+            let file = packs::install(&http, places, &card.id, &card.title, &card.license_id)?;
             Ok(format!(
                 "{file} installed. Turn it on in the game under Options, Resource Packs."
             ))

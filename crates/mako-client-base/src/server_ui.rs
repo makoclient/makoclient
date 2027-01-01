@@ -159,6 +159,13 @@ pub fn name_tag_visible(board: &Scoreboard, local: &str, target: &str, invisible
     !invisible
 }
 
+const OWN_COPY_REACH: f64 = 3.0;
+
+pub fn is_own_copy(local: &str, name: &str, at: [f64; 3], feet: [f64; 3]) -> bool {
+    let apart: f64 = (0..3).map(|axis| (at[axis] - feet[axis]).powi(2)).sum();
+    name == local && apart < OWN_COPY_REACH * OWN_COPY_REACH
+}
+
 pub fn invisible_to_viewer(board: &Scoreboard, local: &str, target: &str, invisible: bool) -> bool {
     if !invisible {
         return false;
