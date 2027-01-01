@@ -52,7 +52,7 @@ fn beside_words(rel: vec3<f32>) -> f32 {
             open += clouds.open[i] * (1.0 - smoothstep(0.0, 0.16, length(beside)));
         }
     }
-    return 1.0 - 0.8 * min(open, 1.0);
+    return 1.0 - min(open, 1.0);
 }
 
 fn cloud(v: VertexOut) -> vec4<f32> {
