@@ -128,7 +128,7 @@ cat > "$apps/eu.makomc.launcher.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=Mako Launcher
-Comment=Free, open-source Minecraft 1.8.9 PvP client
+Comment=Free, open-source Minecraft client for 1.8.9 PvP and 1.21.11
 Exec=$bin/mako-launcher
 Icon=$icon
 Terminal=false

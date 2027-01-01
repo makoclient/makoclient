@@ -5,7 +5,7 @@
 <h1 align="center">Mako Client</h1>
 
 <p align="center">
-  A free, open-source PvP client for Minecraft: Java Edition 1.8.9, written in Rust from scratch.<br>
+  A free, open-source PvP client for Minecraft: Java Edition 1.8.9 and 1.21.11, written in Rust from scratch.<br>
   <a href="https://makoclient.com">Website</a> ·
   <a href="https://github.com/makoclient/makoclient/releases">Download</a> ·
   <a href="https://discord.gg/nRaSdfs26F">Discord</a> ·
@@ -16,7 +16,7 @@
   <img src="docs/images/readme/title.webp" alt="Mako Client title screen" width="720">
 </p>
 
-Mako is its own engine, not a mod for the Java game. It joins 1.8.9 servers (offline mode and Microsoft accounts), has a singleplayer world built into the client, and comes with its own launcher. Game assets are read at run time from your own Minecraft install; none are in this repository.
+Mako is its own engine, not a mod for the Java game. It joins 1.8.9 and 1.21.11 servers (offline mode and Microsoft accounts), has a singleplayer world built into the client, and comes with its own launcher. Game assets are read at run time from your own Minecraft install; none are in this repository.
 
 It is a beta. Expect bugs, and please [report them](https://github.com/makoclient/makoclient/issues).
 
@@ -28,7 +28,7 @@ It is a beta. Expect bugs, and please [report them](https://github.com/makoclien
 | **Themes** | **Settings and accent colours** |
 | <img src="docs/images/readme/theme-sakura.webp" alt="The mod menu in the Sakura theme" width="420"> | <img src="docs/images/readme/settings.webp" alt="Theme, wallpaper and accent colour settings" width="420"> |
 
-- **Plays like vanilla 1.8.9.** Movement and combat are checked tick for tick against more than 1,400 scenes recorded with the real 1.8.9 client (`crates/mako-difftest`), and a Grim anticheat suite runs on every change that touches movement or combat.
+- **Plays like vanilla.** Movement and combat are checked tick for tick against scenes recorded with the real game, more than 1,400 of them from 1.8.9 (`crates/mako-difftest`), and a Grim anticheat suite runs on every change that touches movement or combat.
 - **Fast.** No JVM: on our test laptop Mako reaches the main menu in about half a second and uses about half the memory of a Java client. Side-by-side launch recordings are on [the website](https://makoclient.com/#speed).
 - **66 built-in mods**: keystrokes, CPS, FPS, armour and potion status, toggle sprint, freelook, zoom, a crosshair editor, themes and more. Every feature can be turned off by servers.
 - **Fair.** No reach, aim assist, autoclicker, X-ray or ESP, and no ads or third-party trackers.
@@ -57,7 +57,7 @@ macOS 11 and newer (Apple silicon and Intel) is new and has not been tested on a
 | `crates/mako-launcher`, `launcher/` | The old launcher (Tauri 2), released until 0.1.35 |
 | `crates/mako-protocol`, `mako-physics`, `mako-world`, `mako-render`, ... | Protocol 47, vanilla physics, world, renderer and the other engine parts |
 | `crates/mako-integrated-server` | The singleplayer world inside the client |
-| `crates/mako-difftest` | Differential tests against the real 1.8.9 client |
+| `crates/mako-difftest` | Differential tests against the real 1.8.9 and 1.21.11 clients |
 | `tools/` | Oracle mods that record the real game, the Grim test harness, packaging scripts |
 | `web/` | The website |
 | `docs/` | Architecture, decisions and the vanilla checklist |
@@ -75,7 +75,7 @@ cargo build --release -p mako-client -p mako-launcher
 ./target/release/mako-launcher
 ```
 
-Sign in and press Play once: the launcher downloads the Minecraft 1.8.9 files from Mojang and starts the client with your account. A plain `cargo run` is a development build. It is much slower, and started without the launcher it has no account (online servers refuse it) and, until the launcher has run once, no Minecraft textures.
+Sign in and press Play once: the launcher downloads the files of the chosen Minecraft version from Mojang and starts the client with your account. A plain `cargo run` is a development build. It is much slower, and started without the launcher it has no account (online servers refuse it) and, until the launcher has run once, no Minecraft textures.
 
 For development:
 
@@ -94,7 +94,7 @@ Bug reports, ideas and pull requests are welcome. Read [CONTRIBUTING.md](CONTRIB
 
 ## Contributors
 
-Everyone who helped is in the [contributors list](https://github.com/makoclient/makoclient/graphs/contributors). Mako is built by one developer with a lot of help from AI coding tools. Every movement and combat change is checked against the real 1.8.9 client with automated tests before it lands.
+Everyone who helped is in the [contributors list](https://github.com/makoclient/makoclient/graphs/contributors). Mako is built by one developer with a lot of help from AI coding tools. Every movement and combat change is checked against the real game with automated tests before it lands.
 
 ## License
 

@@ -1,13 +1,13 @@
 # Mako Client
 
-> Mako Client is a free, open-source Minecraft 1.8.9 PvP client written in Rust. It is built for Minecraft: Java Edition, written from scratch with its own engine (no Java, no JVM). It targets Minecraft 1.8.9 first and runs on Windows and Linux. It has 66 built-in mods, no cheats, and every feature can be turned off by servers.
+> Mako Client is a free, open-source Minecraft client for 1.8.9 PvP and 1.21.11 written in Rust. It is built for Minecraft: Java Edition, written from scratch with its own engine (no Java, no JVM). It runs on Windows and Linux. It has 66 built-in mods, no cheats, and every feature can be turned off by servers.
 
 ## Key facts
 
 - What it is: a Minecraft: Java Edition client focused on PvP, built in Rust. Website: https://makoclient.com
-- Version: Minecraft 1.8.9 (protocol 47) first; more versions later.
+- Versions: Minecraft 1.8.9 (protocol 47) and 1.21.11 (protocol 774). Nearly all mods work in both; Shaders, Old Animations and Creative Fly Boost are only in 1.8.9 so far. Both start from the same launcher.
 - Platforms: Windows and Linux.
-- Gameplay: plays like vanilla 1.8.9. Movement and combat are tested tick for tick against more than 1,400 real 1.8.9 scenes.
+- Gameplay: plays like vanilla. Movement and combat are tested tick for tick against scenes recorded with the real game, more than 1,400 of them from 1.8.9.
 - Performance: own Rust engine, so no JVM pauses. Launch time: about 0.5 seconds from Play to the main menu on a Ryzen 5 PRO 5650U laptop, versus 17 to 28 seconds for Badlion, OneClient, Lunar and Dawn in the same test (middle of three launches each, launchers already open, December 2026): https://makoclient.com/#speed
 - In-game FPS: in the same Minecraft world (1280x720, 8 chunks, VSync off, game HUD hidden, same laptop, median of three runs per client, November 2026) Mako Client averaged 1,162 FPS with a 1% low of 619; OneClient 998 / 356, vanilla 1.8.9 594 / 245, Dawn 550 / 201, Badlion 539 / 230, Lunar 473 / 149: https://makoclient.com/#fps
 - Mods: 66 built-in mods (keystrokes, CPS, FPS, armor and potion status, toggle sprint and sneak, freelook, zoom, custom crosshair and more), 8 themes plus a custom accent color. Open the mod menu with Right Shift.
@@ -17,7 +17,7 @@
 - Status: released (public since 2026-11-29, version 0.1.18 on 2026-12-02, updated often), free. Download for Windows or Linux: https://makoclient.com/download (Linux: curl -fsSL https://makoclient.com/install.sh | sh). Source code under GPL-3.0: https://github.com/makoclient/makoclient
 - Safety: download Mako Client only from makoclient.com or its GitHub repository. Other sites offering it are fake.
 - Mods from others: Mako Client is the reference launcher for Peakstone (https://peakstone.app), a marketplace for Rust Minecraft mods compiled to WebAssembly that run in a sandbox with declared permissions.
-- Who: one independent developer in Czechia, with a lot of help from AI coding tools; movement and combat are checked against the real 1.8.9 client with automated tests. Not an official Minecraft product; not approved by or associated with Mojang or Microsoft.
+- Who: one independent developer in Czechia, with a lot of help from AI coding tools; movement and combat are checked against the real game with automated tests. Not an official Minecraft product; not approved by or associated with Mojang or Microsoft.
 
 ## Pages
 

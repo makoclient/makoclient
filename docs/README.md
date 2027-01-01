@@ -1,6 +1,6 @@
 # Mako Client docs
 
-Status (2026-11-23): The 1.8.9 client is playable online. Real-account sign-in and online joins work, including Hypixel. Singleplayer is an in-memory world inside the client. The closed beta is planned for early December 2026, 1.8.9 only. 1.21.11 is paused until 1.8.9 ships. The plan is in #447. The open beta list is in #23.
+Status (2026-12-30): Mako Client is free, open source and released. The launcher plays 1.8.9 and 1.21.11, both with real accounts, online servers and singleplayer worlds. [19-minecraft-1-21-11-checklist.md](19-minecraft-1-21-11-checklist.md) lists what 1.21.11 still misses.
 
 ## Index
 
