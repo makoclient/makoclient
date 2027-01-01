@@ -259,7 +259,9 @@ fn each_line(picture: &mut [f32], mut change: impl FnMut(&mut [f32])) {
             *to = *from;
         }
     }
-    picture.chunks_exact_mut(WIDTH).for_each(change);
+    for row in picture.as_chunks_mut::<WIDTH>().0 {
+        change(row);
+    }
 }
 
 /// The parabolas that are the lowest somewhere on a line, from left to right, and where each begins.
