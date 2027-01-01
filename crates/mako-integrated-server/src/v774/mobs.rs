@@ -15,6 +15,7 @@ mod collision;
 mod combat;
 mod difficulty;
 mod explosion;
+mod file;
 mod gear;
 mod goals;
 mod husbandry;
@@ -30,11 +31,14 @@ mod sounds;
 mod spawn_lists;
 mod spawning;
 mod tick;
+mod visited;
 
 pub(super) use collision::fits;
 pub use combat::{Attacker, armour_applies, armour_piece, armour_reduction, hit_knockback, weapon};
 pub use difficulty::Difficulty;
 pub use explosion::{Blast, blast_knockback};
+pub use file::OtherMobs;
+pub(super) use file::{parse as parse_file, text as file_text};
 pub use husbandry::{Husbandry, ItemUse};
 pub use kinds::MobKind;
 pub(crate) use lightning::DAMAGE_LIGHTNING;
@@ -54,6 +58,7 @@ use jockey::Jockey;
 pub use loot::ENCHANTMENT as LOOTING;
 use mako_physics_v774::BlockPhysicsTable;
 use orbs::Orb;
+use visited::Visited;
 
 const ID_BASE: i32 = 0x2000_0000;
 const UUID_PREFIX: u128 = 0x6d61_6b6f_6d6f_6200 << 64;
@@ -365,7 +370,9 @@ pub struct Mobs {
     next_id: i32,
     ticks: u64,
     rng: Option<Rng>,
-    populated: std::collections::HashSet<(i32, i32)>,
+    populated: Visited,
+    /// Mobs of the file that this version cannot show (see `file.rs`).
+    others: OtherMobs,
     pending_loot: Vec<PendingLoot>,
     /// Dropped pieces of equipment, still without their wear.
     pending_gear: Vec<(Slot, [f64; 3])>,
@@ -450,7 +457,7 @@ impl Mobs {
 
     /// Marks chunks as already populated with their animals (they exist in the save).
     pub fn mark_populated(&mut self, chunks: impl IntoIterator<Item = (i32, i32)>) {
-        self.populated.extend(chunks);
+        chunks.into_iter().for_each(|at| self.populated.insert(at));
     }
 
     fn allocate(&mut self) -> i32 {
@@ -483,13 +490,11 @@ impl Mobs {
         payloads
     }
 
-    /// The mobs that stay with the world (the ones dying or about to vanish are left out), as many
-    /// as can be read again.
+    /// The mobs that stay with the world (the ones dying or about to vanish are left out).
     pub fn to_saved(&self, items: &ItemRegistry) -> SavedMobsV774 {
         let mut budget = Budget::world();
-        let mut populated: Vec<[i32; 2]> = self.populated.iter().map(|&(x, z)| [x, z]).collect();
-        populated.sort_unstable();
-        SavedMobsV774 {
+        let (populated, populated_far) = self.populated.to_saved();
+        let mut saved = SavedMobsV774 {
             mobs: self
                 .list
                 .iter()
@@ -500,7 +505,6 @@ impl Mobs {
                         && mob.health.is_finite()
                         && mob.position.iter().all(|v| v.is_finite())
                 })
-                .take(MAX_SAVED_MOBS)
                 .map(|mob| SavedMobV774 {
                     kind: mob.kind.name().to_string(),
                     position: mob.position,
@@ -520,14 +524,25 @@ impl Mobs {
                         .map(|gear| gear.to_saved(items, &mut budget)),
                 })
                 .collect(),
+            others: self.others.clone(),
             populated,
+            populated_far,
+        };
+        // Those that have no room wait in the file until they do.
+        let more = saved.mobs.split_off(MAX_SAVED_MOBS.min(saved.mobs.len()));
+        if !more.is_empty() {
+            saved.others = saved.others.with(&more);
         }
+        saved
     }
 
-    /// Puts saved mobs back; unknown kinds are skipped.
+    /// Puts saved mobs back.
     pub fn restore(&mut self, saved: &SavedMobsV774, items: &ItemRegistry) {
-        self.populated
-            .extend(saved.populated.iter().map(|c| (c[0], c[1])));
+        self.mark_populated(saved.populated.iter().map(|c| (c[0], c[1])));
+        for region in &saved.populated_far {
+            self.populated.restore(region);
+        }
+        self.others = saved.others.clone();
         for entry in &saved.mobs {
             let Some(kind) = MobKind::from_name(&entry.kind) else {
                 continue;

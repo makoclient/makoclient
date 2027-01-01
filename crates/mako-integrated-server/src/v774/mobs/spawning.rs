@@ -7,7 +7,6 @@ use mako_world_v774::{AIR, BlockRegistry, BlockRenderClass};
 
 use super::collision::{EPSILON, clip, is_solid, is_water, solid_at, water_at};
 use super::{Difficulty, Husbandry, Mob, MobKind, MobOutput, Mobs, PlayerRef, World, spawn_lists};
-use crate::v774::save::MAX_SAVED_MOBS;
 
 pub(super) const SPAWN_MIN_DISTANCE: f64 = 24.0;
 const SPAWN_MAX_DISTANCE: f64 = 56.0;
@@ -27,9 +26,8 @@ const MAX_MOBS: usize = 400;
 /// Animals stay in the world at least this many chunks around a player, farther than anybody makes
 /// one out.
 const ANIMALS_STAY: i32 = 10;
-/// With this many in a world, no more come with new land. The rest of the file is for those the
-/// players breed and for monsters.
-const MOST_KEPT: usize = MAX_SAVED_MOBS - 1024;
+/// With this many in a world, no more come with new land.
+const MOST_KEPT: usize = 15 * 1024;
 
 /// The light a lamp gives off; 0 for everything else.
 fn emission(blocks: &BlockRegistry, state: u32) -> i32 {
@@ -149,7 +147,7 @@ impl Mobs {
                             continue;
                         }
                         let chunk = (pcx + dx, pcz + dz);
-                        if self.populated.contains(&chunk) {
+                        if self.populated.contains(chunk) {
                             continue;
                         }
                         if budget == 0 || !self.has_room(false) || self.kept() >= MOST_KEPT {

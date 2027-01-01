@@ -184,7 +184,7 @@ fn land_seen_while_the_world_is_full_gets_its_animals_later() {
     for _ in 0..5 {
         fx.tick(&mut mobs, &players, 6000, &mut MobOutput::default());
     }
-    assert!(mobs.populated.is_empty());
+    assert!(mobs.populated.iter().next().is_none());
     mobs.list.clear();
     for _ in 0..200 {
         fx.tick(&mut mobs, &players, 6000, &mut MobOutput::default());

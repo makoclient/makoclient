@@ -230,6 +230,7 @@ fn the_animals_of_a_far_explored_world_can_be_read_again() {
     assert!(mobs.is_empty());
     let saved = mobs.to_saved(&fx.items);
     assert_eq!(saved.mobs.len(), MAX_SAVED_MOBS);
+    assert_eq!(saved.others.count(), 10);
     let dir = tempfile::tempdir().unwrap();
     super::super::save::write_mobs(dir.path(), &saved).unwrap();
     let read = super::super::save::read_mobs(dir.path()).unwrap();

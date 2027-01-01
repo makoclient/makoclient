@@ -195,6 +195,7 @@ fn mobs() -> SavedMobsV774 {
         populated: (-3..=3)
             .flat_map(|x| (-3..=3).map(move |z| [x, z]))
             .collect(),
+        ..SavedMobsV774::default()
     }
 }
 
