@@ -1290,6 +1290,7 @@ pub struct Game {
     displays: Displays,
     world_letters: WorldLetters,
     label_frame: entities::alongside::LabelFrame,
+    labels_took: Duration,
     text_objects: TextObjects,
     banners: banners::Banners,
     head_icons: entities::head_icons::HeadIcons,
@@ -1740,6 +1741,7 @@ impl Game {
             displays: Displays::default(),
             world_letters: WorldLetters::default(),
             label_frame: Default::default(),
+            labels_took: Duration::ZERO,
             text_objects: TextObjects::default(),
             banners: banners::Banners::default(),
             head_icons: Default::default(),
@@ -7708,7 +7710,10 @@ impl Game {
             let lighting = gfx.renderer.world().lighting();
             let (label_mesh, model_mesh) = gfx.renderer.entity_meshes_mut();
             let split = self.worlds.is_none()
-                && entities::alongside::worth_splitting(self.world.entities.len());
+                && entities::alongside::worth_splitting(
+                    self.world.entities.len(),
+                    self.labels_took,
+                );
             let models = &mut self.entities;
             let labelling = entities::alongside::run(
                 split,
@@ -7796,6 +7801,7 @@ impl Game {
                 },
             );
             drop(view);
+            self.labels_took = labelling;
             if self.worlds.is_none() {
                 for (cell, picture) in self.world_letters.take_fresh() {
                     gfx.renderer.set_letter(cell, &picture);

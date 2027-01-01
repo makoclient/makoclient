@@ -378,6 +378,8 @@ fn measure(label: &str, crowd: Crowd) {
     for split in [false, true] {
         let mut rig = Rig::new(crowd, EntityMesh::with_box_instances());
         let mut spent = [Duration::ZERO; 4];
+        let mut labels_took = Duration::ZERO;
+        let mut split_frames = 0;
         for frame in 0..FRAMES + 20 {
             if frame == 20 {
                 spent = [Duration::ZERO; 4];
@@ -387,7 +389,12 @@ fn measure(label: &str, crowd: Crowd) {
             while rest.elapsed() < REST {
                 std::hint::spin_loop();
             }
-            for (spent, took) in spent.iter_mut().zip(rig.frame(split)) {
+            let entities = rig.world.entities.len();
+            let beside = split && alongside::worth_splitting(entities, labels_took);
+            split_frames += u32::from(beside);
+            let took = rig.frame(beside);
+            labels_took = took[1] + took[2];
+            for (spent, took) in spent.iter_mut().zip(took) {
                 *spent += took;
             }
         }
@@ -397,7 +404,7 @@ fn measure(label: &str, crowd: Crowd) {
         println!(
             "crowd {label}, {cores}: models {fill:.0} us, name tags {tags:.0} us, \
              text displays {displays:.0} us, together {both:.0} us, {} quads a frame, \
-             mesh {:016x}",
+             {split_frames} frames split, mesh {:016x}",
             rig.mesh.quad_count(),
             fingerprint(&rig.mesh)
         );
@@ -418,7 +425,7 @@ fn a_crowd_built_on_two_cores_is_the_same() {
     };
     let mut one = Rig::new(crowd, EntityMesh::default());
     let mut two = Rig::new(crowd, EntityMesh::default());
-    assert!(alongside::worth_splitting(one.world.entities.len()));
+    assert!(one.world.entities.len() >= 128);
     for _ in 0..3 {
         one.frame(false);
         two.frame(true);

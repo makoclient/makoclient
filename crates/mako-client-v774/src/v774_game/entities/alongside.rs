@@ -3,6 +3,7 @@
 //! locals hold the nick and the key names that texts are written with.
 
 use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use mako_render::badge::Badge;
 use mako_world_v774::{Entity, Motions, World};
@@ -12,9 +13,10 @@ use rustc_hash::FxHashSet;
 use super::cosmetics::badge_of;
 use super::{DrawRange, EntitiesV774Client, reach_of};
 
-/// Fewer entities than this are built one after the other: waking a second core costs about as much
-/// as it saves.
+/// Fewer entities than this, or labels that take less time than this, are built one after the
+/// other: waking a second core costs about as much as it saves.
 const SPLIT_FROM: usize = 128;
+const SPLIT_FROM_LABELS: Duration = Duration::from_micros(60);
 
 static HELPER: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
     if std::thread::available_parallelism().map_or(1, usize::from) < 3 {
@@ -27,8 +29,8 @@ static HELPER: LazyLock<Option<ThreadPool>> = LazyLock::new(|| {
         .ok()
 });
 
-pub fn worth_splitting(entities: usize) -> bool {
-    entities >= SPLIT_FROM
+pub fn worth_splitting(entities: usize, last_labels: Duration) -> bool {
+    entities >= SPLIT_FROM && last_labels >= SPLIT_FROM_LABELS
 }
 
 pub fn run<R>(split: bool, models: impl FnOnce() + Send, labels: impl FnOnce() -> R) -> R {
@@ -118,6 +120,8 @@ mod tests {
             let elsewhere = split && HELPER.is_some();
             assert_eq!(models.map(|models| models != here), Some(elsewhere));
         }
-        assert!(!worth_splitting(SPLIT_FROM - 1) && worth_splitting(SPLIT_FROM));
+        assert!(worth_splitting(SPLIT_FROM, SPLIT_FROM_LABELS));
+        assert!(!worth_splitting(SPLIT_FROM - 1, SPLIT_FROM_LABELS));
+        assert!(!worth_splitting(SPLIT_FROM, SPLIT_FROM_LABELS / 2));
     }
 }
