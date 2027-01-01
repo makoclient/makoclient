@@ -65,6 +65,7 @@ use crate::world_renderer::{RelativeView, WorldRenderer};
 use mako_sysmem::threads::{self, FrameThread};
 
 const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+const HAND_DEPTH: f32 = 1.0 / 4096.0;
 const QUEUED_FRAMES: u32 = 3;
 const LOW_LATENCY_QUEUED_FRAMES: u32 = 1;
 const FRAME_LATENCY: u32 = 2;
@@ -3499,9 +3500,11 @@ impl Renderer {
                 timer.mark(&mut pass, Section::Translucent);
             } else {
                 if self.entity_renderer.has_hand() || self.entities_v774_renderer.has_hand() {
-                    self.entity_renderer.reset_depth(&mut pass);
+                    let (width, height) = (scene_size.0 as f32, scene_size.1 as f32);
+                    pass.set_viewport(0.0, 0.0, width, height, 0.0, HAND_DEPTH);
                     self.entity_renderer.draw_hand(&mut pass);
                     self.entities_v774_renderer.draw_hand(&mut pass);
+                    pass.set_viewport(0.0, 0.0, width, height, 0.0, 1.0);
                 }
                 self.water_overlay.draw(&mut pass);
                 self.screen_overlay.draw(&mut pass);
