@@ -236,6 +236,12 @@
 .mk-slots i { height: calc(9 * var(--u)); background: rgba(255, 255, 255, 0.14); }
 .mk-strip { display: flex; gap: calc(9 * var(--u)); }
 .mk-doll svg { width: calc(34 * var(--u)); height: calc(34 * var(--u)); }
+.mk-song { display: flex; flex-wrap: wrap; align-items: center; gap: calc(3 * var(--u)) calc(5 * var(--u)); max-width: calc(108 * var(--u)); }
+.mk-song i { width: calc(22 * var(--u)); height: calc(22 * var(--u)); border-radius: calc(2 * var(--u)); background: linear-gradient(135deg, #ff8ad8, #6f5bd6 55%, #2f2a63); }
+.mk-song > span { flex: 1; }
+.mk-song u { opacity: 0.72; text-decoration: none; }
+.mk-song s { display: block; height: calc(2 * var(--u)); margin-top: calc(1.5 * var(--u)); border-radius: 2px; background: linear-gradient(90deg, var(--tint, #ff8ad8) 40%, rgba(255, 255, 255, 0.22) 40%); }
+.mk-song .mk-words { flex-basis: 100%; }
 .mk-cross { position: absolute; left: 50%; top: 50%; width: calc(24 * var(--u)); height: calc(24 * var(--u)); transform: translate(-50%, -50%); pointer-events: none; }
 .mk-stage .mk-open {
   position: absolute; left: 50%; bottom: calc(24 * var(--u)); transform: translateX(-50%); z-index: 3; min-height: 40px; padding: 0 18px; border-radius: 4px;

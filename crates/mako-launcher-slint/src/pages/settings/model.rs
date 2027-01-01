@@ -298,6 +298,7 @@ mod tests {
             "Mojang",
             "Modrinth",
             "peakstone.app",
+            "lrclib.net",
             "resource pack",
             "open to your network",
         ] {

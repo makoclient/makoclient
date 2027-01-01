@@ -51,6 +51,7 @@ pub mod mods;
 pub mod nametag;
 pub mod needles;
 pub mod net_types;
+pub mod now_playing;
 pub mod owner_badge;
 pub mod pack_cache;
 pub mod pack_download;

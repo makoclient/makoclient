@@ -10,7 +10,7 @@ use mako_assets::{BlockAtlas, Image};
 use crate::blur::{BackgroundBlur, BlurLook, BlurPipelines};
 use crate::boxes::{BoxRenderer, Boxes};
 use crate::camera::{Camera, world_far};
-use crate::clouds::{CloudLayer, CloudRenderer, CloudSettings, Weather};
+use crate::clouds::{CloudLayer, CloudRenderer, CloudSettings, Hole, Weather};
 use crate::crack::{Crack, CrackRenderer, FaceCrack};
 use crate::daylight::{
     Dimension, Environment, FogUniform, SkyState, VANILLA_HURT_FLASH, WeatherView, celestial_angle,
@@ -53,6 +53,7 @@ use crate::screen_overlay::{OverlayView, ScreenOverlay};
 use crate::shader_pipeline::{FrameState, ShaderFrame, ShaderPipeline};
 use crate::shadows::{ShadowRenderer, Shadows};
 use crate::sky::SkyRenderer;
+use crate::sky_words::{SkyWords, SkyWordsRenderer};
 use crate::still::{Step, StillKey, StillTerrain};
 use crate::tile_mesh::{StaticMesh, TileVertex, quad_normals};
 use crate::tiles::TileRenderer;
@@ -279,6 +280,7 @@ pub struct Renderer {
     border: Option<BorderRenderer>,
     border_now: Option<BorderView>,
     flash_now: Option<(EndFlash, f32)>,
+    sky_words: Option<SkyWordsRenderer>,
     cracks: Option<CrackRenderer>,
     crack_list: Vec<Crack>,
     face_crack_list: Vec<FaceCrack>,
@@ -1354,6 +1356,7 @@ impl Renderer {
             border: None,
             border_now: None,
             flash_now: None,
+            sky_words: None,
             cracks,
             crack_list: Vec::new(),
             face_crack_list: Vec::new(),
@@ -1867,6 +1870,20 @@ impl Renderer {
         self.sky.set_custom(look);
     }
 
+    /// An empty line gets everything ready a while before the first words.
+    pub fn set_sky_words(&mut self, words: Option<SkyWords>) {
+        let Some(words) = words else {
+            self.sky_words = None;
+            return;
+        };
+        self.sky_words
+            .get_or_insert_with(|| {
+                let format = self.config.format;
+                SkyWordsRenderer::new(&self.device, &self.queue, format, DEPTH_FORMAT)
+            })
+            .set(words);
+    }
+
     pub fn set_sky_preview(&mut self, preview: Option<crate::custom_sky::SkyPreview>) {
         self.sky_preview = preview;
     }
@@ -2136,6 +2153,10 @@ impl Renderer {
 
     pub fn set_cape_face(&self, slot: u16, rgba: &[u8]) -> bool {
         self.ui_renderer.set_cape_face(&self.queue, slot, rgba)
+    }
+
+    pub fn set_song_cover(&self, rgba: Option<&[u8]>) -> bool {
+        self.ui_renderer.set_song_cover(&self.queue, rgba)
     }
 
     fn animate_hd_capes(&mut self, now: Instant) {
@@ -3016,6 +3037,17 @@ impl Renderer {
             self.started.elapsed().as_secs_f32(),
             (self.config.width, self.config.height),
         );
+        if let Some(words) = &mut self.sky_words {
+            words.prepare(
+                &camera.sky_view_proj_with(aspect, SKY_NEAR, SKY_FAR, bob),
+                [camera.yaw, camera.pitch],
+                &environment,
+                self.sky.custom_look(),
+                self.started.elapsed().as_secs_f32(),
+            );
+        }
+        let holes = self.sky_words.as_ref().map(SkyWordsRenderer::holes);
+        self.clouds.set_holes(holes.unwrap_or([Hole::NONE; 2]));
         self.clouds.prepare(
             &mut self.frame_uniforms,
             &view_proj,
@@ -3303,6 +3335,7 @@ impl Renderer {
                     cracks: self.cracks.as_ref(),
                     outline: &self.outline,
                     weather: &self.weather_renderer,
+                    words: self.sky_words.as_ref(),
                     clouds: &self.clouds,
                     particles: &self.particles,
                     water_overlay: &self.water_overlay,
@@ -3382,6 +3415,9 @@ impl Renderer {
             });
             if lod_draw {
                 self.sky.draw(&mut pass);
+                if let Some(words) = &self.sky_words {
+                    words.draw(&mut pass);
+                }
                 timer.mark(&mut pass, Section::Sky);
                 self.lod.draw(&mut pass);
                 self.entity_renderer.reset_depth(&mut pass);
@@ -3435,6 +3471,9 @@ impl Renderer {
                 }
                 if let Some(flash) = &self.end_flash {
                     flash.draw(&mut pass);
+                }
+                if let Some(words) = &self.sky_words {
+                    words.draw_behind(&mut pass);
                 }
                 timer.mark(&mut pass, Section::Sky);
             }
@@ -4792,6 +4831,35 @@ mod tests {
             feet: glam::DVec3::new(0.0, 64.0, 0.0),
             player: Default::default(),
         })
+    }
+
+    #[test]
+    fn words_in_the_sky_are_drawn_with_and_without_a_pack() -> Result<(), String> {
+        use crate::sky_words::{SmoothFont, WordsPicture};
+        let mut renderer = test_renderer(wgpu::Backends::NOOP).ok_or("no renderer")?;
+        let camera = furnish(&mut renderer);
+        let font = SmoothFont::load().ok_or("no font")?;
+        let line = Arc::new(WordsPicture::smooth("Some words", &font).ok_or("no letters")?);
+        let pack = plain_glsl("plain", "", "gl_FragColor = color;", &[])?;
+        for frame in [None, shader_frame(pack)] {
+            let packed = frame.is_some();
+            renderer.set_shaders(frame);
+            assert_eq!(renderer.glsl.is_some(), packed);
+            for line in [None, Some(line.clone()), None] {
+                let some = line.is_some();
+                renderer.set_sky_words(Some(SkyWords {
+                    line,
+                    size: 1.0,
+                    color: None,
+                }));
+                assert!(renderer.capture(&camera).is_ok());
+                let words = renderer.sky_words.as_ref().ok_or("no words")?;
+                assert!(words.is_active() || !some);
+            }
+        }
+        renderer.set_sky_words(None);
+        assert!(renderer.capture(&camera).is_ok());
+        Ok(())
     }
 
     #[test]

@@ -336,6 +336,21 @@ pub fn eye_inside_cloud(mask: &CloudMask, center: (i64, i64), eye: Vec3, fancy: 
         .any(|&i| zs.iter().any(|&j| mask.get(center.0 + i, center.1 + j)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Hole {
+    pub ahead: [f32; 4],
+    pub right: [f32; 4],
+    pub open: f32,
+}
+
+impl Hole {
+    pub const NONE: Self = Self {
+        ahead: [0.0; 4],
+        right: [0.0; 4],
+        open: 0.0,
+    };
+}
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct CloudUniform {
@@ -343,6 +358,8 @@ struct CloudUniform {
     color: [f32; 4],
     fog: [f32; 4],
     offset: [f32; 4],
+    holes: [[[f32; 4]; 2]; 2],
+    open: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -463,6 +480,7 @@ pub struct CloudRenderer {
     fancy: bool,
     cull: bool,
     layer: Option<CloudLayer>,
+    holes: [Hole; 2],
 }
 
 impl CloudRenderer {
@@ -523,6 +541,7 @@ impl CloudRenderer {
             fancy: true,
             cull: false,
             layer: None,
+            holes: [Hole::NONE; 2],
         }
     }
 
@@ -533,6 +552,10 @@ impl CloudRenderer {
 
     pub fn set_layer(&mut self, layer: Option<CloudLayer>) {
         self.layer = layer;
+    }
+
+    pub(crate) fn set_holes(&mut self, holes: [Hole; 2]) {
+        self.holes = holes;
     }
 
     fn buffer(device: &wgpu::Device, vertices: usize) -> wgpu::Buffer {
@@ -648,6 +671,8 @@ impl CloudRenderer {
                 self.layer.map_or(env.far, |layer| -layer.reach),
             ],
             offset: [origin.x, origin.y, origin.z, env.far * env.fog_start],
+            holes: self.holes.map(|hole| [hole.ahead, hole.right]),
+            open: [self.holes[0].open, self.holes[1].open, 0.0, 0.0],
         };
         uniforms.set(Slot::Clouds, bytemuck::bytes_of(&uniform));
         visible_ranges(

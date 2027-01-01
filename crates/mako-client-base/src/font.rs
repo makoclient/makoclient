@@ -6,11 +6,13 @@ use mako_assets::{
     glyph_advance, glyph_for, glyph_widths,
 };
 pub use mako_assets::{Glyph, sheet_code};
+use mako_render::mc_font::{Bitmap, GlyphInfo, Ink, Pixels};
 use mako_render::{Color, McFont, Ui, Weight};
 
 use mako_assets::UnicodeFont;
 
 const CELL: u32 = 8;
+const SHEET_SIDE: u32 = CELL * 16;
 const PAGE_CELL: f32 = 16.0;
 const PAGE_INSET: f32 = 0.02;
 const PAGE_HEIGHT: f32 = 7.99;
@@ -41,6 +43,7 @@ static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
 pub struct BitmapFont {
     widths: [u8; 256],
     galactic: [u8; 256],
+    sheet_alpha: Option<Arc<[u8]>>,
     loaded: bool,
     stretched: bool,
     unicode: Option<Arc<UnicodeFont>>,
@@ -101,13 +104,20 @@ fn shadow(color: Color) -> Color {
     [color[0] * 0.25, color[1] * 0.25, color[2] * 0.25, color[3]]
 }
 
-impl BitmapFont {
-    fn sheet_widths(rgba: &[u8], sheet: GuiSheet) -> [u8; 256] {
-        glyph_widths(|px, py| {
-            rgba[(((sheet.y + py) * GUI_ATLAS_SIZE + sheet.x + px) * 4 + 3) as usize]
-        })
-    }
+fn atlas_alpha(rgba: &[u8], sheet: GuiSheet) -> impl Fn(u32, u32) -> u8 {
+    move |px, py| rgba[(((sheet.y + py) * GUI_ATLAS_SIZE + sheet.x + px) * 4 + 3) as usize]
+}
 
+fn sheet_of(alpha: impl Fn(u32, u32) -> u8) -> Option<Arc<[u8]>> {
+    let texels = 0..SHEET_SIDE * SHEET_SIDE;
+    Some(
+        texels
+            .map(|at| alpha(at % SHEET_SIDE, at / SHEET_SIDE))
+            .collect(),
+    )
+}
+
+impl BitmapFont {
     pub fn from_atlas(rgba: &[u8]) -> Self {
         let mut widths = [4; 256];
         widths[b' ' as usize] = SPACE_WIDTH;
@@ -116,6 +126,7 @@ impl BitmapFont {
             return Self {
                 widths,
                 galactic: widths,
+                sheet_alpha: None,
                 loaded: false,
                 stretched: false,
                 unicode: None,
@@ -124,8 +135,9 @@ impl BitmapFont {
             };
         }
         Self {
-            widths: Self::sheet_widths(rgba, GUI_FONT),
-            galactic: Self::sheet_widths(rgba, GUI_GALACTIC),
+            widths: glyph_widths(atlas_alpha(rgba, GUI_FONT)),
+            galactic: glyph_widths(atlas_alpha(rgba, GUI_GALACTIC)),
+            sheet_alpha: sheet_of(atlas_alpha(rgba, GUI_FONT)),
             loaded: true,
             stretched: false,
             unicode: None,
@@ -137,7 +149,7 @@ impl BitmapFont {
     /// Glyph widths from a lone `font/ascii.png`, as newer game versions ship it outside the
     /// 1.8.9 GUI atlas. A pack's sheet of another size than 128x128 is stretched to it.
     pub fn from_sheet(sheet: &mako_assets::Image) -> Self {
-        let size = CELL * 16;
+        let size = SHEET_SIDE;
         let mut font = Self::from_atlas(&[]);
         if sheet.width == 0
             || sheet.width != sheet.height
@@ -147,7 +159,9 @@ impl BitmapFont {
         }
         font.stretched = sheet.width != size;
         let sheet = mako_assets::fitted(sheet, [size; 2]);
-        font.widths = glyph_widths(|px, py| sheet.rgba[((py * size + px) * 4 + 3) as usize]);
+        let alpha = |px: u32, py: u32| sheet.rgba[((py * size + px) * 4 + 3) as usize];
+        font.widths = glyph_widths(alpha);
+        font.sheet_alpha = sheet_of(alpha);
         font.loaded = true;
         font
     }
@@ -234,6 +248,73 @@ impl BitmapFont {
 
     fn styled_advance(&self, glyph: Glyph, bold: bool) -> f32 {
         glyph_advance(glyph, &self.widths, self.unicode.as_deref(), bold)
+    }
+
+    pub fn letter(&self, c: char) -> GlyphInfo {
+        let (advance, ink) = match self.wide_choice(c) {
+            Some((_, advance, _)) if sprite_index(c).is_some() => (advance, None),
+            Some((wide, advance, _)) => {
+                let letter = wide.glyph(c).unwrap_or_else(McFont::missing);
+                (advance, letter.ink)
+            }
+            None => {
+                let glyph = self.glyph(c);
+                let ink = match glyph {
+                    Glyph::Sheet(code) => self.sheet_ink(code),
+                    Glyph::Page(point) => self.page_ink(point),
+                    Glyph::Space | Glyph::Empty => None,
+                };
+                (self.styled_advance(glyph, false), ink)
+            }
+        };
+        GlyphInfo {
+            advance,
+            bold: 1.0,
+            ink,
+            object: false,
+        }
+    }
+
+    fn sheet_ink(&self, code: u8) -> Option<Ink> {
+        let sheet = self.sheet_alpha.as_ref()?;
+        let side = CELL as usize;
+        let first = usize::from(code / 16) * side * SHEET_SIDE as usize;
+        let left = usize::from(code % 16) * side;
+        let rows = sheet[first..].chunks(SHEET_SIDE as usize).take(side);
+        let alpha = rows.flat_map(|row| &row[left..left + side]).copied();
+        Some(Ink {
+            width: CELL as f32,
+            height: CELL as f32,
+            top: 0.0,
+            bitmap: Bitmap {
+                w: CELL,
+                h: CELL,
+                pixels: Pixels::Alpha(alpha.collect()),
+            },
+        })
+    }
+
+    fn page_ink(&self, point: u16) -> Option<Ink> {
+        let unicode = self.unicode.as_ref()?;
+        let cell = unicode.cell(point)?;
+        let (start, w) = (
+            unicode.sizes().start(point),
+            unicode.sizes().ink_width(point),
+        );
+        let side = mako_assets::GLYPH_CELL;
+        let columns = start as usize..(start + w) as usize;
+        let rows = cell.as_chunks::<4>().0.chunks(side as usize);
+        let alpha = rows.flat_map(|row| row[columns.clone()].iter().map(|texel| texel[3]));
+        Some(Ink {
+            width: w as f32 / 2.0,
+            height: CELL as f32,
+            top: 0.0,
+            bitmap: Bitmap {
+                w,
+                h: side,
+                pixels: Pixels::Alpha(alpha.collect()),
+            },
+        })
     }
 
     fn scrambled(&self, code: u8) -> u8 {
@@ -631,6 +712,36 @@ mod tests {
             font.width("i Ж ♥ é"),
             2.0 + 4.0 + 5.0 + 4.0 + 5.0 + 4.0 + 1.0
         );
+    }
+
+    #[test]
+    fn a_letter_has_the_pixels_the_screen_shows() {
+        let solid = |letter: GlyphInfo| {
+            let ink = letter.ink?;
+            let texels = ink.bitmap.w * ink.bitmap.h;
+            let solid = |at: &u32| ink.bitmap.pixels.rgba(*at as usize)[3] > 0;
+            Some((ink.width, (0..texels).filter(solid).collect::<Vec<_>>()))
+        };
+        let font = BitmapFont::from_atlas(&atlas_with_glyph(b'i', 2))
+            .with_unicode(Some(unicode_font(&[(0x0416, 0x2f)])));
+        let letter = font.letter('i');
+        assert_eq!(letter.advance, 3.0);
+        assert_eq!(solid(letter), Some((8.0, vec![24, 25])));
+        let letter = font.letter('Ж');
+        assert_eq!(letter.advance, font.char_advance('Ж'));
+        let (width, texels) = solid(letter).unwrap();
+        assert_eq!((width, texels.len()), (7.0, 14 * 16));
+        assert_eq!(solid(font.letter(' ')), None);
+        assert_eq!(solid(BitmapFont::from_atlas(&[]).letter('i')), None);
+
+        let mut rgba = vec![0; 128 * 128 * 4];
+        rgba[((48 + 2) * 128 + 72 + 1) * 4 + 3] = 255;
+        let sheet = BitmapFont::from_sheet(&Image {
+            width: 128,
+            height: 128,
+            rgba,
+        });
+        assert_eq!(solid(sheet.letter('i')), Some((8.0, vec![17])));
     }
 
     #[test]

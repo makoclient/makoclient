@@ -60,6 +60,7 @@ mod shadow_pass;
 pub mod shadows;
 pub mod skin_mesh;
 pub mod sky;
+pub mod sky_words;
 mod stars;
 mod still;
 pub mod tile_mesh;

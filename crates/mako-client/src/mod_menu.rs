@@ -1958,7 +1958,7 @@ fn setting_text(info: &ModInfo, slot: usize, mods: &Mods) -> String {
         (SettingKind::Range { .. }, Some(SettingValue::Number(v))) => {
             if (info.id == mako_mods::ZOOM && def.key == "fov_percent")
                 || (info.id == mako_mods::KILL_SOUNDS && def.key == "volume")
-                || info.id == mako_mods::CUSTOM_SKY
+                || matches!(info.id, mako_mods::CUSTOM_SKY | mako_mods::NOW_PLAYING)
             {
                 format!("{v:.0}%")
             } else if info.id == mako_mods::SHADERS {
@@ -6517,7 +6517,9 @@ impl ModMenu {
     fn draw_setting(&mut self, ui: &mut Ui, row: Rect, index: usize, slot: usize, mods: &Mods) {
         let info = &BUILTIN[index];
         let def = &info.settings[slot];
-        self.help_row(ui, row, (def.label, None), Help::Setting(index, slot));
+        let hint = (info.id == mako_mods::NOW_PLAYING && def.key == "lyrics")
+            .then_some("Sends title and artist to lrclib.net");
+        self.help_row(ui, row, (def.label, hint), Help::Setting(index, slot));
         match def.kind {
             SettingKind::Toggle { .. } => {
                 let on = mods.config.flag(info.id, def.key);
@@ -7146,6 +7148,7 @@ mod tests {
                 speed: None,
                 saturation: None,
                 action_bar: None,
+                now_playing: None,
                 doll: false,
                 modern: None,
                 sample: false,

@@ -22,6 +22,7 @@ impl Renderer {
     /// whether it may outlive the game.
     pub fn leave_game(&mut self) {
         self.set_interface_pictures(&[]);
+        self.set_song_cover(None);
         let Self {
             world,
             ui,
@@ -63,6 +64,7 @@ impl Renderer {
             crack_list,
             face_crack_list,
             behind_glass,
+            sky_words,
             sky_state: _,
             weather: _,
             surface: _,
@@ -189,6 +191,7 @@ impl Renderer {
         crack_list.clear();
         face_crack_list.clear();
         *behind_glass = None;
+        *sky_words = None;
         self.set_custom_sky(None);
         self.set_outline_style(OutlineStyle::default());
         self.set_camera_overlay_texture(None);
@@ -217,6 +220,7 @@ mod tests {
     use crate::crack::Crack;
     use crate::custom_sky::{CustomSkyLook, SkySource};
     use crate::daylight::Dimension;
+    use crate::sky_words::SkyWords;
     use crate::water_overlay::WaterView;
 
     fn renderer() -> Renderer {
@@ -309,6 +313,7 @@ mod tests {
                     r.outline.style()
                 ),
             ),
+            ("words in the sky", format!("{}", r.sky_words.is_some())),
             ("overlay", format!("{:?}", r.screen_overlay.view())),
             (
                 "worn block",
@@ -382,6 +387,11 @@ mod tests {
             sun: true,
             moon: true,
             stars: true,
+        }));
+        r.set_sky_words(Some(SkyWords {
+            line: None,
+            size: 1.0,
+            color: None,
         }));
         r.set_outline_style(OutlineStyle {
             width: 9.0,

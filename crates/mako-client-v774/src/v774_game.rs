@@ -7337,6 +7337,8 @@ impl Game {
                 zoom_playing,
                 dt,
             );
+            let in_world = self.net.is_some() && self.worlds.is_none();
+            self.mod_hud.update_song(in_world, &mut gfx.renderer);
             let glint_style = self.mod_hud.mods.visual.glint;
             self.extras
                 .set_glint(&gfx.renderer, self.assets.glint.as_ref(), glint_style.tint);

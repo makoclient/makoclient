@@ -4632,6 +4632,7 @@ dependencies = [
  "mako-auth",
  "mako-inventory",
  "mako-mods",
+ "mako-now-playing",
  "mako-physics",
  "mako-protocol",
  "mako-render",
@@ -4894,6 +4895,21 @@ dependencies = [
  "sha2 0.11.1",
  "thiserror 2.0.21",
  "zip",
+]
+
+[[package]]
+name = "mako-now-playing"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "log",
+ "mako-sysmem",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "windows",
+ "zbus",
 ]
 
 [[package]]

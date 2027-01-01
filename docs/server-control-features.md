@@ -74,6 +74,7 @@ The table is generated from the client's mod registry and checked by the `mako-m
 | `scroll_tooltips` | Scrollable tooltips | Scroll item tooltips that are taller than the screen with the mouse wheel. | Off |
 | `environment` | Environment | Sets your own time of day, weather, fog and clouds. Only you see it. | Off |
 | `custom_sky` | Custom sky | Draws a new sky: a built-in one or the sky from your resource pack. Only you see it. | Off |
+| `now_playing` | Now playing | Shows the song that plays on your computer, with its cover and, if you want, synced lyrics in the sky. | Off |
 | `fullbright` | Fullbright | Lights up dark caves and nights so you can see everything. | Off |
 | `waypoints` | Waypoints | Marks places you save yourself, with a name, a color, the distance and a beacon line. Saved per server and per world. | Off |
 | `smooth_swap` | Smooth item swap | Your held item dips and rises smoothly when you switch items, instead of in straight steps. | Off |

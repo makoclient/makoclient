@@ -5,9 +5,11 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use glam::Vec3;
 use mako_physics::{ClickEnv, ClickInput, Clicker, Pick, Player};
+use mako_render::custom_sky::{BuiltinSky, CustomSkyLook, SkySource};
 use mako_render::first_person::{HandPose, HandStyle, HandUse};
 use mako_render::objects::{arrow_direction, tnt_flash, tnt_swell};
 use mako_render::player_model::display_matrix;
+use mako_render::sky_words::{SkyWords, SmoothFont, WordsPicture};
 use mako_render::{
     ARMOUR_SLOTS, CAPE_SEGMENTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, Dimension,
     FrameContent, HandArm, HeadItem, LabelStyle, Lighting, MAP_PIXELS, MapCard, MobInstance,
@@ -37,6 +39,7 @@ use crate::mobs::Species;
 use crate::mod_menu::{ModMenu, Page as ModPage, Viewport};
 use crate::mods::Mods;
 use crate::net::WindowUpdate;
+use crate::now_playing::{NowPlayingView, Words};
 use crate::options_menu::{OptionsMenu, Page};
 use crate::particles::{ParticleEvent, Particles};
 use crate::sim::Sim;
@@ -705,7 +708,106 @@ const HORIZON_REAL_SUFFIX: &str = "-rd64";
 const HORIZON_FAR: u32 = 1024;
 const HORIZON_SEED: i64 = 0;
 
+struct SongScene {
+    time: f64,
+    yaw: f32,
+    sky: Option<BuiltinSky>,
+    color: Option<[f32; 3]>,
+    pixels: bool,
+}
+
+const SONG_PITCH: f32 = 0.16;
+const MADE_UP_WORDS: &str = "These words are written in the sky";
+const SONG_ACCENT: u32 = 0xff9a5c;
+const WORDS_COME_UP: Duration = Duration::from_millis(1200);
+
+fn song_scene(name: Option<&str>) -> Option<SongScene> {
+    let noon = SongScene {
+        time: 6000.0,
+        yaw: 0.0,
+        sky: None,
+        color: None,
+        pixels: false,
+    };
+    let (night, west) = (18_000.0, std::f32::consts::FRAC_PI_2);
+    let dusk = SongScene {
+        time: 12_300.0,
+        yaw: west,
+        ..noon
+    };
+    let scene = match name? {
+        "song-noon" | "song-hud" => noon,
+        "song-clean" => SongScene {
+            sky: Some(BuiltinSky::Clean),
+            ..noon
+        },
+        "song-dusk" => dusk,
+        "song-sunset" => SongScene {
+            sky: Some(BuiltinSky::Sunset),
+            ..dusk
+        },
+        "song-night" => SongScene {
+            time: night,
+            ..noon
+        },
+        "song-nebula" => SongScene {
+            time: night,
+            sky: Some(BuiltinSky::Nebula),
+            ..noon
+        },
+        "song-cover" => {
+            let [r, g, b, _] = mako_render::rgb(SONG_ACCENT);
+            SongScene {
+                time: night,
+                color: Some([r, g, b]),
+                ..noon
+            }
+        }
+        "song-letters" => SongScene {
+            time: night,
+            pixels: true,
+            ..noon
+        },
+        _ => return None,
+    };
+    Some(scene)
+}
+
+fn song_cover() -> Vec<u8> {
+    let side = mako_render::ui::SONG_COVER;
+    let at = |place: u32| (place as f32 + 0.5) / side as f32;
+    let pixels = (0..side * side).flat_map(|pixel| {
+        let (x, y) = (at(pixel % side) - 0.5, at(pixel / side));
+        let [r, g, b] = if y > 0.62 {
+            let wave = 0.06 * (y * 60.0 + (x * 22.0).sin()).sin();
+            [0.18 + wave, 0.13 + wave, 0.36 + wave]
+        } else if x.hypot(y - 0.55) < 0.24 {
+            [1.0, 0.95 - y * 0.55, 0.45]
+        } else {
+            [0.35 + y, 0.16 + y * 0.45, 0.42]
+        };
+        [r, g, b, 1.0].map(|part: f32| (part.clamp(0.0, 1.0) * 255.0) as u8)
+    });
+    pixels.collect()
+}
+
+fn play_song(renderer: &mut Renderer, song: &SongScene, font: &BitmapFont) {
+    renderer.set_song_cover(Some(&song_cover()));
+    let smooth = SmoothFont::load().filter(|_| !song.pixels);
+    let words = smooth
+        .and_then(|font| WordsPicture::smooth(MADE_UP_WORDS, &font))
+        .unwrap_or_else(|| WordsPicture::pixels(MADE_UP_WORDS, |c| font.letter(c)));
+    renderer.set_sky_words(Some(SkyWords {
+        line: Some(Arc::new(words)),
+        size: 1.0,
+        color: song.color,
+    }));
+}
+
 fn sky_scene(name: Option<&str>) -> Option<(f64, f32, f32)> {
+    if let Some(song) = song_scene(name) {
+        return Some((song.time, song.yaw, SONG_PITCH));
+    }
     match name? {
         "sky-noon" => Some((6000.0, 0.0, 1.2)),
         "sky-sunset" => Some((12300.0, std::f32::consts::FRAC_PI_2, 0.2)),
@@ -721,13 +823,12 @@ fn sky_scene(name: Option<&str>) -> Option<(f64, f32, f32)> {
     }
 }
 
-fn custom_sky_scene(name: Option<&str>) -> Option<mako_render::custom_sky::CustomSkyLook> {
-    use mako_render::custom_sky::{BuiltinSky, CustomSkyLook, SkySource};
+fn custom_sky_scene(name: Option<&str>) -> Option<CustomSkyLook> {
     let sky = match name? {
         "sky-custom-nebula" => BuiltinSky::Nebula,
         "sky-custom-sunset" => BuiltinSky::Sunset,
         "sky-custom-clean" => BuiltinSky::Clean,
-        _ => return None,
+        name => song_scene(Some(name))?.sky?,
     };
     Some(CustomSkyLook {
         source: SkySource::Builtin(sky),
@@ -1161,6 +1262,7 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
     };
     let page = match name {
         "mods-hud" | "inventory-hud" | "mods-glass" | "trade-indicator" => None,
+        song if song.starts_with("song-") => None,
         "peakstone-catalog" | "peakstone-empty" | "peakstone-loading" => Some(ModPage::Peakstone),
         "mods-hub" | "mods-menu" | "mods-menu-icons" | "mods-mixed" | "mods-hover"
         | "mods-server" | "mods-sakura" | "mods-sidebar" | "mods-slide-0" | "mods-slide-50"
@@ -1180,6 +1282,11 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
                     .position(|info| info.id == mako_mods::CUSTOM_SKY)?,
             ))
         }
+        "mods-now-playing" => Some(ModPage::Mod(
+            mako_mods::BUILTIN
+                .iter()
+                .position(|info| info.id == mako_mods::NOW_PLAYING)?,
+        )),
         "mods-style" | "mods-picker" => Some(ModPage::Mod(
             mako_mods::BUILTIN
                 .iter()
@@ -1313,6 +1420,8 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
                 info.id,
                 mako_mods::TRADE_INDICATOR | mako_mods::INVENTORY_HUD
             )
+        } else if name.starts_with("song-") && name != "song-hud" {
+            info.id == mako_mods::NOW_PLAYING
         } else {
             info.hud.is_some()
                 && name != "hud-editor-empty"
@@ -1341,6 +1450,14 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
     }
     if name == "crosshair-settings" {
         config.set_enabled(mako_mods::CUSTOM_CROSSHAIR, true);
+    }
+    if name == "mods-now-playing" {
+        config.set_enabled(mako_mods::NOW_PLAYING, true);
+        config.set_value(
+            mako_mods::NOW_PLAYING,
+            "lyrics",
+            mako_mods::SettingValue::Choice(3),
+        );
     }
     if name.starts_with("mods-custom-sky") {
         config.set_enabled(mako_mods::CUSTOM_SKY, true);
@@ -3926,6 +4043,13 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         Some("liquid-flow") => (liquid_flow_world(), LIQUID_FLOW_SPAWN),
         Some("water-pond") => (water_pond_world(), WATER_POND_SPAWN),
         Some("far-coords") => (far_world(), FAR_SPAWN),
+        name if song_scene(name).is_some() => {
+            let terrain = mako_integrated_server::Terrain::new(HORIZON_SEED);
+            let view = horizon_view(&terrain, "horizon-ground")
+                .ok_or_else(|| anyhow::anyhow!("no ground found"))?;
+            let [x, y, z] = view.at;
+            (horizon_world(terrain, &view), (x, y, z, 0.0, 0.0))
+        }
         Some("terrain-trees") => trees_world(false),
         Some("terrain-trees-more") => trees_world(true),
         Some(name) if name.starts_with("horizon-") => {
@@ -4105,6 +4229,17 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         renderer.set_custom_sky(custom_sky_scene(scene.name));
         camera.yaw = yaw;
         camera.pitch = pitch;
+    }
+    let song = song_scene(scene.name);
+    if let Some(song) = &song {
+        play_song(&mut renderer, song, &font);
+        load_cloud_texture(&mut renderer);
+        renderer.set_cloud_ticks(CLOUD_TICKS);
+        renderer.set_cloud_settings(CloudSettings {
+            enabled: true,
+            fancy: true,
+        });
+        renderer.set_render_distance(Some(CLOUD_RENDER_DISTANCE));
     }
     if let Some(weather) = &weather {
         let mut state = WeatherState::default();
@@ -4584,6 +4719,19 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         speed: None,
         saturation: None,
         action_bar: None,
+        now_playing: song.as_ref().map(|_| NowPlayingView {
+            title: "Paper Boats",
+            artist: "The Examples",
+            cover: Some(SONG_ACCENT),
+            progress: Some(0.42),
+            age: 1.0,
+            words: Some(Words {
+                rows: ["These words are written", "in the sky"],
+                next_below: false,
+                age: 1.0,
+                pause: None,
+            }),
+        }),
         doll: false,
         modern: None,
         sample: false,
@@ -4860,7 +5008,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
     }
     // `MAKO_SCENE_CLEAN=1` leaves the vanilla HUD out, for clean landscape shots in videos.
     let clean = std::env::var_os("MAKO_SCENE_CLEAN").is_some();
-    if sky.is_none()
+    if (sky.is_none() || song.is_some())
         && weather.is_none()
         && !movement_scene
         && !clean
@@ -5205,6 +5353,10 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         let mut before = camera;
         before.yaw += 0.12;
         renderer.capture(&before)?;
+    }
+    if song.is_some() {
+        renderer.capture(&camera)?;
+        std::thread::sleep(WORDS_COME_UP);
     }
     let image = renderer.capture(&camera)?;
     let png = mako_assets::encode_png(&image)?;
