@@ -24,26 +24,102 @@ use mako_protocol::v774::play::clientbound as play_cb;
 use mako_protocol::v774::play::clientbound::SectionBlocksUpdate;
 use mako_protocol::v774::play::serverbound as play_sb;
 use mako_world_v774::{BlockRegistry, ItemRegistry};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 const WAIT: Duration = Duration::from_secs(10);
 /// The recorder's player.
 const NAME: &str = "MakoOracle";
 const UUID: u128 = 0xe6fe_4328_f877_35aa_9a44_1529_4b77_b1e6;
 
-const BLOCKS_REPORT: &[u8] = br#"{
-    "minecraft:air": {"states": [{"id": 0, "default": true}]},
-    "minecraft:stone": {"states": [{"id": 1, "default": true}]},
-    "minecraft:grass_block": {"states": [{"id": 2, "default": true}]},
-    "minecraft:dirt": {"states": [{"id": 3, "default": true}]},
-    "minecraft:bedrock": {"states": [{"id": 4, "default": true}]},
-    "minecraft:gold_block": {"states": [{"id": 5, "default": true}]},
-    "minecraft:chest": {"states": [
-        {"id": 6, "default": true, "properties": {"facing": "north"}},
-        {"id": 7, "properties": {"facing": "east"}}
-    ]},
-    "minecraft:trapped_chest": {"states": [{"id": 8, "default": true}]}
-}"#;
+/// A property, its values and the one a placed block has (`1.21.11-chat-line/command-names.json` and
+/// `1.21.11-command-states`).
+type Property = (&'static str, &'static [&'static str], &'static str);
+
+const FACING: Property = ("facing", &["north", "south", "west", "east"], "north");
+const HALF: Property = ("half", &["top", "bottom"], "bottom");
+const WATERLOGGED: Property = ("waterlogged", &["true", "false"], "false");
+const CHEST_PROPERTIES: &[Property] = &[
+    FACING,
+    ("type", &["single", "left", "right"], "single"),
+    WATERLOGGED,
+];
+
+/// Their states are numbered in this order, from 0.
+const BLOCKS: &[(&str, &[Property])] = &[
+    ("air", &[]),
+    ("stone", &[]),
+    ("grass_block", &[]),
+    ("dirt", &[]),
+    ("bedrock", &[]),
+    ("gold_block", &[]),
+    ("chest", CHEST_PROPERTIES),
+    ("trapped_chest", CHEST_PROPERTIES),
+    (
+        "oak_stairs",
+        &[
+            FACING,
+            HALF,
+            (
+                "shape",
+                &[
+                    "straight",
+                    "inner_left",
+                    "inner_right",
+                    "outer_left",
+                    "outer_right",
+                ],
+                "straight",
+            ),
+            WATERLOGGED,
+        ],
+    ),
+    (
+        "oak_trapdoor",
+        &[
+            FACING,
+            HALF,
+            ("open", &["true", "false"], "false"),
+            ("powered", &["true", "false"], "false"),
+            WATERLOGGED,
+        ],
+    ),
+    ("oak_log", &[("axis", &["x", "y", "z"], "y")]),
+    (
+        "snow",
+        &[("layers", &["1", "2", "3", "4", "5", "6", "7", "8"], "1")],
+    ),
+];
+
+fn block_registry() -> BlockRegistry {
+    let mut report = serde_json::Map::new();
+    let mut id = 0;
+    for (name, properties) in BLOCKS {
+        let mut states = vec![serde_json::Map::new()];
+        for (key, values, _) in *properties {
+            let with = |state: &serde_json::Map<String, Value>, value: &&str| {
+                let mut state = state.clone();
+                state.insert((*key).into(), json!(value));
+                state
+            };
+            states = states
+                .iter()
+                .flat_map(|state| values.iter().map(move |value| with(state, value)))
+                .collect();
+        }
+        let states: Vec<Value> = states
+            .into_iter()
+            .map(|state| {
+                let default = properties
+                    .iter()
+                    .all(|(key, _, value)| state[*key] == *value);
+                id += 1;
+                json!({"id": id - 1, "default": default, "properties": state})
+            })
+            .collect();
+        report.insert(format!("minecraft:{name}"), json!({ "states": states }));
+    }
+    BlockRegistry::from_blocks_report(&serde_json::to_vec(&report).unwrap()).unwrap()
+}
 
 const ITEMS_REPORT: &[u8] = br#"{
     "minecraft:stone": {"components": {"minecraft:item_name": {"translate": "block.minecraft.stone"}, "minecraft:max_stack_size": 64}},
@@ -70,7 +146,7 @@ fn create(dir: &std::path::Path, mode: GameMode, commands: Option<bool>) -> Stri
 
 fn open(dir: &std::path::Path, folder: &str, config: ServerConfig) -> LocalServer {
     let saves = SavesV774::new(Some(dir.join("saves")));
-    let blocks = Arc::new(BlockRegistry::from_blocks_report(BLOCKS_REPORT).unwrap());
+    let blocks = Arc::new(block_registry());
     let items = Arc::new(ItemRegistry::from_items_report(ITEMS_REPORT).unwrap());
     let target = saves.open_locked(folder, blocks.clone(), items).unwrap();
     let config = ServerConfig {
@@ -175,7 +251,14 @@ fn plain(nbt: &Nbt) -> String {
 
 const ANSWERS: &str = "1.21.11-own-commands/answers.json";
 
-fn recorded(file: &str, scene: &str) -> Vec<(String, Vec<String>)> {
+struct Row {
+    typed: String,
+    answers: Vec<String>,
+    /// What was at some places afterwards.
+    blocks: Vec<([i32; 3], String)>,
+}
+
+fn recorded(file: &str, scene: &str) -> Vec<Row> {
     let traces = concat!(env!("CARGO_MANIFEST_DIR"), "/../mako-difftest/traces");
     let path = std::path::Path::new(traces).join(file);
     let all: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
@@ -190,7 +273,17 @@ fn recorded(file: &str, scene: &str) -> Vec<(String, Vec<String>)> {
             );
             plain(&chat(&payload).unwrap())
         });
-        (row["typed"].as_str().unwrap().to_string(), lines.collect())
+        let blocks = row["blocks"].as_object().into_iter().flatten();
+        let blocks = blocks.map(|(place, state)| {
+            let place: Vec<i32> = place.split(' ').map(|v| v.parse().unwrap()).collect();
+            let state = format!("minecraft:{}", state.as_str().unwrap());
+            (place.try_into().unwrap(), state)
+        });
+        Row {
+            typed: row["typed"].as_str().unwrap().to_string(),
+            answers: lines.collect(),
+            blocks: blocks.collect(),
+        }
     });
     rows.collect()
 }
@@ -207,12 +300,21 @@ fn compared(typed: &str) -> bool {
 }
 
 fn replay(file: &str, scene: &str) -> usize {
+    replay_after(&[], file, scene)
+}
+
+fn replay_after(before: &[&str], file: &str, scene: &str) -> usize {
     let temp = tempfile::tempdir().unwrap();
     let server = serve(temp.path(), GameMode::Survival, Some(true));
     let client = Client::join(&server);
+    for typed in before {
+        client.run(typed);
+    }
+    let names = block_registry();
     let mut count = 0;
     let mut wrong = Vec::new();
-    for (typed, real) in recorded(file, scene) {
+    for row in recorded(file, scene) {
+        let typed = row.typed;
         if !compared(&typed) {
             // `list` marks the end of every answer, so it cannot stand alone.
             if typed != "list" {
@@ -226,8 +328,16 @@ fn replay(file: &str, scene: &str) -> usize {
             .filter_map(|payload| chat(payload))
             .map(|line| plain(&line))
             .collect();
-        if ours != real {
+        if ours != row.answers {
+            let real = row.answers;
             wrong.push(format!("/{typed}\n  ours {ours:?}\n  real {real:?}"));
+        }
+        for ([x, y, z], real) in row.blocks {
+            let state = server.block(x, y, z).unwrap().unwrap();
+            let ours = names.state_name(state).unwrap();
+            if ours != real {
+                wrong.push(format!("/{typed}\n  {x} {y} {z}: ours {ours}, real {real}"));
+            }
         }
         count += 1;
     }
@@ -262,6 +372,45 @@ fn commands_answer_like_the_real_server() {
 #[test]
 fn fill_answers_like_the_real_server() {
     assert_eq!(replay("1.21.11-own-worlds/fill.json", "fill"), 21);
+}
+
+const STATES: &str = "1.21.11-command-states/answers.json";
+
+/// Run 53166328107 (`1.21.11-command-states`), on its floor of stone.
+fn states_answer(scenes: &[(&str, usize)]) {
+    for (scene, count) in scenes {
+        let floor = ["fill 0 3 0 8 3 8 stone"];
+        assert_eq!(replay_after(&floor, STATES, scene), *count, "{scene}");
+    }
+}
+
+#[test]
+fn a_placed_block_needs_only_the_properties_that_differ() {
+    states_answer(&[("place", 31), ("fill", 13)]);
+}
+
+#[test]
+fn a_filter_means_any_value_of_a_property_it_leaves_out() {
+    states_answer(&[("filter", 33)]);
+}
+
+#[test]
+fn a_wrong_block_state_is_marked_where_it_is_wrong() {
+    states_answer(&[("place_errors_1", 24), ("place_errors_2", 23)]);
+}
+
+#[test]
+fn a_wrong_filter_is_marked_where_it_is_wrong() {
+    states_answer(&[("filter_errors_1", 24), ("filter_errors_2", 20)]);
+}
+
+#[test]
+fn block_states_may_be_quoted_and_padded() {
+    states_answer(&[
+        ("place_more_1", 24),
+        ("place_more_2", 18),
+        ("filter_more", 14),
+    ]);
 }
 
 #[test]

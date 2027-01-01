@@ -108,7 +108,7 @@ impl State {
         let parsed = {
             let names = Names {
                 item: &|name| self.config.items.index(name).is_some(),
-                block: &|name| self.block_state(name).is_some(),
+                blocks: &self.config.blocks,
             };
             let allowed = self
                 .peers
@@ -128,14 +128,6 @@ impl State {
             })?;
         }
         Ok(())
-    }
-
-    pub(super) fn block_state(&self, name: &str) -> Option<u32> {
-        if name.contains('[') {
-            self.config.blocks.state_by_name(name)
-        } else {
-            self.config.blocks.default_state(name)
-        }
     }
 
     fn found(&self, id: u64, who: &Who) -> Result<Vec<Target>, Refusal> {
@@ -480,7 +472,7 @@ impl State {
                 }
                 one(line)
             }
-            Command::SetBlock(place, name, instead) => {
+            Command::SetBlock(place, block, instead) => {
                 let at = self.resolve(id, place).map(|v| v.floor() as i32);
                 let pos = BlockPos {
                     x: at[0],
@@ -491,21 +483,21 @@ impl State {
                     return Ok(Err(refuse("argument.pos.outofworld", Vec::new())));
                 };
                 // `destroy` breaks even the very same block and puts it there again.
-                let changes = |state: &u32| match instead {
-                    Instead::Replace => *state != before,
+                let changes = match instead {
+                    Instead::Replace => block.state != before,
                     Instead::Destroy => true,
-                    Instead::Keep => *state != before && before == AIR,
+                    Instead::Keep => block.state != before && before == AIR,
                 };
-                let Some(state) = self.block_state(&name).filter(changes) else {
+                if !changes {
                     return Ok(Err(refuse("commands.setblock.failed", Vec::new())));
-                };
+                }
                 if instead == Instead::Destroy {
                     let held = self.empty(pos);
                     if let Some(peer) = self.peers.get_mut(&id) {
                         peer.session.break_open(before, held, pos, out)?;
                     }
                 }
-                self.set_block(pos, state);
+                self.set_block(pos, block.state);
                 let with = at.map(Nbt::Int).to_vec();
                 one(tr("commands.setblock.success", with))
             }

@@ -8,7 +8,7 @@ use mako_protocol::v774::play::clientbound::SectionBlocksUpdate;
 use mako_protocol::v774::play::{BlockPos, SectionBlockChange, SectionPos};
 use mako_world_v774::AIR;
 
-use super::super::commands::{Fill, Instead, Shape, tr};
+use super::super::commands::{Fill, Instead, Shape, TypedBlock, tr};
 use super::super::session::{Output, Phase, SessionError};
 use super::State;
 use super::commands::{Answer, refuse};
@@ -29,18 +29,6 @@ impl State {
             let [px, _, pz] = peer.session.position();
             near(x, px) && near(z, pz)
         })
-    }
-
-    /// Whether `state` is a block as a filter names it: of any state, or with these properties.
-    fn is_like(&self, state: u32, filter: &str) -> bool {
-        let blocks = &self.config.blocks;
-        let (name, properties) = filter.split_once('[').unwrap_or((filter, ""));
-        let has = |property: &str| {
-            let (key, value) = property.split_once('=').unwrap_or((property, ""));
-            blocks.property(state, key) == Some(value)
-        };
-        blocks.block_name(state) == Some(name)
-            && (properties.is_empty() || properties.trim_end_matches(']').split(',').all(has))
     }
 
     pub(super) fn fill(
@@ -75,9 +63,6 @@ impl State {
         if chunks(0).any(|x| chunks(2).any(|z| !self.is_loaded(x << 4, z << 4))) {
             return Ok(Err(refuse("argument.pos.unloaded", Vec::new())));
         }
-        let Some(state) = self.block_state(&fill.block) else {
-            return Ok(Err(refuse("commands.fill.failed", Vec::new())));
-        };
         let mut changed = 0;
         let mut sections: BTreeMap<[i32; 3], Vec<[i32; 3]>> = BTreeMap::new();
         for y in low[1]..=high[1] {
@@ -88,7 +73,7 @@ impl State {
                     let wanted = match fill.shape {
                         Shape::Outline if !outer => continue,
                         Shape::Hollow if !outer => AIR,
-                        _ => state,
+                        _ => fill.block.state,
                     };
                     let Some(before) = self.world.block(x, y, z) else {
                         continue;
@@ -98,8 +83,9 @@ impl State {
                         Instead::Destroy => before == wanted && before == AIR,
                         Instead::Keep => before == wanted || before != AIR,
                     };
-                    let filter = fill.only.as_deref();
-                    if left_alone || filter.is_some_and(|filter| !self.is_like(before, filter)) {
+                    let blocks = &self.config.blocks;
+                    let other = |only: &TypedBlock| !only.is_like(blocks, before);
+                    if left_alone || fill.only.as_ref().is_some_and(other) {
                         continue;
                     }
                     let pos = BlockPos { x, y, z };

@@ -2,14 +2,18 @@
 //! may be followed by, is the game's own command report; every answer is recorded
 //! (`1.21.11-own-commands`, run 52155847355; `/fill` in `1.21.11-own-worlds`, run 52883437756).
 
+mod block;
+
 use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::play::clientbound::Commands;
 use mako_protocol::v774::play::{
     COMMAND_NODE_ARGUMENT, COMMAND_NODE_LITERAL, COMMAND_NODE_ROOT, CommandNode, CommandProperties,
 };
+use mako_world_v774::BlockRegistry;
 
 use super::mobs::{Difficulty, MobKind};
 use super::session::PlayerMode;
+pub use block::TypedBlock;
 
 const TICKS_PER_DAY: i64 = 24_000;
 /// How much of a wrong command is shown before the place where it is wrong.
@@ -83,11 +87,11 @@ pub enum Shape {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Fill {
     pub corners: [Place; 2],
-    pub block: String,
+    pub block: TypedBlock,
     pub instead: Instead,
     pub shape: Shape,
     /// Only blocks like this one are replaced.
-    pub only: Option<String>,
+    pub only: Option<TypedBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -118,7 +122,7 @@ pub enum Command {
     Teleport(Who, Place, Option<[Coordinate; 2]>),
     TeleportTo(Who, Who),
     Kill(Who),
-    SetBlock(Place, String, Instead),
+    SetBlock(Place, TypedBlock, Instead),
     Fill(Fill),
     Summon(MobKind, Option<Place>),
     Seed,
@@ -141,7 +145,7 @@ pub struct Refusal {
 /// The items and blocks there are, as a command names them.
 pub struct Names<'a> {
     pub item: &'a dyn Fn(&str) -> bool,
-    pub block: &'a dyn Fn(&str) -> bool,
+    pub blocks: &'a BlockRegistry,
 }
 
 pub fn text(value: &str) -> Nbt {
@@ -615,14 +619,14 @@ pub fn parse(typed: &str, names: &Names<'_>, full_rights: bool) -> Parsed<Comman
         "kill" => Command::Kill(words.who_or_self()?),
         "setblock" => {
             let place = words.place(true)?;
-            let name = block(&mut words, names)?;
+            let block = words.block(names.blocks)?;
             let instead = match words.take() {
                 None | Some((_, "replace" | "strict")) => Instead::Replace,
                 Some((_, "destroy")) => Instead::Destroy,
                 Some((_, "keep")) => Instead::Keep,
                 Some((at, _)) => return unknown_word(at),
             };
-            Command::SetBlock(place, name, instead)
+            Command::SetBlock(place, block, instead)
         }
         "fill" => Command::Fill(fill(&mut words, names)?),
         "summon" => {
@@ -660,21 +664,10 @@ fn item(words: &mut Words<'_>, names: &Names<'_>) -> Parsed<String> {
     }
 }
 
-fn block(words: &mut Words<'_>, names: &Names<'_>) -> Parsed<String> {
-    let (at, word) = words.need()?;
-    let name = full(word);
-    if (names.block)(&name) {
-        return Ok(name);
-    }
-    let short = name.split('[').next().unwrap_or(&name);
-    let with = vec![Nbt::String(short.into())];
-    Err(wrong("argument.block.id.invalid", with, at))
-}
-
 fn fill(words: &mut Words<'_>, names: &Names<'_>) -> Parsed<Fill> {
     let mut fill = Fill {
         corners: [words.place(true)?, words.place(true)?],
-        block: block(words, names)?,
+        block: words.block(names.blocks)?,
         instead: Instead::Replace,
         shape: Shape::Full,
         only: None,
@@ -682,7 +675,7 @@ fn fill(words: &mut Words<'_>, names: &Names<'_>) -> Parsed<Fill> {
     let mut how = words.take();
     if let Some((_, "replace")) = how {
         if words.peek().is_some() {
-            fill.only = Some(block(words, names)?);
+            fill.only = Some(words.block(names.blocks)?);
         }
         how = words.take();
     }
