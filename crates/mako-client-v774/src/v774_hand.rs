@@ -1295,7 +1295,6 @@ mod tests {
         let drawn = |totem, shift| {
             let mut hand = Hand::default();
             let mut scene = scene(None);
-            scene.invisible = true;
             scene.shift = shift;
             scene.off = HandItem {
                 name: Some("minecraft:totem_of_undying"),
@@ -1303,7 +1302,15 @@ mod tests {
                 ..HandItem::default()
             };
             let mut mesh = EntityMeshV774::default();
-            hand.fill(&scene, &mut pool(), |_| Some(sprite()), &mut mesh);
+            // Only the off hand: the main hand clears its quads.
+            hand.fill_side(
+                &scene,
+                true,
+                &mut pool(),
+                &mut Vec::new(),
+                &mut |_| Some(sprite()),
+                &mut mesh,
+            );
             let x: Vec<f32> = hand
                 .quads
                 .iter()
@@ -1318,7 +1325,7 @@ mod tests {
             ..HandShift::default()
         };
         let (at, wide) = drawn(true, HandShift::default());
-        assert!(at < -0.2 && wide > 0.0);
+        assert!(at < -0.2 && wide > 0.0, "{at} {wide}");
         assert_eq!(drawn(false, small), (at, wide));
         let (small_at, small_wide) = drawn(true, small);
         assert!((small_wide - wide / 2.0).abs() < 1e-5);
