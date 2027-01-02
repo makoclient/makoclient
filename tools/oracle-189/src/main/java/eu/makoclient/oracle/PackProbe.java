@@ -46,7 +46,21 @@ final class PackProbe {
 					AnimationMetadata animation = new ResourceImpl("probe", new Identifier("probe"),
 							new ByteArrayInputStream(new byte[0]), new ByteArrayInputStream(bytes), loader.metadataSerializer)
 							.getMetadata("animation");
-					return animation == null ? "no section" : animation.getTime();
+					if (animation == null) {
+						return "no section";
+					}
+					Map<String, Object> read = new LinkedHashMap<>();
+					read.put("time", animation.getTime());
+					read.put("interpolate", animation.shouldInterpolate());
+					List<Integer> frames = new ArrayList<>();
+					List<Integer> times = new ArrayList<>();
+					for (int i = 0; i < animation.getMetadataListSize(); i++) {
+						frames.add(animation.getIndex(i));
+						times.add(animation.getTime(i));
+					}
+					read.put("frames", frames);
+					read.put("times", times);
+					return read;
 				}),
 				files(texts, "model", bytes -> {
 					BlockModel model = BlockModel.getFromReader(

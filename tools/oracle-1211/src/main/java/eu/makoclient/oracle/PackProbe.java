@@ -12,10 +12,12 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.BlockModel;
+import net.minecraft.client.resources.metadata.animation.AnimationFrame;
 import net.minecraft.client.resources.metadata.animation.AnimationMetadataSection;
 import net.minecraft.locale.Language;
 import net.minecraft.server.packs.repository.Pack;
@@ -44,9 +46,26 @@ final class PackProbe {
 		out.put("packs", packs(mc));
 		out.put("files", List.of(
 				files(texts, "pack", bytes -> null),
-				files(texts, "animation", bytes -> ResourceMetadata.fromJsonStream(new ByteArrayInputStream(bytes))
-						.getSection(AnimationMetadataSection.TYPE).<Object>map(AnimationMetadataSection::defaultFrameTime)
-						.orElse("no section")),
+				files(texts, "animation", bytes -> {
+					Optional<AnimationMetadataSection> section = ResourceMetadata
+							.fromJsonStream(new ByteArrayInputStream(bytes)).getSection(AnimationMetadataSection.TYPE);
+					if (section.isEmpty()) {
+						return "no section";
+					}
+					AnimationMetadataSection animation = section.get();
+					Map<String, Object> read = new LinkedHashMap<>();
+					read.put("time", animation.defaultFrameTime());
+					read.put("interpolate", animation.interpolatedFrames());
+					List<Integer> frames = new ArrayList<>();
+					List<Integer> times = new ArrayList<>();
+					for (AnimationFrame frame : animation.frames().orElse(List.of())) {
+						frames.add(frame.index());
+						times.add(frame.timeOr(animation.defaultFrameTime()));
+					}
+					read.put("frames", frames);
+					read.put("times", times);
+					return read;
+				}),
 				files(texts, "model", bytes -> {
 					BlockModel model = BlockModel.fromStream(
 							new InputStreamReader(new ByteArrayInputStream(bytes), StandardCharsets.UTF_8));

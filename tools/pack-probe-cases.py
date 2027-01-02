@@ -16,7 +16,7 @@ import zipfile
 BASE = {
     "pack": '{"pack": {"pack_format": 1, "description": "hello there"}}',
     "animation": '{"animation": {"frametime": 3, "note": "hello there"}}',
-    "model": '{"ambientocclusion": false, "note": "hello there", "textures": {"all": "block/stone"}}',
+    "model": '{"ambientocclusion": false, "note": "hello there", "textures": {"all": "block/stone"}, "parent": "block/cube_all"}',
     "lang": '{"first": "hello there", "second": "x"}',
     "blockstate": '{"variants": {"normal": {"model": "stone"}, "other": {"model": "hello there"}}}',
 }
@@ -182,6 +182,48 @@ PACK = {
     "supported_formats_broken": pack('"pack_format": 1, "supported_formats": "x", "description": "hello there"'),
 }
 
+
+
+def animation(fields):
+    return '{"animation": {' + fields + "}}"
+
+
+# What a texture's .mcmeta holds. The answer is how long each frame stays.
+ANIMATION = {
+    "time_missing": animation(""),
+    "time_string": animation('"frametime": "3"'),
+    "time_string_word": animation('"frametime": "slow"'),
+    "time_decimal": animation('"frametime": 3.7'),
+    "time_zero": animation('"frametime": 0'),
+    "time_negative": animation('"frametime": -3'),
+    "time_null": animation('"frametime": null'),
+    "time_true": animation('"frametime": true'),
+    "interpolate_string": animation('"frametime": 3, "interpolate": "true"'),
+    "interpolate_number": animation('"frametime": 3, "interpolate": 1'),
+    "interpolate_upper_case": animation('"frametime": 3, "interpolate": TRUE'),
+    "frames": animation('"frametime": 3, "frames": [0, 2, 1]'),
+    "frames_empty": animation('"frametime": 3, "frames": []'),
+    "frames_null": animation('"frametime": 3, "frames": null'),
+    "frames_trailing_comma": animation('"frametime": 3, "frames": [0, 2, 1,]'),
+    "frames_double_comma": animation('"frametime": 3, "frames": [0, 2,, 1]'),
+    "frames_leading_comma": animation('"frametime": 3, "frames": [, 2, 1]'),
+    "frames_semicolons": animation('"frametime": 3, "frames": [0; 2; 1]'),
+    "frames_missing_comma": animation('"frametime": 3, "frames": [0, 2 1]'),
+    "frames_open": animation('"frametime": 3, "frames": [0, 2, 1'),
+    "frames_strings": animation('"frametime": 3, "frames": ["0", "2"]'),
+    "frames_decimal": animation('"frametime": 3, "frames": [0, 2.7]'),
+    "frames_negative": animation('"frametime": 3, "frames": [0, -1]'),
+    "frames_number": animation('"frametime": 3, "frames": 2'),
+    "frames_with_times": animation('"frametime": 3, "frames": [{"index": 1, "time": 5}, {"index": 2}, 0]'),
+    "frames_with_bad_time": animation('"frametime": 3, "frames": [{"index": 1, "time": "5"}, 0]'),
+    "frames_with_zero_time": animation('"frametime": 3, "frames": [{"index": 1, "time": 0}, 0]'),
+    "frames_without_index": animation('"frametime": 3, "frames": [{"time": 5}, 0]'),
+    "section_null": '{"animation": null}',
+    "section_list": '{"animation": []}',
+    "section_missing": '{"texture": {"blur": true}}',
+    "texture_broken": '{"texture": 5, "animation": {"frametime": 3}}',
+}
+
 PLAIN = BASE["pack"].encode()
 
 
@@ -225,6 +267,8 @@ def texts(kind):
     found.update((name, change(base)) for name, change in BYTES.items())
     if kind == "pack":
         found.update((name, text.encode()) for name, text in PACK.items())
+    if kind == "animation":
+        found.update((name, text.encode()) for name, text in ANIMATION.items())
     return found
 
 
