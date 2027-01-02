@@ -208,20 +208,33 @@ impl Game {
         }
     }
 
+    fn code_held(&self, code: i32) -> bool {
+        self.held_keys
+            .iter()
+            .any(|key| crate::keybinds::input_code(Some(*key), None) == Some(code))
+    }
+
     fn mod_key(&self, id: &str, code: Option<i32>, pressed: bool) -> bool {
         let bind = self.mod_hud.mods.config.key(id, "key");
         match code {
-            Some(code) if pressed => bind.pressed(code, |held| {
-                self.held_keys
-                    .iter()
-                    .any(|key| crate::keybinds::input_code(Some(*key), None) == Some(held))
-            }),
+            Some(code) if pressed => bind.pressed(code, |held| self.code_held(held)),
             Some(code) => !bind.is_empty() && code == bind.trigger(),
             None => false,
         }
     }
 
-    /// The keys of freelook, fullbright, the waypoints and the pack organizer. Whether the key was
+    fn auto_text_for(&self, code: Option<i32>) -> Option<crate::v774_chat::Send> {
+        let mods = &self.mod_hud.mods;
+        if !mods.active(mako_mods::AUTO_TEXT) {
+            return None;
+        }
+        let text = mods
+            .config
+            .auto_text_for(code?, |held| self.code_held(held))?;
+        crate::v774_chat::chat_line(text)
+    }
+
+    /// The keys of freelook, fullbright, the waypoints, the pack organizer and Auto text. Whether the key was
     /// one of theirs.
     pub(super) fn mod_keys(&mut self, code: Option<i32>, pressed: bool, repeat: bool) -> bool {
         let playing = self.playing();
@@ -265,6 +278,14 @@ impl Game {
         {
             self.open_pause();
             self.pack_screen = Some(PackScreen::open(&dir, &self.options, &self.assets.language));
+            return true;
+        }
+        if let Some(send) = self.auto_text_for(code) {
+            if let Some(net) = &self.net
+                && let Err(error) = send.deliver(&net.sender)
+            {
+                log::warn!("cannot send a chat packet: {error}");
+            }
             return true;
         }
         false

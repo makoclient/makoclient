@@ -220,6 +220,7 @@ Screenshots (1280x720, GUI scale 3, `mako-client --screenshot out.png --scene <n
 | `mods-style` | [FPS style: text colour, border and Match theme](images/mods-style.png) |
 | `mods-picker` | [colour picker](images/mods-picker.png) |
 | `mods-keybind` | [Zoom key chip waiting for a key](images/mods-keybind.png) |
+| `mods-auto-text` | Auto text with two keys set |
 | `mods-hud` | [HUD mods in game](images/mods-hud.png) |
 | `hud-editor` | [HUD editor with the settings gear inside the hovered widget](images/mods-hud-editor.png) |
 | `hud-editor-empty` | [HUD editor with no HUD mod on](images/mods-hud-editor-empty.png) |

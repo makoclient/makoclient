@@ -1801,6 +1801,15 @@ fn submit_line(history: &mut ChatHistory, input: &InputState) -> Option<Send> {
         return None;
     }
     history.push(text);
+    chat_line(text)
+}
+
+/// The packet of a line of chat or of a command.
+pub fn chat_line(text: &str) -> Option<Send> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
     let mut line = String::with_capacity(text.len());
     for word in text.split(' ').filter(|word| !word.is_empty()) {
         if !line.is_empty() {

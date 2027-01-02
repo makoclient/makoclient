@@ -390,6 +390,16 @@ impl Field {
         self.edit.backspace(false);
     }
 
+    pub fn apply(
+        &mut self,
+        key: EditKey,
+        word: bool,
+        select: bool,
+        clipboard: &mut dyn Clipboard,
+    ) -> bool {
+        self.edit.apply(key, word, select, clipboard)
+    }
+
     pub fn press(
         &mut self,
         code: KeyCode,

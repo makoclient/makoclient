@@ -449,6 +449,10 @@ impl ModMenu {
                         let def = &info.settings[slot];
                         (def.label, def.help)
                     }
+                    Item::AutoText { slot, .. } => {
+                        let def = &info.settings[slot];
+                        (def.label, def.help)
+                    }
                     Item::Scale => ("Scale", "Size of the HUD widget"),
                     Item::NickText => ("Name text", "Name to show when Nick hider is on"),
                     Item::ShaderPack => ("Shader pack", "The shader pack to run"),

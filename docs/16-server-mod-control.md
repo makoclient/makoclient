@@ -81,6 +81,7 @@ Sent once, right after the client's `REGISTER`:
 | `fullbright` | Fullbright | No. It brightens the drawn light levels like the night vision effect. A server that wants dark caves can turn it off. |
 | `cooldowns` | Cooldowns | No. It starts a local timer when you use an ender pearl or golden apple. It sends nothing and reads no server state. |
 | `stopwatch` | Stopwatch | No. It is a local timer on a key. |
+| `auto_text` | Auto text | It sends one normal chat packet, the one Enter in the chat sends, for each press of a key the player set for a text they wrote. Holding the key sends nothing more, and nothing is sent while a screen is open. Off by default. |
 | `day_counter` | Day counter | No. It reads the world time the server already sends. |
 | `block_info` | Block info | No. It reads the block under the crosshair from the client's own world copy. |
 | `speedometer` | Speedometer | No. It shows the speed of the own player from the positions the client already has. |

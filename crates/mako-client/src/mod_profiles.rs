@@ -442,7 +442,8 @@ impl fmt::Display for CodeError {
 }
 
 /// A code another player can paste to get this profile: name, mods, settings and HUD layout. The Nick hider text
-/// goes back to its default, since it may be a real name.
+/// goes back to its default, since it may be a real name. The Auto text keys and messages are left out: a message may
+/// hold a password, and a pasted one would be sent in the player's name.
 pub fn share_code(name: &str, config: &ModConfig) -> String {
     use base64::Engine as _;
     let mut shared = config.clone();
@@ -498,6 +499,7 @@ pub fn read_share_code(text: &str) -> Result<(String, ModConfig), CodeError> {
 
 fn strip_local(config: &mut ModConfig) {
     config.set_nick_text("");
+    config.reset(mako_mods::AUTO_TEXT);
     config.set_theme_file(None);
     config.set_shader_pack(None);
     config.set_kill_sound_file(None);
@@ -506,6 +508,7 @@ fn strip_local(config: &mut ModConfig) {
 
 pub fn keep_local(shared: &mut ModConfig, own: &ModConfig) {
     shared.set_nick_text(own.nick_text());
+    shared.copy_auto_text(own);
     shared.copy_screenshots = own.copy_screenshots;
     shared.set_shader_pack(own.shader_pack());
     shared.set_kill_sound_file(own.kill_sound_file());
@@ -814,6 +817,20 @@ mod tests {
         assert!(!code.contains("RealName"));
         config.set_nick_text("");
         assert_eq!(read, config);
+    }
+
+    #[test]
+    fn a_share_code_neither_carries_nor_replaces_auto_texts() {
+        let mut theirs = live();
+        theirs.set_auto_text(0, "/login secret");
+        let (_, mut read) = read_share_code(&share_code("PvP", &theirs)).unwrap();
+        assert_eq!(read.auto_text(0), "");
+        let mut own = ModConfig::default();
+        own.set_auto_text(1, "/spawn");
+        let key = SettingValue::Key(mako_mods::KeyBind::single(22));
+        own.set_value(mako_mods::AUTO_TEXT, "key_2", key);
+        keep_local(&mut read, &own);
+        assert_eq!(read.auto_text_for(22, |_| false), Some("/spawn"));
     }
 
     #[test]
