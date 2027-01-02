@@ -1,13 +1,15 @@
 //! What an open window does while the world goes on: a furnace that is filled late, a player who
 //! walks away, dies or leaves.
 
+mod stations;
+
 use mako_protocol::v774::entities::clientbound::{CloseContainer, OpenScreen};
 use mako_protocol::v774::entities::serverbound::ContainerClick;
 use mako_protocol::v774::play::serverbound::ClientCommand;
 use mako_protocol::v774::slot::clientbound::{ContainerSetContent, ContainerSetSlot};
 use mako_world_v774::menu_click::{MODE_PICKUP, MODE_QUICK_MOVE};
 
-use super::super::save::SavesV774;
+use super::super::save::{SavesV774, WorldTypeV774};
 use super::hostile_tests::{OWNER, Server, command, config, use_on};
 use super::*;
 use crate::save::GameMode;

@@ -1,14 +1,14 @@
 //! What a use click on an animal does to the item in either hand.
 
 use mako_protocol::v774::entities::serverbound::UseItem;
-use mako_protocol::v774::slot::{DataComponent, Slot};
+use mako_protocol::v774::slot::Slot;
 use mako_world_v774::inventory::{PLAYER_MENU_SLOTS, stack_limit, stow};
 use mako_world_v774::worn::PutOn;
 use mako_world_v774::{RegistryLookups, WornOn};
 
 use super::{HOTBAR_MENU_FIRST, MAIN_HAND, Output, PlayerMode, Session, SessionError};
 
-const OFFHAND_MENU_SLOT: usize = 45;
+pub(super) const OFFHAND_MENU_SLOT: usize = 45;
 const STORAGE_MENU_FIRST: usize = 9;
 /// The number of the Curse of Binding in this server's registries.
 pub(super) const BINDING_CURSE: i32 = 2;
@@ -105,40 +105,6 @@ impl Session {
         self.send_slot_updates(&[menu], out)
     }
 
-    /// One point of wear on the tool in `hand`, which breaks at `durability`.
-    pub(crate) fn wear_held(
-        &mut self,
-        hand: i32,
-        durability: i32,
-        out: &mut Output,
-    ) -> Result<(), SessionError> {
-        if !self.mode.mortal() {
-            return Ok(());
-        }
-        let menu = self.hand_menu_slot(hand);
-        let slot = &mut self.inventory.player_slots[menu];
-        if slot.is_empty() {
-            return Ok(());
-        }
-        let worn = slot
-            .added
-            .iter()
-            .find_map(|component| match component {
-                DataComponent::Damage(damage) => Some(*damage),
-                _ => None,
-            })
-            .unwrap_or(0)
-            .saturating_add(1);
-        slot.added
-            .retain(|component| !matches!(component, DataComponent::Damage(_)));
-        if worn >= durability {
-            *slot = Slot::empty();
-        } else {
-            slot.added.push(DataComponent::Damage(worn));
-        }
-        self.send_slot_updates(&[menu], out)
-    }
-
     /// Uses up one of the container in `hand` and hands over the filled one. What does not fit
     /// in the inventory is returned to be dropped.
     pub(crate) fn fill_held(
@@ -185,6 +151,7 @@ impl Session {
 mod tests {
     use std::sync::Arc;
 
+    use mako_protocol::v774::slot::DataComponent;
     use mako_world_v774::ItemRegistry;
 
     use super::*;
@@ -192,7 +159,8 @@ mod tests {
     use crate::v774::session::ServerConfig;
 
     const ITEMS: &[u8] = br##"{"minecraft:air": {}, "minecraft:bucket": {},
-        "minecraft:milk_bucket": {}, "minecraft:shears": {},
+        "minecraft:milk_bucket": {},
+        "minecraft:shears": {"components": {"minecraft:max_damage": 2}},
         "minecraft:iron_helmet": {"components": {"minecraft:equippable": {"slot": "head"}}},
         "minecraft:shield": {"components": {"minecraft:equippable":
             {"slot": "offhand", "swappable": false}}},
@@ -273,9 +241,9 @@ mod tests {
     fn shears_wear_out() {
         let mut out = Output::default();
         let mut session = session("minecraft:shears", 1);
-        session.wear_held(0, 2, &mut out).unwrap();
+        session.wear_held_by(0, 1, &mut out).unwrap();
         assert_eq!(session.hand_slot(0).added, vec![DataComponent::Damage(1)]);
-        session.wear_held(0, 2, &mut out).unwrap();
+        session.wear_held_by(0, 1, &mut out).unwrap();
         assert!(session.hand_slot(0).is_empty());
     }
 }

@@ -1,13 +1,16 @@
 //! Clicks in the window of a container, and what a furnace window shows while it works.
 
-use mako_protocol::v774::containers::PropertySet;
 use mako_protocol::v774::containers::clientbound::DeclareRecipes;
-use mako_protocol::v774::entities::clientbound::CloseContainer;
+use mako_protocol::v774::containers::{PropertySet, SlotDisplay, StonecutterRecipe};
+use mako_protocol::v774::entities::clientbound::{CloseContainer, OpenScreen};
 use mako_protocol::v774::entities::serverbound::ContainerClick;
-use mako_protocol::v774::play::serverbound::PlaceRecipe;
+use mako_protocol::v774::hud::clientbound::LevelEvent;
+use mako_protocol::v774::nbt::Nbt;
+use mako_protocol::v774::play::BlockPos;
+use mako_protocol::v774::play::serverbound::{ContainerButtonClick, PlaceRecipe};
 use mako_protocol::v774::recipe_book::clientbound::PlaceGhostRecipe;
-use mako_protocol::v774::slot::Slot;
 use mako_protocol::v774::slot::clientbound::ContainerSetData;
+use mako_protocol::v774::slot::{HolderSet, Slot};
 use mako_world_v774::inventory::{same_kind, stack_limit};
 use mako_world_v774::menu_click::{
     Layout, MODE_CLONE, MODE_PICKUP, MODE_QUICK_CRAFT, MODE_QUICK_MOVE, MODE_SWAP, MODE_THROW,
@@ -15,14 +18,17 @@ use mako_world_v774::menu_click::{
 };
 use mako_world_v774::{MenuKind, RegistryLookups};
 
-use super::held::BINDING_CURSE;
+use super::held::{BINDING_CURSE, OFFHAND_MENU_SLOT};
 use super::{
     CHEST_STORAGE_END, CHEST_STORAGE_FIRST, EYE_HEIGHT, HOTBAR_MENU_FIRST, Output, PlayerMode,
     Session, SessionError,
 };
 use crate::v774::chests::{BlockKey, Storage};
-use crate::v774::crafting::RESULT;
 use crate::v774::furnace::{Cooker, STOVE_SLOTS};
+use crate::v774::mob_sounds::SOUND_CATEGORY_BLOCKS;
+use crate::v774::mobs::named_sound_payload;
+use crate::v774::recipes::Cut;
+use crate::v774::stations::{Station, Taken};
 
 const STOVE_INPUT: usize = 0;
 /// How far a window's block may be from the eye: the real server closes it between 8.47 and 8.52
@@ -38,6 +44,11 @@ const INPUT_SETS: [&str; 3] = [
     "minecraft:furnace_input",
     "minecraft:blast_furnace_input",
     "minecraft:smoker_input",
+];
+const SMITHING_SETS: [&str; 3] = [
+    "minecraft:smithing_template",
+    "minecraft:smithing_base",
+    "minecraft:smithing_addition",
 ];
 
 pub(super) fn still_dragging(click: &ContainerClick) -> bool {
@@ -57,21 +68,33 @@ impl Session {
         )
     }
 
-    pub(super) fn send_cooking_inputs(&self, out: &mut Output) -> Result<(), SessionError> {
-        let property_sets: Vec<PropertySet> = Cooker::ALL
-            .into_iter()
-            .zip(INPUT_SETS)
-            .map(|(cooker, name)| PropertySet {
+    pub(super) fn send_cooking_inputs(&mut self, out: &mut Output) -> Result<(), SessionError> {
+        let cooked = Cooker::ALL.map(|cooker| self.config.recipes.cooking_inputs(cooker));
+        let sets = INPUT_SETS.into_iter().zip(cooked);
+        let smithed = self.config.recipes.smithing_inputs();
+        let property_sets: Vec<PropertySet> = sets
+            .chain(SMITHING_SETS.into_iter().zip(smithed))
+            .map(|(name, items)| PropertySet {
                 name: name.into(),
-                items: self.config.recipes.cooking_inputs(cooker),
+                items,
             })
             .collect();
-        if property_sets.iter().all(|set| set.items.is_empty()) {
+        let cuts = self.config.recipes.cuts();
+        // A shift click puts these into the input.
+        let mut inputs: Vec<i32> = cuts.iter().flat_map(Cut::inputs).copied().collect();
+        inputs.sort_unstable();
+        inputs.dedup();
+        self.inventory.stonecutter_inputs = inputs;
+        if cuts.is_empty() && property_sets.iter().all(|set| set.items.is_empty()) {
             return Ok(());
         }
+        let stonecutter = cuts.iter().map(|cut| StonecutterRecipe {
+            input: HolderSet::Ids(cut.inputs().to_vec()),
+            result: SlotDisplay::ItemStack(cut.result.clone()),
+        });
         out.send(&DeclareRecipes {
             property_sets,
-            stonecutter: Vec::new(),
+            stonecutter: stonecutter.collect(),
         })
     }
 
@@ -107,7 +130,10 @@ impl Session {
         let mut rows = self.chests().slots(storage.first);
         let input = std::mem::replace(&mut rows[STOVE_INPUT], Slot::empty());
         let before = if fits(&input) { input.count } else { 0 };
+        // The recipe takes from the rows only, so nothing of it may get into the off hand.
+        let aside = std::mem::take(&mut self.inventory.player_slots[OFFHAND_MENU_SLOT]);
         let (_, rest) = self.inventory.insert_stack(input, &self.config.items);
+        self.inventory.player_slots[OFFHAND_MENU_SLOT] = aside;
         let returned = rest.is_empty();
         rows[STOVE_INPUT] = rest;
         let mut placed = !returned;
@@ -210,7 +236,7 @@ impl Session {
         Some(before)
     }
 
-    /// A click in the player's own menu or on a crafting table. Returns the menu slots that changed.
+    /// A click in the player's own menu or at a work station. Returns the menu slots that changed.
     pub(super) fn play_crafting_click(
         &mut self,
         click: &ContainerClick,
@@ -220,12 +246,15 @@ impl Session {
             click.mode,
             MODE_PICKUP | MODE_QUICK_MOVE | MODE_SWAP | MODE_THROW
         );
-        if takes && usize::try_from(click.slot) == Ok(RESULT) {
+        if takes
+            && let Ok(slot) = usize::try_from(click.slot)
+            && self.crafting.result() == Some(slot)
+        {
             self.drag = None;
             let changed = self.crafting.take_result(
                 &mut self.inventory,
-                &self.config.recipes,
-                &self.config.items,
+                &self.config,
+                &mut self.rng,
                 click.button,
                 click.mode,
             );
@@ -237,7 +266,65 @@ impl Session {
         self.crafting.lend(&mut self.inventory);
         self.play_click(click, out);
         self.crafting
-            .settle(&mut self.inventory, &self.config.recipes, &before)
+            .settle(&mut self.inventory, &self.config, &before)
+    }
+
+    pub(super) fn press_button(
+        &mut self,
+        click: &ContainerButtonClick,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        if self.chest.is_some() || click.container_id != self.crafting.container_id() {
+            return Ok(());
+        }
+        let numbers = self.crafting.numbers().to_vec();
+        let changed = self.crafting.press(&self.config, i32::from(click.button));
+        if !changed.is_empty() {
+            self.send_menu_changes(changed, out)?;
+        }
+        self.send_numbers(&numbers, out)
+    }
+
+    /// Tells the numbers of a station's window that are not as in `told`.
+    pub(super) fn send_numbers(&self, told: &[i16], out: &mut Output) -> Result<(), SessionError> {
+        for (index, &value) in self.crafting.numbers().iter().enumerate() {
+            if told.get(index) != Some(&value) {
+                out.send(&ContainerSetData {
+                    container_id: self.crafting.container_id(),
+                    property: index as i16,
+                    value,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets everybody near hear and see that the player took a station's result.
+    pub(super) fn show_taken(&mut self, out: &mut Output) -> Result<(), SessionError> {
+        let Taken { sound, event, .. } = self.crafting.take_taken();
+        let Some((x, y, z)) = self.crafting.table() else {
+            return Ok(());
+        };
+        if let Some(sound) = sound {
+            let middle = [x, y, z].map(|low| f64::from(low) + 0.5);
+            out.broadcast.extend(named_sound_payload(
+                sound,
+                SOUND_CATEGORY_BLOCKS,
+                middle,
+                1.0,
+                1.0,
+                self.rng.seed(),
+            ));
+        }
+        if let Some(event) = event {
+            out.send_all(&LevelEvent {
+                event,
+                location: BlockPos { x, y, z },
+                data: 0,
+                global: false,
+            })?;
+        }
+        Ok(())
     }
 
     pub(super) fn apply_window_click(
@@ -280,24 +367,70 @@ impl Session {
         Ok(())
     }
 
-    /// Closes whatever is open: the cursor stack and the crafting grid go back to the inventory, and
-    /// what does not fit is thrown.
+    /// Opens the window of a station, or of a crafting table without one.
+    pub(super) fn open_table(
+        &mut self,
+        pos: BlockPos,
+        station: Option<Box<dyn Station>>,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        self.make_way(out)?;
+        let (kind, title) = station
+            .as_ref()
+            .map_or((MenuKind::Crafting, "container.crafting"), |station| {
+                (station.kind(), station.title())
+            });
+        let container_id = self.crafting.open_table((pos.x, pos.y, pos.z), station);
+        out.send(&OpenScreen {
+            container_id,
+            kind: kind.id(),
+            title: Nbt::Compound(vec![("translate".into(), Nbt::String(title.into()))]),
+        })?;
+        self.send_menu(out)
+    }
+
+    /// Closes whatever is open: the cursor stack and what lies at a station or in the crafting grid
+    /// go back to the inventory, and what does not fit is thrown.
     pub fn put_away(&mut self, out: &mut Output) {
         self.close_chest(out);
+        // The slots of a drag belong to the window it began in.
+        self.drag = None;
         let rest = self.crafting.close(&mut self.inventory, &self.config.items);
         self.throw_all(rest, out);
     }
 
+    /// [`Self::shut_window`] before another window opens, which does not show the off hand.
+    pub(super) fn make_way(&mut self, out: &mut Output) -> Result<(), SessionError> {
+        let before = self.inventory.offhand_item().count;
+        self.shut_window(out)?;
+        if self.inventory.offhand_item().count == before {
+            return Ok(());
+        }
+        self.send_slot_updates(&[OFFHAND_MENU_SLOT], out)
+    }
+
     /// Closes the window of a block the player went away from.
     pub(super) fn close_far_window(&mut self, out: &mut Output) -> Result<(), SessionError> {
-        let container_id = match (self.chest, self.crafting.table()) {
-            (Some((id, storage)), _) if !storage.keys().any(|key| self.reaches_window(key)) => id,
-            (None, Some(key)) if !self.reaches_window(key) => self.crafting.container_id(),
-            _ => return Ok(()),
+        let reached = match (self.chest, self.crafting.table()) {
+            (Some((_, storage)), _) => storage.keys().any(|key| self.reaches_window(key)),
+            (None, Some(key)) => self.reaches_window(key),
+            (None, None) => true,
         };
-        self.put_away(out);
-        out.send(&CloseContainer { container_id })?;
+        if reached {
+            return Ok(());
+        }
+        self.shut_window(out)?;
         self.send_inventory(out)
+    }
+
+    /// Shuts the window of a block for the player, who did not close it. The own menu is not told.
+    pub(super) fn shut_window(&mut self, out: &mut Output) -> Result<(), SessionError> {
+        let table = self.crafting.table().map(|_| self.crafting.container_id());
+        if let Some(container_id) = self.chest.map(|(id, _)| id).or(table) {
+            out.send(&CloseContainer { container_id })?;
+        }
+        self.put_away(out);
+        Ok(())
     }
 
     pub(super) fn reaches_window(&self, (x, y, z): BlockKey) -> bool {
@@ -495,6 +628,11 @@ mod tests {
             click(&mut session, false),
             (stack("minecraft:raw_iron", 2), false)
         );
+        assert_eq!(
+            click(&mut session, true),
+            (stack("minecraft:raw_iron", 5), false)
+        );
+        session.inventory.player_slots[OFFHAND_MENU_SLOT] = stack("minecraft:raw_iron", 7);
         assert_eq!(
             click(&mut session, true),
             (stack("minecraft:raw_iron", 5), false)

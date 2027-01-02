@@ -2987,6 +2987,7 @@ public final class Oracle {
 		}
 		Map<String, Object> p = new LinkedHashMap<>();
 		p.put("type", name);
+		p.put("tick", tick);
 		p.put("wire", packetWire(packet));
 		lightWire.add(p);
 	}

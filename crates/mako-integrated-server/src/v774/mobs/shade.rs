@@ -1,7 +1,8 @@
 //! What the sun does to zombies and skeletons, and how skeletons get out of it. Recorded from the real
 //! server with 60 skeletons at noon, at night and in a storm (`1.21.11-mobs-sun`, run 52341356066).
 
-use super::{Gear, Intent, Mob, MobKind, MobOutput, Mobs, World, solid_at, spawn_lists};
+use super::collision::solid_at;
+use super::{Gear, Intent, Mob, MobKind, MobOutput, Mobs, World, spawn_lists};
 use crate::v774::commands::Sky;
 
 /// 36 of them caught fire after 27 ticks in the sun on average, and 12 had last caught fire 18 ticks before

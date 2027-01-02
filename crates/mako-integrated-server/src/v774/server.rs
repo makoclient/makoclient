@@ -1,6 +1,5 @@
 mod chat;
-mod commands;
-mod fill;
+pub(super) mod commands;
 
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -20,6 +19,8 @@ use mako_protocol::v774::slot::Slot;
 use mako_world_v774::block_sounds::use_event;
 use mako_world_v774::{BlockState, menu_index_to_player_inventory_slot};
 
+#[cfg(test)]
+mod advancement_tests;
 #[cfg(test)]
 mod chat_tests;
 mod farm;
@@ -48,15 +49,14 @@ use super::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use super::mobs::named_sound_payload;
 use super::mobs::{Attacker, MobOutput, Mobs, PlayerRef, World as MobWorld, weapon};
 use super::registries::item_blocks;
-use super::save::{PlayerDataV774, SaveTarget, SavedSlotV774, VANILLA_GENERATOR};
-use super::save::{SavedChunkV774, WorldTypeV774, write_player};
+use super::save::{Land, PlayerDataV774, SaveTarget, SavedSlotV774};
+use super::save::{SavedChunkV774, write_player};
 use super::session::{Output, Phase, PlayerMode, ServerConfig, Session, SleepConditions};
 use super::terrain::TerrainBlocks;
 use super::vitals::fall_reset_states;
 use super::weather::Weather;
 use super::world::{FlatBlocks, ServerWorld};
 use crate::error::ServerError;
-use crate::overworld::GENERATOR_VERSION;
 use crate::save::{PlayerState, SaveError, now_ms};
 
 const TICK: Duration = Duration::from_millis(50);
@@ -264,9 +264,9 @@ impl LocalServer {
         config.item_blocks = item_blocks(&target.items, &target.blocks);
         config.items = target.items.clone();
         config.blocks = target.blocks.clone();
-        let mut world = match target.meta.world_type {
-            WorldTypeV774::Flat => ServerWorld::flat(config.dimension, blocks),
-            WorldTypeV774::Generated if target.meta.generator >= VANILLA_GENERATOR => {
+        let mut world = match target.meta.land().map_err(ServerError::Save)? {
+            Land::Flat => ServerWorld::flat(config.dimension, blocks),
+            Land::Vanilla => {
                 let files = target.vanilla.as_ref().ok_or_else(|| {
                     ServerError::Worldgen("the player's game files were not found".into())
                 })?;
@@ -278,10 +278,10 @@ impl LocalServer {
                 )
                 .map_err(ServerError::Worldgen)?
             }
-            WorldTypeV774::Generated if target.meta.generator >= GENERATOR_VERSION => {
+            Land::Second => {
                 ServerWorld::generated_current(config.dimension, &target.blocks, target.meta.seed)
             }
-            WorldTypeV774::Generated => ServerWorld::generated(
+            Land::First => ServerWorld::generated(
                 config.dimension,
                 TerrainBlocks::from_registry(&target.blocks),
                 target.meta.seed,
@@ -425,6 +425,7 @@ fn player_data(target: &SaveTarget, session: &Session) -> PlayerDataV774 {
     data.experience = session.experience_total();
     data.selected = i64::from(session.inventory().held_slot);
     data.recipes = session.unlocked_recipe_names();
+    data.advancements = session.saved_advancements();
     let mut budget = Budget::player();
     for (menu, slot) in session.inventory().player_slots.iter().enumerate() {
         let Some(player_slot) = menu_index_to_player_inventory_slot(menu) else {
@@ -710,8 +711,7 @@ impl State {
         self.broadcast(&broadcasts);
     }
 
-    /// The mobs' tick: spawning, movement, fights. Applies what comes out of it.
-    fn tick_mobs(&mut self) {
+    fn drop_death_experience(&mut self) {
         let mut orbs = Vec::new();
         for peer in self.peers.values_mut() {
             if let Some((position, points)) = peer.session.take_death_experience() {
@@ -721,6 +721,11 @@ impl State {
         if !orbs.is_empty() {
             self.broadcast(&orbs);
         }
+    }
+
+    /// The mobs' tick: spawning, movement, fights. Applies what comes out of it.
+    fn tick_mobs(&mut self) {
+        self.drop_death_experience();
         let radius = self.config.simulation();
         let players: Vec<PlayerRef> = self
             .peers
@@ -825,15 +830,9 @@ impl State {
                 hit.attacker
                     .map(|(_, kind)| kind.name().trim_start_matches("minecraft:")),
             );
-            let amount = if super::mobs::armour_applies(hit.damage_type) {
-                let (points, toughness) = peer.session.armour();
-                super::mobs::armour_reduction(hit.amount, points, toughness)
-            } else {
-                hit.amount
-            };
             if peer
                 .session
-                .take_damage(amount, Some(event), knockback, &mut reply)
+                .take_hit(hit.amount, event, knockback, &mut reply)
                 .is_err()
             {
                 continue;
@@ -949,11 +948,27 @@ impl State {
         };
         peer.last_attack = tick;
         peer.session.attacked();
-        let (_, out) =
+        let (hurt, out) =
             self.mobs
                 .player_attack(interact.target, attacker, base, speed, &self.config.items);
         self.apply_mob_output(out);
+        if hurt && let Some(peer) = self.peers.get_mut(&id) {
+            let mut reply = Output::default();
+            if peer.session.wear_by_blow(&mut reply).is_ok() {
+                self.reply(id, reply);
+            }
+        }
         true
+    }
+
+    /// Sends what came of something a player did: first what everybody hears, then its own part.
+    fn reply(&mut self, id: u64, reply: Output) {
+        self.broadcast(&reply.broadcast);
+        if let Some(peer) = self.peers.get(&id) {
+            for payload in reply.own {
+                let _ = peer.tx.send(payload);
+            }
+        }
     }
 
     /// The player file for a guest that logs in. Nobody gets in as the player whose world it is;
@@ -1238,6 +1253,7 @@ impl State {
 
     /// Saves everything. What fails is tried again by the next save.
     fn save_all(&mut self) {
+        self.drop_death_experience();
         // The files know no falling blocks, so these come down before. The ones that still wait to
         // fall are part of the world.
         let mut drops = Vec::new();
@@ -1346,6 +1362,10 @@ impl State {
         }
         peer.session.put_away(&mut out);
         self.spawn_drops(out.drops);
+        if let Some((position, points)) = peer.session.take_death_experience() {
+            let orb = self.mobs.spawn_orb(position, points);
+            self.broadcast(&orb);
+        }
         if peer.announced {
             let mut payloads = Vec::new();
             if let Ok(payload) = (ent_cb::RemoveEntities {
@@ -1797,7 +1817,7 @@ fn thread_main(
 
 #[cfg(test)]
 mod tests {
-    use super::super::save::SavesV774;
+    use super::super::save::{SavesV774, WorldTypeV774};
     use super::super::session::bed_tests::sleeper;
     use super::*;
     use crate::save::GameMode;
@@ -2036,6 +2056,35 @@ mod tests {
             (8192, Some(0)),
             "all of it lies on the ground"
         );
+    }
+
+    /// Experience comes out of the dead with the next tick, and a save can be before it.
+    #[test]
+    fn no_save_loses_what_a_dead_player_left() {
+        use super::hostile_tests::{OWNER, Server, config};
+        for leaves in [false, true] {
+            let mut server = Server::new(config());
+            let temp = tempfile::tempdir().unwrap();
+            let saves = SavesV774::new(Some(temp.path().join("saves")));
+            let (folder, _) = saves
+                .create("Test", 0, GameMode::Survival, WorldTypeV774::Flat, 0)
+                .unwrap();
+            let config = &server.state.config;
+            let (blocks, items) = (config.blocks.clone(), config.items.clone());
+            server.state.save = Some(saves.open_locked(&folder, blocks, items).unwrap());
+            let session = &mut server.state.peers.get_mut(&OWNER).unwrap().session;
+            session.set_level(16, &mut Output::default()).unwrap();
+            session.end(&mut Output::default()).unwrap();
+            if leaves {
+                server.state.handle(Inbound::Close(OWNER));
+            } else {
+                server.state.save_all();
+            }
+            let dir = saves.dir(&folder).unwrap();
+            let mobs = super::super::save::read_mobs(&dir).unwrap();
+            let points: i32 = mobs.orbs.iter().map(|orb| orb.value).sum();
+            assert_eq!(points, 100, "leaves: {leaves}");
+        }
     }
 
     /// The item stays in the world, so the connection would end again at every start.

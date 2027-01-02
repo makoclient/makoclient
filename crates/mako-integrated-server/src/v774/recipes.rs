@@ -10,10 +10,12 @@ use mako_protocol::v774::containers::SlotDisplay;
 use mako_protocol::v774::recipe_book::{
     CATEGORY_BLAST_FURNACE_BLOCKS, CATEGORY_BLAST_FURNACE_MISC, CATEGORY_CRAFTING_BUILDING,
     CATEGORY_CRAFTING_EQUIPMENT, CATEGORY_CRAFTING_MISC, CATEGORY_CRAFTING_REDSTONE,
-    CATEGORY_FURNACE_BLOCKS, CATEGORY_FURNACE_FOOD, CATEGORY_FURNACE_MISC, CATEGORY_SMOKER_FOOD,
-    CATEGORY_STONECUTTER, RecipeBookEntry, RecipeDisplay,
+    CATEGORY_FURNACE_BLOCKS, CATEGORY_FURNACE_FOOD, CATEGORY_FURNACE_MISC, CATEGORY_SMITHING,
+    CATEGORY_SMOKER_FOOD, CATEGORY_STONECUTTER, RecipeBookEntry, RecipeDisplay,
 };
-use mako_protocol::v774::slot::{DataComponent, HolderSet, Slot, SuspiciousStewEffect};
+use mako_protocol::v774::slot::{
+    DataComponent, HolderSet, RegistryHolder, Slot, SuspiciousStewEffect,
+};
 use mako_world_v774::ItemRegistry;
 use serde::Deserialize;
 
@@ -27,6 +29,8 @@ const RECIPE_SMELTING: &str = "minecraft:smelting";
 const RECIPE_BLASTING: &str = "minecraft:blasting";
 const RECIPE_SMOKING: &str = "minecraft:smoking";
 const RECIPE_STONECUTTING: &str = "minecraft:stonecutting";
+const RECIPE_SMITHING: &str = "minecraft:smithing_transform";
+const RECIPE_TRIM: &str = "minecraft:smithing_trim";
 const MAX_TAG_DEPTH: u32 = 8;
 const MAX_PATTERN: usize = 3;
 const MAX_INGREDIENTS: usize = 9;
@@ -37,6 +41,15 @@ const MAX_RESULT_COUNT: i32 = 99;
 enum RawIngredient {
     One(String),
     Many(Vec<String>),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawPattern {
+    /// The rows of a shaped recipe.
+    Rows(Vec<String>),
+    /// The trim pattern of a smithing recipe.
+    Trim(String),
 }
 
 #[derive(Deserialize)]
@@ -55,8 +68,7 @@ fn one() -> i32 {
 struct RawRecipe {
     #[serde(rename = "type")]
     kind: String,
-    #[serde(default)]
-    pattern: Vec<String>,
+    pattern: Option<RawPattern>,
     #[serde(default)]
     key: HashMap<String, RawIngredient>,
     #[serde(default)]
@@ -64,6 +76,9 @@ struct RawRecipe {
     input: Option<RawIngredient>,
     material: Option<RawIngredient>,
     ingredient: Option<RawIngredient>,
+    template: Option<RawIngredient>,
+    base: Option<RawIngredient>,
+    addition: Option<RawIngredient>,
     cookingtime: Option<i32>,
     experience: Option<f32>,
     category: Option<String>,
@@ -110,6 +125,21 @@ enum Shape {
     /// A furnace, blast furnace or smoker recipe: shown in their books, never crafted in a
     /// grid.
     Cooking(Ingredient),
+    /// Template, base and addition of a smithing table, and the trim pattern if the base only gets
+    /// a trim. Such a recipe has no result of its own.
+    Smithing(Box<[Ingredient; 3]>, Option<String>),
+}
+
+impl Shape {
+    fn requirements(&self) -> Vec<HolderSet> {
+        match self {
+            Self::Shaped { cells, .. } => cells.iter().flatten().map(requirement).collect(),
+            Self::Shapeless(ingredients) => ingredients.iter().map(requirement).collect(),
+            Self::Transmute { input, material } => vec![requirement(input), requirement(material)],
+            Self::Cooking(ingredient) => vec![requirement(ingredient)],
+            Self::Smithing(inputs, _) => inputs.iter().map(requirement).collect(),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +200,30 @@ pub struct Crafted {
     pub components_from: Option<usize>,
     /// The book index of the recipe, for awarding it when the result is taken.
     pub recipe: usize,
+}
+
+/// What a smithing recipe makes of the base.
+pub(super) enum Smithed<'a> {
+    /// Another item, with the components of this stack on top of the base's.
+    Item(Slot),
+    /// The same piece with a trim of this pattern.
+    Trim(&'a str),
+}
+
+/// What a stonecutter makes of one item.
+#[derive(Debug, Clone)]
+pub(super) struct Cut {
+    /// The book index of the recipe.
+    pub recipe: usize,
+    inputs: Ingredient,
+    pub result: Slot,
+}
+
+impl Cut {
+    /// The items it is made of, sorted.
+    pub fn inputs(&self) -> &[i32] {
+        &self.inputs.0
+    }
 }
 
 /// One way to unlock a recipe, from the criteria of its advancement
@@ -243,6 +297,8 @@ pub struct RecipeBook {
     recipes: Vec<Recipe>,
     /// The first recipe of each name.
     by_name: HashMap<String, usize>,
+    /// By the names of the recipes, the order in which the real server lists them.
+    cuts: Vec<Cut>,
     specials: Specials,
 }
 
@@ -318,7 +374,76 @@ impl Resolver<'_> {
         ids
     }
 
+    fn smithing(&mut self, raw: RawRecipe) -> Option<Recipe> {
+        let inputs = [raw.template?, raw.base?, raw.addition?];
+        let [template, base, addition] = inputs.each_ref().map(|input| self.ingredient(input));
+        let inputs = [template?, base?, addition?];
+        // One item comes as a list of one, a tag as it is (`1.21.11-menu-results/m3_full_template`).
+        let shown = inputs.each_ref().map(|input| match &input.1 {
+            SlotDisplay::Item(_) => SlotDisplay::Composite(vec![input.1.clone()]),
+            other => other.clone(),
+        });
+        let (pattern, result) = match (raw.kind.as_str(), raw.pattern, raw.result) {
+            (RECIPE_TRIM, Some(RawPattern::Trim(pattern)), _) => (Some(pattern), Slot::empty()),
+            (RECIPE_SMITHING, _, Some(result)) => {
+                let added = match &result.components {
+                    None => Vec::new(),
+                    Some(components) => stew_components(components)?,
+                };
+                let result = Slot {
+                    count: 1,
+                    item_id: i32::from(self.items.index(&result.id)?),
+                    added,
+                    removed: Vec::new(),
+                };
+                (None, result)
+            }
+            _ => return None,
+        };
+        let shape = Shape::Smithing(Box::new(inputs), pattern);
+        let requirements = shape.requirements();
+        let [template, base, addition] = shown;
+        let display = RecipeDisplay::Smithing {
+            result: if result.is_empty() {
+                SlotDisplay::SmithingTrim {
+                    base: Box::new(base.clone()),
+                    material: Box::new(addition.clone()),
+                    // The number is only known where the registries are (`smithing.rs`).
+                    pattern: RegistryHolder::Registry(0),
+                }
+            } else {
+                SlotDisplay::ItemStack(result.clone())
+            },
+            template,
+            base,
+            addition,
+            station: self
+                .items
+                .index("minecraft:smithing_table")
+                .map_or(SlotDisplay::Empty, |id| SlotDisplay::Item(i32::from(id))),
+        };
+        Some(Recipe {
+            name: String::new(),
+            triggers: Vec::new(),
+            shape,
+            item_id: result.item_id,
+            count: result.count,
+            added: result.added,
+            entry: RecipeBookEntry {
+                display_id: 0,
+                display,
+                group: None,
+                category: CATEGORY_SMITHING,
+                requirements: Some(requirements),
+                flags: 0,
+            },
+        })
+    }
+
     fn recipe(&mut self, raw: RawRecipe) -> Option<Recipe> {
+        if matches!(raw.kind.as_str(), RECIPE_SMITHING | RECIPE_TRIM) {
+            return self.smithing(raw);
+        }
         let result = raw.result?;
         if !(1..=MAX_RESULT_COUNT).contains(&result.count) {
             return None;
@@ -329,7 +454,10 @@ impl Resolver<'_> {
         };
         let item_id = i32::from(self.items.index(&result.id)?);
         let shape = match raw.kind.as_str() {
-            RECIPE_SHAPED => self.shaped(&raw.pattern, &raw.key)?,
+            RECIPE_SHAPED => match &raw.pattern {
+                Some(RawPattern::Rows(rows)) => self.shaped(rows, &raw.key)?,
+                _ => return None,
+            },
             RECIPE_SHAPELESS => {
                 if raw.ingredients.is_empty() || raw.ingredients.len() > MAX_INGREDIENTS {
                     return None;
@@ -395,6 +523,7 @@ impl Resolver<'_> {
                         .map_or(SlotDisplay::Empty, |id| SlotDisplay::Item(i32::from(id))),
                 }
             }
+            Shape::Smithing(..) => return None,
             Shape::Cooking(ingredient) => {
                 let (station, default_time) = match raw.kind.as_str() {
                     RECIPE_BLASTING => ("minecraft:blast_furnace", 100),
@@ -419,12 +548,7 @@ impl Resolver<'_> {
                 }
             }
         };
-        let requirements = match &shape {
-            Shape::Shaped { cells, .. } => cells.iter().flatten().map(requirement).collect(),
-            Shape::Shapeless(ingredients) => ingredients.iter().map(requirement).collect(),
-            Shape::Transmute { input, material } => vec![requirement(input), requirement(material)],
-            Shape::Cooking(ingredient) => vec![requirement(ingredient)],
-        };
+        let requirements = shape.requirements();
         let group = raw.group.filter(|group| !group.is_empty()).map(|group| {
             let next = self.groups.len() as i32;
             *self.groups.entry(group).or_insert(next)
@@ -543,6 +667,15 @@ fn category_of(name: Option<&str>) -> i32 {
 }
 
 impl Recipe {
+    fn result(&self) -> Slot {
+        Slot {
+            count: self.count,
+            item_id: self.item_id,
+            added: self.added.clone(),
+            removed: Vec::new(),
+        }
+    }
+
     fn placement(&self) -> GridFill<'_> {
         match &self.shape {
             Shape::Shaped {
@@ -570,7 +703,7 @@ impl Recipe {
                 cells: vec![Some(&*input.0), Some(&*material.0)],
                 shapeless: true,
             },
-            Shape::Cooking(_) => GridFill {
+            Shape::Cooking(_) | Shape::Smithing(..) => GridFill {
                 width: 1,
                 height: 1,
                 cells: Vec::new(),
@@ -645,7 +778,7 @@ impl Recipe {
             Shape::Shapeless(ingredients) => {
                 present.len() == ingredients.len() && assign(ingredients, present, 0, 0)
             }
-            Shape::Transmute { .. } | Shape::Cooking(_) => false,
+            Shape::Transmute { .. } | Shape::Cooking(_) | Shape::Smithing(..) => false,
         }
     }
 }
@@ -741,12 +874,7 @@ impl RecipeBook {
                 return None;
             };
             (cooks(cooker, recipe.entry.category) && ingredient.accepts(input)).then(|| Cooked {
-                result: Slot {
-                    count: recipe.count,
-                    item_id: recipe.item_id,
-                    added: recipe.added.clone(),
-                    removed: Vec::new(),
-                },
+                result: recipe.result(),
                 ticks: *duration,
                 experience: *experience,
             })
@@ -781,6 +909,60 @@ impl RecipeBook {
         inputs.sort_unstable();
         inputs.dedup();
         inputs
+    }
+
+    /// Everything a stonecutter cuts, in the order of its buttons.
+    pub(super) fn cuts(&self) -> &[Cut] {
+        &self.cuts
+    }
+
+    /// The cuts of one item. Button n of the stonecutter is the nth.
+    pub(super) fn cuts_of(&self, item_id: i32) -> impl Iterator<Item = &Cut> {
+        let cuts = self.cuts.iter();
+        cuts.filter(move |cut| cut.inputs.accepts(item_id))
+    }
+
+    /// The smithing recipe for these three items by its book index, and what it makes.
+    pub(super) fn smithed(&self, inputs: [i32; 3]) -> Option<(usize, Smithed<'_>)> {
+        let mut recipes = self.recipes.iter().enumerate();
+        recipes.find_map(|(index, recipe)| {
+            let Shape::Smithing(accepted, pattern) = &recipe.shape else {
+                return None;
+            };
+            let fits = accepted.iter().zip(inputs).all(|(one, id)| one.accepts(id));
+            fits.then(|| {
+                let made = match pattern {
+                    Some(pattern) => Smithed::Trim(pattern),
+                    None => Smithed::Item(recipe.result()),
+                };
+                (index, made)
+            })
+        })
+    }
+
+    /// The items a smithing table takes as template, base and addition, sorted.
+    pub(super) fn smithing_inputs(&self) -> [Vec<i32>; 3] {
+        let mut inputs: [Vec<i32>; 3] = Default::default();
+        for recipe in &self.recipes {
+            if let Shape::Smithing(accepted, _) = &recipe.shape {
+                for (all, one) in inputs.iter_mut().zip(accepted.iter()) {
+                    all.extend_from_slice(&one.0);
+                }
+            }
+        }
+        for all in &mut inputs {
+            all.sort_unstable();
+            all.dedup();
+        }
+        inputs
+    }
+
+    /// The trim pattern of the recipe at `index`.
+    pub(super) fn pattern_of(&self, index: usize) -> Option<&str> {
+        match &self.recipes.get(index)?.shape {
+            Shape::Smithing(_, pattern) => pattern.as_deref(),
+            _ => None,
+        }
     }
 
     pub fn empty() -> Self {
@@ -845,6 +1027,8 @@ impl RecipeBook {
                     RECIPE_BLASTING,
                     RECIPE_SMOKING,
                     RECIPE_STONECUTTING,
+                    RECIPE_SMITHING,
+                    RECIPE_TRIM,
                 ]
                 .contains(&raw.kind.as_str())
             })
@@ -923,9 +1107,24 @@ impl RecipeBook {
         for (index, recipe) in recipes.iter_mut().enumerate() {
             recipe.entry.display_id = index as i32;
         }
+        let mut cuts: Vec<Cut> = recipes
+            .iter()
+            .enumerate()
+            .filter(|(_, recipe)| recipe.entry.category == CATEGORY_STONECUTTER)
+            .filter_map(|(index, recipe)| match &recipe.shape {
+                Shape::Cooking(inputs) => Some(Cut {
+                    recipe: index,
+                    inputs: inputs.clone(),
+                    result: recipe.result(),
+                }),
+                _ => None,
+            })
+            .collect();
+        cuts.sort_by(|a, b| recipes[a.recipe].name.cmp(&recipes[b.recipe].name));
         Self {
             recipes,
             by_name,
+            cuts,
             specials,
         }
     }
@@ -1015,7 +1214,7 @@ impl RecipeBook {
     /// The recipe the book showed under `display_id`.
     pub fn placement(&self, display_id: i32) -> Option<(GridFill<'_>, &RecipeDisplay)> {
         let recipe = self.recipes.get(usize::try_from(display_id).ok()?)?;
-        if matches!(recipe.shape, Shape::Cooking(_)) {
+        if matches!(recipe.shape, Shape::Cooking(_) | Shape::Smithing(..)) {
             return None;
         }
         Some((recipe.placement(), &recipe.entry.display))

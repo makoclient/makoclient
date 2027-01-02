@@ -1,0 +1,22 @@
+{
+  "format": 2,
+  "name": "hardcore",
+  "seed": -7489375462958107353,
+  "created": 1767000000000,
+  "last_played": 1798836656608,
+  "game_mode": "survival",
+  "world_type": "flat",
+  "time_of_day": 77015,
+  "difficulty": 3,
+  "generator": 2,
+  "weather": {
+    "raining": false,
+    "rain_ticks": 8985,
+    "thundering": true,
+    "thunder_ticks": 19985
+  },
+  "hardcore": true,
+  "commands": false,
+  "over": false,
+  "player": "0000000000000000000000005e771e12"
+}
