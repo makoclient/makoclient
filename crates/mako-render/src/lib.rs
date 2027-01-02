@@ -77,6 +77,7 @@ pub mod weather;
 pub mod world_renderer;
 
 pub use atlas::checker_atlas;
+pub use block_texture::allow_atlas_pages_by_memory;
 pub use blur::BlurLook;
 pub use book_anim::BookAnim;
 pub use book_model::{BookPose, ScreenBookFace, gui_book_faces};

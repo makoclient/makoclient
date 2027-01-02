@@ -523,6 +523,7 @@ fn run_client() -> Result<()> {
     };
 
     startup::mark("arguments read");
+    mako_render::allow_atlas_pages_by_memory();
     let event_loop = mako_client_base::platform_input::GameLoop::new()?;
     let mut app = App::new(options);
     startup::mark("app created");

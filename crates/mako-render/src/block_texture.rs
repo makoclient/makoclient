@@ -7,19 +7,39 @@ use crate::atlas::{downsample, mip_chain};
 /// The longest side of the one-page copy of a taller atlas, for all that cannot read pages.
 const FLAT_SIDE: u32 = 4096;
 
-const BYTES_A_PAGE_OF_MEMORY: u64 = 2 << 30;
+/// The levels of a paged atlas that are uploaded page by page.
+const LARGE_LEVELS: usize = 2;
+/// The memory a machine needs for each page. The client takes up to 1.3 GiB for one while it starts,
+/// and the system and other programs need some too.
+const BYTES_A_PAGE_OF_MEMORY: u64 = 3 << 30;
+/// The pages of a graphics card that shares the memory, and of a machine that does not say how much
+/// it has.
+const PAGES_OF_SHARED_MEMORY: u32 = 2;
 
-/// Tells the asset loader how many atlas pages this machine can hold.
+/// Tells the asset loader how many atlas pages the memory of this machine is enough for. The first
+/// atlas is packed before the graphics card is known.
+pub fn allow_atlas_pages_by_memory() {
+    mako_assets::set_atlas_pages(pages_by_memory(mako_sysmem::total_memory()));
+}
+
+/// The same, now that the card is known.
 pub(crate) fn allow_pages(device_type: wgpu::DeviceType) {
-    let by_card = if device_type == wgpu::DeviceType::DiscreteGpu {
+    let by_memory = pages_by_memory(mako_sysmem::total_memory());
+    mako_assets::set_atlas_pages(by_memory.min(pages_by_card(device_type)));
+}
+
+fn pages_by_memory(total: Option<u64>) -> u32 {
+    total.map_or(PAGES_OF_SHARED_MEMORY, |bytes| {
+        u32::try_from(bytes / BYTES_A_PAGE_OF_MEMORY).unwrap_or(u32::MAX)
+    })
+}
+
+fn pages_by_card(device_type: wgpu::DeviceType) -> u32 {
+    if device_type == wgpu::DeviceType::DiscreteGpu {
         mako_assets::MAX_ATLAS_PAGES
     } else {
-        2
-    };
-    let by_memory = mako_sysmem::total_memory().map_or(2, |bytes| {
-        u32::try_from(bytes / BYTES_A_PAGE_OF_MEMORY).unwrap_or(u32::MAX)
-    });
-    mako_assets::set_atlas_pages(by_card.min(by_memory));
+        PAGES_OF_SHARED_MEMORY
+    }
 }
 
 /// How many pages of its own width an atlas is high.
@@ -178,6 +198,13 @@ fn try_upload(
                 image.width,
                 rgba,
             );
+            // The queue keeps a copy of what it was given until it is sent to the card.
+            if layers > 1 && level < LARGE_LEVELS {
+                queue.submit([]);
+                if let Err(error) = device.poll(wgpu::PollType::wait_indefinitely()) {
+                    log::warn!("cannot wait for the block atlas: {error}");
+                }
+            }
         }
     }
     Some(texture)
@@ -293,6 +320,18 @@ mod tests {
             gutter: 0,
             shrunk: None,
         }
+    }
+
+    #[test]
+    fn a_machine_gets_pages_for_its_memory_and_card() {
+        let gib = |count: f64| Some((count * f64::from(1 << 30)) as u64);
+        // What systems with 8, 16 and 32 GB say they have.
+        assert_eq!(pages_by_memory(gib(7.6)), 2);
+        assert_eq!(pages_by_memory(gib(15.3)), 5);
+        assert!(pages_by_memory(gib(31.0)) >= mako_assets::MAX_ATLAS_PAGES);
+        assert_eq!(pages_by_memory(None), 2);
+        assert_eq!(pages_by_card(wgpu::DeviceType::IntegratedGpu), 2);
+        assert_eq!(pages_by_card(wgpu::DeviceType::DiscreteGpu), 8);
     }
 
     #[test]

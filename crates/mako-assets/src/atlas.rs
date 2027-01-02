@@ -12,7 +12,8 @@ const DEFAULT_ATLAS_PAGES: u32 = 4;
 
 static ATLAS_PAGES: AtomicU32 = AtomicU32::new(DEFAULT_ATLAS_PAGES);
 
-/// How many pages the machine can hold; the renderer says so once it knows the graphics card.
+/// How many pages the machine can hold. The renderer says so before the first atlas is packed, and
+/// again once it knows the graphics card.
 pub fn set_atlas_pages(pages: u32) {
     ATLAS_PAGES.store(pages.clamp(1, MAX_ATLAS_PAGES), Ordering::Relaxed);
 }
