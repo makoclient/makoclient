@@ -7,7 +7,9 @@ use std::collections::HashMap;
 use glam::{Mat3, Mat4};
 use mako_assets::{Displays, HELD_ATLAS, HeldSprite, ItemDisplay};
 use mako_protocol::v774::slot::{DataComponent, RegistryHolder, Slot};
-use mako_render::first_person::{BRUSH_STROKE_TICKS, Bobbing, HandPose, HandUse};
+use mako_render::first_person::{
+    BRUSH_STROKE_TICKS, Bobbing, FLIGHT_TICKS, HandPose, HandUse, flying_item,
+};
 use mako_render::player_model::{ArmPose, PartKind};
 use mako_render::v774::hand::{COLOURED_PART, arm_part_quads, display_matrix, held_quads};
 use mako_render::v774::held_trident_quads;
@@ -92,6 +94,10 @@ const BOW: &str = "minecraft:bow";
 const TRIDENT: &str = "minecraft:trident";
 const SHIELD: &str = "minecraft:shield";
 const SHIELD_RAISED: &str = "minecraft:shield_blocking";
+/// How far the item that saved the player flies next to the middle, in blocks: up and down, and to
+/// the sides times the shape of the window. 308 flights in three windows stay within it, the widest
+/// one at 0.2995 (`1.21.11-totem-pop/pops_many`, run 53224869754).
+const DRIFT: f32 = 0.3;
 /// How many baked items the hands keep.
 const MAX_BAKED: usize = 128;
 /// The longest side a texture keeps in the first person; a finer one is drawn at a half, a third
@@ -318,6 +324,14 @@ pub fn stack_colour(
     })
 }
 
+/// Loads the model of an item for the first person.
+pub(crate) fn bake(jar: &mut mako_assets::VersionJar, name: &str) -> Option<HeldSprite> {
+    match crate::v774_dynamic_icons::frame_model(name) {
+        Some(model) => jar.held_model_v774(&model, HAND_FINEST),
+        None => crate::v774_special_items::held_item(jar, name, HAND_FINEST),
+    }
+}
+
 /// Whether [`coloured`] named a loaded crossbow.
 pub fn is_loaded(look: &str) -> bool {
     LOADED.contains(&look)
@@ -441,13 +455,15 @@ fn baked_once<'a>(
     baked.get_mut(name)?.as_mut()
 }
 
-/// Gives back the places of one hand's textures, unless the other hand shows the same item.
-fn unpin(placed: &mut [Option<Placed>; 2], hand: usize, pool: &mut SheetPool) {
+/// The place of the item that flies up, after those of the main and the off hand.
+const FLYING: usize = 2;
+
+/// Gives back the places of one item's textures, unless another place shows the same item.
+fn unpin(placed: &mut [Option<Placed>; 3], hand: usize, pool: &mut SheetPool) {
     let Some(old) = placed[hand].take() else {
         return;
     };
-    let other = placed[1 - hand].as_ref();
-    if other.is_none_or(|other| other.name != old.name) {
+    if placed.iter().flatten().all(|other| other.name != old.name) {
         old.keys.iter().for_each(|key| pool.remove(key));
     }
 }
@@ -455,7 +471,7 @@ fn unpin(placed: &mut [Option<Placed>; 2], hand: usize, pool: &mut SheetPool) {
 /// Puts the textures of `name` on the sheet, as fine as there is room for, and points its
 /// model at them. False when there is no room at all.
 fn place(
-    placed_hands: &mut [Option<Placed>; 2],
+    placed_hands: &mut [Option<Placed>; 3],
     baked: &mut HashMap<String, Option<Item>>,
     hand: usize,
     name: &str,
@@ -534,13 +550,22 @@ fn bare_arm(
     );
 }
 
+/// The item that saved the player. It flies up to the eye and away.
+struct Flying {
+    look: String,
+    glint: bool,
+    drift: [f32; 2],
+    age: u32,
+}
+
 #[derive(Default)]
 pub struct Hand {
     swing: Swing,
     /// How far into its tick this frame is.
     partial: f32,
     baked: HashMap<String, Option<Item>>,
-    placed: [Option<Placed>; 2],
+    placed: [Option<Placed>; 3],
+    flying: Option<Flying>,
     /// The name of a raised shield with patterns.
     raised: String,
     heads: WornHeads,
@@ -556,6 +581,21 @@ impl Hand {
     /// Ends a game tick, see [`Swing::tick`].
     pub fn tick(&mut self, held: impl FnOnce(bool) -> Blow) {
         self.swing.tick(held);
+        if let Some(flying) = &mut self.flying {
+            flying.age += 1;
+        }
+        self.flying.take_if(|flying| flying.age >= FLIGHT_TICKS);
+    }
+
+    /// The item with this look saved the player. `drift` is how far it flies next to the middle,
+    /// -1 to 1 to the right and up. It takes the place of one that still flies.
+    pub fn fly(&mut self, look: String, glint: bool, drift: [f32; 2]) {
+        self.flying = Some(Flying {
+            look,
+            glint,
+            drift,
+            age: 0,
+        });
     }
 
     pub fn set_partial(&mut self, partial: f32) {
@@ -570,8 +610,9 @@ impl Hand {
     /// Forgets the baked held items, so a resource reload bakes them again.
     pub(crate) fn forget_items(&mut self, pool: &mut SheetPool) {
         self.baked.clear();
-        unpin(&mut self.placed, 0, pool);
-        unpin(&mut self.placed, 1, pool);
+        for place in 0..self.placed.len() {
+            unpin(&mut self.placed, place, pool);
+        }
     }
 
     /// The head that an item in a hand is drawn as. Its look says so and not its name: a stick can
@@ -666,6 +707,58 @@ impl Hand {
                 continue;
             }
             self.fill_side(scene, hand == 1, pool, &mut uploads, &mut bake, mesh);
+        }
+        uploads
+    }
+
+    /// Adds the item that flies up to what [`Self::fill`] left in `mesh`. `light` turns its sides
+    /// into the world.
+    pub(crate) fn fill_flying(
+        &mut self,
+        light: Mat3,
+        aspect: f32,
+        pool: &mut SheetPool,
+        mut bake: impl FnMut(&str) -> Option<HeldSprite>,
+        mesh: &mut EntityMeshV774,
+    ) -> Vec<Upload> {
+        let mut uploads = Vec::new();
+        let Some(flying) = &self.flying else {
+            unpin(&mut self.placed, FLYING, pool);
+            return uploads;
+        };
+        let (name, colour) = split_colour(&flying.look);
+        if baked_once(&mut self.baked, name, &mut bake).is_none()
+            || !place(
+                &mut self.placed,
+                &mut self.baked,
+                FLYING,
+                name,
+                pool,
+                &mut uploads,
+            )
+        {
+            return uploads;
+        }
+        let Some(item) = self.baked.get(name).and_then(Option::as_ref) else {
+            return uploads;
+        };
+        let sprite = &item.sprite;
+        let [right, up] = flying.drift;
+        let age = flying.age as f32 + self.partial;
+        let at = flying_item(age, [right * DRIFT * aspect, up * DRIFT]);
+        self.quads.clear();
+        for (displays, quads) in sprite.parts() {
+            let matrix = at * display_matrix(&displays.fixed);
+            held_quads(matrix, quads, HELD_ATLAS as f32, light, &mut self.quads);
+        }
+        mesh.set_light_tint(None);
+        push_item(&self.quads, sprite, colour, pool.first(), 1.0, mesh);
+        if flying.glint {
+            mesh.push_item_glint(
+                &self.quads,
+                &sprite.textures,
+                crate::v774_game::entities::glint_slot(),
+            );
         }
         uploads
     }
@@ -1287,6 +1380,43 @@ mod tests {
         scene.off = HandItem::default();
         hand.fill(&scene, &mut pool, |_| Some(sprite()), &mut mesh);
         assert_eq!(mesh.quad_count(), 1);
+    }
+
+    #[test]
+    fn the_item_that_saved_the_player_flies_for_forty_ticks() {
+        let mut hand = Hand::default();
+        let mut pool = pool();
+        let mut drawn = |hand: &mut Hand| {
+            let mut mesh = EntityMeshV774::default();
+            let uploads = hand.fill_flying(
+                Mat3::IDENTITY,
+                1.0,
+                &mut pool,
+                |_| Some(sprite()),
+                &mut mesh,
+            );
+            (mesh.quad_count(), uploads.len())
+        };
+        let blow = Blow {
+            ticks: 6,
+            stabs: false,
+        };
+        let tick = |hand: &mut Hand| hand.tick(|_| blow);
+        assert_eq!(drawn(&mut hand), (0, 0));
+        hand.fly("minecraft:totem_of_undying".into(), false, [0.5, -0.5]);
+        assert_eq!(drawn(&mut hand), (1, 1));
+        for _ in 1..FLIGHT_TICKS {
+            tick(&mut hand);
+            assert_eq!(drawn(&mut hand), (1, 0));
+        }
+        // A second one starts from the beginning.
+        hand.fly("minecraft:stick".into(), false, [0.0; 2]);
+        assert_eq!(drawn(&mut hand), (1, 1));
+        for _ in 0..FLIGHT_TICKS {
+            tick(&mut hand);
+        }
+        assert_eq!(drawn(&mut hand), (0, 0));
+        assert!(hand.placed[FLYING].is_none());
     }
 
     #[test]

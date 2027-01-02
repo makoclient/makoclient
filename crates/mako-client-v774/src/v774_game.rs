@@ -5853,8 +5853,39 @@ impl Game {
         Some((at, glider.velocity))
     }
 
+    /// The item that saved the own player flies up to the eye: the one in the main hand first
+    /// (`1.21.11-totem-pop/pop_main_first`).
+    fn show_saving_item(&mut self) {
+        let lookups = &self.world.registries;
+        let saving = held_menu_slots(&self.local)
+            .into_iter()
+            .filter_map(|menu| self.world.inventory.player_slots.get(menu))
+            .find(|stack| saves_a_life(stack, lookups));
+        let (look, glint) = match saving {
+            Some(stack) => {
+                let place = mako_assets::Place::Fixed;
+                let look = crate::v774_item_looks::look(stack, lookups, place, InUse::default());
+                let own = || {
+                    let name = lookups.item_name(stack.item_id).unwrap_or(TOTEM);
+                    crate::v774_hand::coloured(name, stack, lookups).into_owned()
+                };
+                (
+                    look.unwrap_or_else(own),
+                    crate::v774_hud::glints(stack, lookups),
+                )
+            }
+            None => (TOTEM.to_string(), false),
+        };
+        let drift = [(); 2].map(|()| self.effects.signed() as f32);
+        self.hand.fly(look, glint, drift);
+    }
+
     /// The totem of undying burst around the entity.
     fn totem_effect(&mut self, entity_id: i32) {
+        if entity_id == self.local.entity_id() {
+            self.ready_effects();
+            self.show_saving_item();
+        }
         let Some((feet, width, height)) = self.entity_box(entity_id) else {
             return;
         };
@@ -6957,8 +6988,9 @@ impl Game {
         let own_tag = third_person && self.in_world_view() && !self.local.sleeping();
         let in_bed = self.local.sleeping() && self.in_world_view();
         let zoom_hides_hand = v774_hud_mods::zoom_hides_hand(&self.mod_hud.mods);
-        let hand_visible = self.world_on_screen()
-            && !self.hud_hidden
+        // Also behind and in front of the player (`1.21.11-totem-pop/pop_behind`, `pop_no_hud`).
+        let flying_shown = self.world_on_screen() && !self.hud_hidden;
+        let hand_visible = flying_shown
             && first_person
             && !self.local.sleeping()
             && !zoom_hides_hand
@@ -7387,14 +7419,7 @@ impl Game {
                 };
                 let (main_name, off_name) = (name(frame.visible, false), name(off.visible, true));
                 let files = &self.assets.files;
-                let bake = |name: &str| {
-                    files.packed(|jar| match crate::v774_dynamic_icons::frame_model(name) {
-                        Some(model) => jar.held_model_v774(&model, v774_hand::HAND_FINEST),
-                        None => {
-                            crate::v774_special_items::held_item(jar, name, v774_hand::HAND_FINEST)
-                        }
-                    })
-                };
+                let bake = |name: &str| files.packed(|jar| v774_hand::bake(jar, name));
                 let [main_skull, off_skull] =
                     [(&main_name, frame.visible, 1), (&off_name, off.visible, 2)].map(
                         |(look, stack, hand)| {
@@ -7485,6 +7510,27 @@ impl Game {
                 }
             } else {
                 gfx.renderer.hand_v774_mut().clear();
+            }
+            if flying_shown {
+                let files = &self.assets.files;
+                let (width, height) = gfx.renderer.size();
+                let light = mako_render::first_person::HandPose {
+                    pitch: self.local.pitch(),
+                    ..Default::default()
+                }
+                .light(self.local.yaw());
+                let uploads = self.hand.fill_flying(
+                    light,
+                    width as f32 / height.max(1) as f32,
+                    self.entities.hand_sheet(),
+                    |name| files.packed(|jar| v774_hand::bake(jar, name)),
+                    gfx.renderer.hand_v774_mut(),
+                );
+                for (at, image) in uploads {
+                    if !gfx.renderer.write_entity_v774_region(at, &image) {
+                        log::warn!("texture of the flying item rejected");
+                    }
+                }
             }
             // The renderer keeps the size from the last resize event; asking
             // the window costs a windowing round trip (about 60 us on X11).
@@ -14190,6 +14236,18 @@ fn hotbar_menu(selected: i16) -> usize {
 /// The menu slots of the main and the off hand.
 fn held_menu_slots(local: &LocalPlayer) -> [usize; 2] {
     [hotbar_menu(local.selected_slot()), OFF_HAND_MENU_INDEX]
+}
+
+/// Whether a stack in a hand keeps its player alive: a totem of undying, or what a server gave the
+/// component to.
+fn saves_a_life(stack: &Slot, lookups: &RegistryLookups) -> bool {
+    use mako_protocol::v774::slot::DataComponent;
+    const DEATH_PROTECTION: i32 = 36;
+    let given = |c: &DataComponent| matches!(c, DataComponent::DeathProtection(_));
+    !stack.is_empty()
+        && (stack.added.iter().any(given)
+            || lookups.item_name(stack.item_id) == Some(TOTEM)
+                && !stack.removed.contains(&DEATH_PROTECTION))
 }
 
 /// What the player does with the stacks in the main and the off hand, as item definitions ask for it.
