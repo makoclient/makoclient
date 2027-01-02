@@ -311,7 +311,7 @@ pub(crate) mod recorded {
         for text in [
             "[".repeat(100_000),
             "{a:".repeat(100_000),
-            "/*".repeat(9),
+            "{a: /* b".into(),
             "{a:/".into(),
         ] {
             assert!(read::<Value>(text.as_bytes()).is_err());

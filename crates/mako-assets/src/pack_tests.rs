@@ -485,7 +485,7 @@ fn packs_with_an_odd_description_file_are_listed_like_in_the_real_clients() {
     }
     assert!(listed > 60, "{listed}");
     ours_alone.sort_unstable();
-    // Listed without words.
+    // Listed without words or without a format.
     assert_eq!(
         ours_alone,
         [
@@ -493,6 +493,11 @@ fn packs_with_an_odd_description_file_are_listed_like_in_the_real_clients() {
             "description_null",
             "description_object_empty",
             "description_object_unknown",
+            "format_bare_word",
+            "format_hex",
+            "format_leading_zero",
+            "format_nan",
+            "format_plus",
         ]
     );
 }
