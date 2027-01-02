@@ -14652,6 +14652,35 @@ mod held_slot_tests {
 }
 
 #[cfg(test)]
+mod saving_item_tests {
+    use super::{RegistryLookups, Slot, TOTEM, saves_a_life};
+    use mako_protocol::v774::slot::DataComponent;
+
+    #[test]
+    fn a_totem_or_what_a_server_made_one_saves_a_life() {
+        let mut lookups = RegistryLookups::default();
+        lookups.set_names(
+            "minecraft:item",
+            &["minecraft:stick".to_string(), TOTEM.to_string()],
+        );
+        let stack = |item_id, added: Vec<DataComponent>, removed: Vec<i32>| Slot {
+            item_id,
+            count: 1,
+            added,
+            removed,
+            ..Slot::empty()
+        };
+        let saves = |stack: &Slot| saves_a_life(stack, &lookups);
+        let given = || vec![DataComponent::DeathProtection(Vec::new())];
+        assert!(saves(&stack(1, Vec::new(), Vec::new())));
+        assert!(saves(&stack(0, given(), Vec::new())));
+        assert!(!saves(&stack(0, Vec::new(), Vec::new())));
+        assert!(!saves(&stack(1, Vec::new(), vec![36])));
+        assert!(!saves(&Slot::empty()));
+    }
+}
+
+#[cfg(test)]
 mod boss_darkening_tests {
     use super::boss_darkening;
 
