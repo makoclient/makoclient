@@ -18,6 +18,7 @@ use crate::v774_game::entities::item_cells::Item;
 use crate::v774_game::entities::worn_head::{HeadKind, WornHeads};
 use crate::v774_game::sheet_pool::{SheetPool, Upload};
 use crate::v774_item_use::{loaded_crossbow_model, on_last_point};
+use crate::visual::HandShift;
 
 /// How long a blow takes, in ticks, unless the item says another time.
 pub const SWING_TICKS: i32 = 6;
@@ -337,6 +338,8 @@ pub struct HandItem<'a> {
     pub glint: bool,
     /// The texture cell of a head and its size.
     pub skull: Option<(u16, [u32; 2])>,
+    /// A totem of undying, whatever it looks like: the View model mod has a size for it.
+    pub totem: bool,
 }
 
 /// Whether the own skin is not drawn: the Invisibility effect or spectator mode. Armour and held
@@ -394,6 +397,8 @@ pub struct HandScene<'a> {
     pub sway: [f32; 2],
     /// The hand an item is in use in (`true`: the off hand) and what the use looks like.
     pub using: Option<(bool, HandUse)>,
+    /// What the View model mod does to the hands.
+    pub shift: HandShift,
 }
 
 /// Where the textures of the item in one hand are pinned on the sheet.
@@ -506,6 +511,7 @@ fn place(
 
 fn bare_arm(
     pose: &HandPose,
+    shift: Mat4,
     model: SkinModel,
     sleeves: [bool; 2],
     light: Mat3,
@@ -517,7 +523,15 @@ fn bare_arm(
     } else {
         PartKind::RightArm
     };
-    arm_part_quads(pose.arm(), model, part, ArmPose::Empty, sleeve, light, out);
+    arm_part_quads(
+        shift * pose.arm(),
+        model,
+        part,
+        ArmPose::Empty,
+        sleeve,
+        light,
+        out,
+    );
 }
 
 #[derive(Default)]
@@ -597,16 +611,17 @@ impl Hand {
             ..HandPose::default()
         };
         let light = pose.light(scene.yaw);
+        let shift = scene.shift.matrix(scene.left_handed, false, false);
         let (slot, model) = scene.skin;
         if !two_handed {
             let mut uploads = Vec::new();
             self.fill_side(scene, true, pool, &mut uploads, &mut bake, mesh);
             self.quads.clear();
             if !scene.invisible {
-                bare_arm(&pose, model, scene.sleeves, light, &mut self.quads);
+                bare_arm(&pose, shift, model, scene.sleeves, light, &mut self.quads);
                 mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
             }
-            return (pose.map_one_handed(), uploads);
+            return (shift * pose.map_one_handed(), uploads);
         }
         let arms = pose.map_arms();
         for ((matrix, part), sleeve) in [
@@ -618,7 +633,7 @@ impl Hand {
         .filter(|_| !scene.invisible)
         {
             arm_part_quads(
-                matrix,
+                shift * matrix,
                 model,
                 part,
                 ArmPose::Holding,
@@ -628,7 +643,7 @@ impl Hand {
             );
         }
         mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
-        (pose.map(), Vec::new())
+        (shift * pose.map(), Vec::new())
     }
 
     /// Fills `mesh` with both hands and returns the item textures that have to be written to
@@ -680,6 +695,7 @@ impl Hand {
             ..HandPose::default()
         };
         let light = pose.light(scene.yaw);
+        let shift = scene.shift.matrix(left, off_hand, side.totem);
         self.quads.clear();
         // A shield with patterns is the raised one with the same patterns.
         let state = item.and_then(|name| name.strip_prefix(SHIELD));
@@ -706,13 +722,13 @@ impl Hand {
             // A bare main hand shows the arm; a bare off hand shows nothing.
             if !off_hand && !scene.invisible {
                 let (slot, model) = scene.skin;
-                bare_arm(&pose, model, scene.sleeves, light, &mut self.quads);
+                bare_arm(&pose, shift, model, scene.sleeves, light, &mut self.quads);
                 mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
             }
             return;
         };
         let sprite = &held_item.sprite;
-        let held = pose.item_modern();
+        let held = shift * pose.item_modern();
         let placed = |displays: &Displays| -> Mat4 {
             let display = if left {
                 left_display(displays)
@@ -851,6 +867,7 @@ mod tests {
                 lowered: 0.0,
                 glint: false,
                 skull: None,
+                totem: false,
             },
             off: HandItem::default(),
             left_handed: false,
@@ -864,6 +881,7 @@ mod tests {
             bobbing: Bobbing::default(),
             sway: [0.0; 2],
             using: None,
+            shift: HandShift::default(),
         }
     }
 
@@ -1141,6 +1159,7 @@ mod tests {
             skull: None,
             name: Some("minecraft:crossbow_arrow"),
             lowered: 0.0,
+            totem: false,
         };
         scene.using = Some((
             true,
@@ -1258,6 +1277,7 @@ mod tests {
             lowered: 0.0,
             glint: false,
             skull: None,
+            totem: false,
         };
         let mut pool = pool();
         let uploads = hand.fill(&scene, &mut pool, |_| Some(sprite()), &mut mesh);
@@ -1267,6 +1287,49 @@ mod tests {
         scene.off = HandItem::default();
         hand.fill(&scene, &mut pool, |_| Some(sprite()), &mut mesh);
         assert_eq!(mesh.quad_count(), 1);
+    }
+
+    #[test]
+    fn a_small_totem_stays_at_its_side_and_other_items_keep_their_size() {
+        // The middle and the width of the item in the off hand.
+        let drawn = |totem, shift| {
+            let mut hand = Hand::default();
+            let mut scene = scene(None);
+            scene.shift = shift;
+            scene.off = HandItem {
+                name: Some("minecraft:totem_of_undying"),
+                totem,
+                ..HandItem::default()
+            };
+            let mut mesh = EntityMeshV774::default();
+            // Only the off hand: the main hand clears its quads.
+            hand.fill_side(
+                &scene,
+                true,
+                &mut pool(),
+                &mut Vec::new(),
+                &mut |_| Some(sprite()),
+                &mut mesh,
+            );
+            let x: Vec<f32> = hand
+                .quads
+                .iter()
+                .flat_map(|quad| quad.corners.map(|corner| corner.x))
+                .collect();
+            let low = x.iter().copied().fold(f32::MAX, f32::min);
+            let high = x.iter().copied().fold(f32::MIN, f32::max);
+            ((low + high) / 2.0, high - low)
+        };
+        let small = HandShift {
+            totem_size: 0.5,
+            ..HandShift::default()
+        };
+        let (at, wide) = drawn(true, HandShift::default());
+        assert!(at < -0.2 && wide > 0.0, "{at} {wide}");
+        assert_eq!(drawn(false, small), (at, wide));
+        let (small_at, small_wide) = drawn(true, small);
+        assert!((small_wide - wide / 2.0).abs() < 1e-5);
+        assert!(small_at < -0.2, "{small_at}");
     }
 
     #[test]

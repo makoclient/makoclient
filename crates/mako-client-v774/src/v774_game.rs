@@ -230,6 +230,7 @@ use near::{Kinds, NearBlocks};
 pub const VERSION_ID: &str = "1.21.11";
 const WRITABLE_BOOK: &str = "minecraft:writable_book";
 const OFF_HAND_MENU_INDEX: usize = 45;
+const TOTEM: &str = "minecraft:totem_of_undying";
 const DAY_TICKS: u64 = 24_000;
 const OFF_HAND_SLOT: i32 = 40;
 const EYE_HEIGHT: f64 = 1.62;
@@ -7405,18 +7406,23 @@ impl Game {
                     self.local.entity_id(),
                     [main_name.as_deref(), off_name.as_deref()],
                 );
+                let is_totem = |slot: &Slot| {
+                    !slot.is_empty() && self.world.item_name(slot.item_id) == Some(TOTEM)
+                };
                 let scene = HandScene {
                     main: HandItem {
                         name: main,
                         lowered: frame.lowered,
                         glint: crate::v774_hud::glints(frame.visible, &self.world.registries),
                         skull: main_skull,
+                        totem: is_totem(frame.visible),
                     },
                     off: HandItem {
                         name: off_hand,
                         lowered: off.lowered,
                         glint: crate::v774_hud::glints(off.visible, &self.world.registries),
                         skull: off_skull,
+                        totem: is_totem(off.visible),
                     },
                     left_handed,
                     sway: frame.sway,
@@ -7434,6 +7440,7 @@ impl Game {
                     pitch: self.local.pitch(),
                     bobbing,
                     using: self.local.hand_use(),
+                    shift: self.mod_hud.mods.visual.hand,
                 };
                 let held_map = (scene.main.name == Some("minecraft:filled_map"))
                     .then(|| {
