@@ -7,7 +7,7 @@ use crate::{BlockAtlas, Image, MipRule, finish_texture};
 
 const MAX_SEQUENCE: usize = 4096;
 const MAX_FRAME_TIME: u32 = 100_000;
-const MAX_ANIMATED_BYTES: usize = 64 * 1024 * 1024;
+pub(crate) const MAX_ANIMATED_BYTES: usize = 128 * 1024 * 1024;
 /// The most memory the frames of all animated tiles may take together.
 pub(crate) const MAX_ANIMATIONS_BYTES: usize = 1024 * 1024 * 1024;
 
@@ -364,6 +364,7 @@ mod tests {
             )]),
             mips: None,
             gutter: 0,
+            shrunk: None,
         }
     }
 

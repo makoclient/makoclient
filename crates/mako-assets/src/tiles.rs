@@ -16,6 +16,7 @@ pub const TILE_GLYPH_SLOTS: usize = (TILE_GLYPH_COLUMNS * TILE_GLYPH_ROWS) as us
 pub const TILE_BANNER_SLOTS: usize =
     (TILE_BANNER_COLUMNS * ((TILE_BANNER_BAND_END - TILE_PACK_HEIGHT) / TILE_BANNER_CELL)) as usize;
 const GUTTER: u32 = 1;
+const BLOCK_TILE_SIDE: u32 = 256;
 const FONT_CELL: u32 = 8;
 const TEXTURES: &str = "assets/minecraft/textures/";
 
@@ -223,6 +224,17 @@ fn crop(atlas: &BlockAtlas, name: &str) -> Option<Image> {
     })
 }
 
+fn block_tile(image: Image) -> Image {
+    if image.width <= BLOCK_TILE_SIDE && image.height <= BLOCK_TILE_SIDE {
+        return image;
+    }
+    crate::resample(
+        &image,
+        image.width.min(BLOCK_TILE_SIDE),
+        image.height.min(BLOCK_TILE_SIDE),
+    )
+}
+
 impl VersionJar {
     pub fn tile_sheet(&mut self, atlas: Option<&BlockAtlas>) -> Result<TileSheet> {
         let mut entries: Vec<(String, Image)> = Vec::new();
@@ -245,7 +257,7 @@ impl VersionJar {
         if let Some(atlas) = atlas {
             for name in BLOCK_TILES {
                 match crop(atlas, name) {
-                    Some(image) => entries.push((format!("block/{name}"), image)),
+                    Some(image) => entries.push((format!("block/{name}"), block_tile(image))),
                     None => log::warn!("block atlas has no {name} tile"),
                 }
             }
@@ -401,9 +413,22 @@ mod tests {
             tiles,
             mips: None,
             gutter: 0,
+            shrunk: None,
         };
         let tile = crop(&atlas, "enchanting_table_top").unwrap();
         assert_eq!((tile.width, tile.height, tile.rgba[0]), (16, 16, 99));
         assert!(crop(&atlas, "missing").is_none());
+    }
+
+    #[test]
+    fn block_tiles_of_a_very_large_pack_leave_room_for_the_rest() {
+        let mut entries: Vec<_> = BLOCK_TILES
+            .iter()
+            .map(|name| (format!("block/{name}"), block_tile(solid(1024, 1024, 1))))
+            .collect();
+        entries.push(("chest/normal".into(), solid(64, 64, 2)));
+        let sheet = pack_sheet(entries).unwrap();
+        assert_eq!(sheet.rect("block/enchanting_table_top").unwrap().width, 256);
+        assert!(sheet.rect("chest/normal").is_some());
     }
 }

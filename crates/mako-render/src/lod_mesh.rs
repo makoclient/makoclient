@@ -304,10 +304,13 @@ impl Looks {
     }
 }
 
+/// The far terrain holds the atlas in one piece, and needs no finer one than this.
+const LOD_ATLAS_SIDE: u32 = 4096;
+
 impl LodPalette {
     pub fn from_atlas(atlas: &BlockAtlas) -> Self {
         Self {
-            source: atlas.clone(),
+            source: crate::block_texture::flattened(atlas, LOD_ATLAS_SIDE),
             looks: OnceLock::new(),
         }
     }

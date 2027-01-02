@@ -266,7 +266,7 @@ fn one_very_large_texture_does_not_refuse_the_pack() {
     let decoded = jar.decode_block_textures().unwrap();
     let stone = decoded.tiles.iter().find(|(stem, _)| stem == "stone");
     let stone = &stone.unwrap().1;
-    assert_eq!((stone.width, stone.height), (256, 512));
+    assert_eq!((stone.width, stone.height), (512, 1024));
     let atlas = jar.block_atlas_from(&decoded).unwrap();
     assert!(atlas.image.width <= MAX_ATLAS_SIZE);
     assert_eq!(block_colour(&atlas, "stone"), PACK);
@@ -438,4 +438,89 @@ fn item_models_of_a_newer_pack_draw_its_pictures() {
         panic!("glass is not a block");
     };
     assert!(!quads.is_empty());
+}
+
+#[test]
+fn hd_packs_of_every_size_make_an_atlas_and_say_what_they_cost() {
+    const BLOCKS: usize = 80;
+    let path = |name: &str| format!("assets/minecraft/textures/blocks/{name}.png");
+    let picture = |side: u32, frames: u32| {
+        let rgba = (0..side * side * frames)
+            .flat_map(|i| [(i % side) as u8, (i / side) as u8, 90, 255])
+            .collect();
+        encode_png(&Image {
+            width: side,
+            height: side * frames,
+            rgba,
+        })
+        .unwrap()
+    };
+    let names: Vec<String> = (0..BLOCKS).map(|i| format!("block{i}")).collect();
+    let temp = crate::tests::TempDir::new();
+    let vanilla = picture(16, 1);
+    let entries: Vec<(String, Vec<u8>)> = names
+        .iter()
+        .map(|name| (path(name), vanilla.clone()))
+        .chain([
+            (path("water_still"), picture(16, 32)),
+            (
+                format!("{}.mcmeta", path("water_still")),
+                br#"{"animation":{}}"#.to_vec(),
+            ),
+        ])
+        .collect();
+    let entries: Vec<(&str, Vec<u8>)> = entries
+        .iter()
+        .map(|(name, bytes)| (name.as_str(), bytes.clone()))
+        .collect();
+    crate::tests::write_jar(&temp.0, "test", &entries);
+    for size in [16, 64, 256, 1024] {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let (block, water) = (picture(size, 1), picture(size, 32));
+        let water_path = path("water_still");
+        let files = names
+            .iter()
+            .map(|name| (path(name), block.as_slice()))
+            .chain([
+                ("pack.mcmeta".to_string(), META),
+                (water_path, water.as_slice()),
+            ]);
+        for (name, bytes) in files {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let pack = ResourcePack::from_zip("hd".into(), zip.finish().unwrap().into_inner()).unwrap();
+        let mut jar = MinecraftDir::at(&temp.0)
+            .version("test")
+            .unwrap()
+            .with_packs(vec![pack]);
+
+        let started = std::time::Instant::now();
+        let decoded = jar.decode_block_textures().unwrap();
+        let atlas = jar.block_atlas_from(&decoded).unwrap();
+        let animations = jar.block_animations_from(&atlas, Some(&decoded));
+        let taken = started.elapsed();
+
+        let held: usize = decoded.tiles.iter().map(|(_, i)| i.rgba.len()).sum();
+        println!(
+            "{size}x: atlas {}x{} ({} MiB), decoded {} MiB, shrunk {:?}, {} ms",
+            atlas.image.width,
+            atlas.image.height,
+            atlas.image.rgba.len() >> 20,
+            held >> 20,
+            atlas.shrunk,
+            taken.as_millis()
+        );
+        assert_eq!(atlas.shrunk, None, "{size}x");
+        assert_eq!(animations.len(), 1, "{size}x");
+        for name in names.iter().map(String::as_str).chain(["water_still"]) {
+            let (_, y, side) = crate::animation::tile_origin(&atlas, name).unwrap();
+            assert_eq!(side, size, "{name} at {size}x");
+            let page = atlas.image.width;
+            assert_eq!(y / page, (y + side - 1) / page, "{name} at {size}x");
+        }
+        let pages = atlas.image.height / atlas.image.width;
+        assert_eq!(pages, if size == 1024 { 2 } else { 1 }, "{size}x");
+    }
 }

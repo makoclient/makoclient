@@ -411,6 +411,15 @@ impl NoticeCard {
     }
 }
 
+/// The notice for a pack whose textures of `wanted` are shown at `kept`.
+pub fn shrunk_notice(wanted: u32, kept: u32) -> [String; 3] {
+    [
+        "Resource pack made smaller".to_string(),
+        format!("It has {wanted}x textures. This computer"),
+        format!("can show them at {kept}x."),
+    ]
+}
+
 pub struct Menu {
     pub page: Page,
     worlds: Option<WorldScreen>,
@@ -452,7 +461,7 @@ pub struct Menu {
     default_icon: Option<u16>,
     import_offer: Option<String>,
     notice_card: Option<(NoticeCard, Instant)>,
-    notice: Option<&'static [&'static str]>,
+    notice: Option<Vec<String>>,
     accounts_available: bool,
     button_style: ButtonStyle,
     /// The launcher's theme, when it shows (`launcher_look.rs`), with the text colours worked out for one size.
@@ -986,8 +995,9 @@ impl Menu {
     }
 
     /// A panel over the title screen until OK. The first one wins, so safe mode is not replaced.
-    pub fn show_notice(&mut self, lines: &'static [&'static str]) {
-        self.notice.get_or_insert(lines);
+    pub fn show_notice(&mut self, lines: &[impl AsRef<str>]) {
+        self.notice
+            .get_or_insert_with(|| lines.iter().map(|line| line.as_ref().to_owned()).collect());
     }
 
     fn notice_panel(h: f32, lines: usize) -> (f32, f32, f32) {
@@ -1595,7 +1605,7 @@ impl Menu {
                 id,
             };
         match &self.page {
-            Page::Title if let Some(lines) = self.notice => {
+            Page::Title if let Some(lines) = &self.notice => {
                 let (_, _, button_y) = Self::notice_panel(h, lines.len());
                 vec![item(
                     cx - SAFE_BUTTON_W / 2.0,
@@ -2836,7 +2846,7 @@ impl Menu {
                     Weight::Regular,
                     grey,
                 );
-                if let Some(lines) = self.notice {
+                if let Some(lines) = &self.notice {
                     ui.rect(0.0, 0.0, w, h, mako_render::rgba(0, 0.6), 0.0);
                     let (top, height, _) = Self::notice_panel(h, lines.len());
                     let panel_w = SAFE_PANEL_W.min(w - 8.0);
@@ -4701,7 +4711,10 @@ mod tests {
         let mut m = menu();
         m.show_notice(&crate::safe_mode::NOTICE);
         m.show_notice(&crate::software_renderer::NOTICE);
-        assert_eq!(m.notice, Some(&crate::safe_mode::NOTICE[..]));
+        assert_eq!(
+            m.notice.as_deref(),
+            Some(&crate::safe_mode::NOTICE.map(String::from)[..])
+        );
         for size in [(320.0, 180.0), (427.0, 240.0), (854.0, 480.0)] {
             let items = m.items(size);
             assert_eq!(items.len(), 1);

@@ -4627,6 +4627,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
                 | "title-import"
                 | "title-safe-mode"
                 | "title-software-renderer"
+                | "title-pack-shrunk"
                 | "title-versions"
                 | "title-coins"
                 | "title-unlocked"
@@ -4971,6 +4972,7 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         | "title-import"
         | "title-safe-mode"
         | "title-software-renderer"
+        | "title-pack-shrunk"
         | "title-versions"
         | "title-coins"
         | "title-unlocked"
@@ -5045,6 +5047,9 @@ pub fn run(path: &Path, width: u32, height: u32, scene: &Scene) -> Result<()> {
         }
         if name == "title-software-renderer" {
             title.show_notice(&crate::software_renderer::NOTICE);
+        }
+        if name == "title-pack-shrunk" {
+            title.show_notice(&crate::menu::shrunk_notice(1024, 512));
         }
         if name == "title-hover"
             && let Some((x, y)) =

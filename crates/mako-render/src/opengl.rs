@@ -49,6 +49,12 @@ mod tests {
             let own = || std::fs::read_to_string(&path).unwrap();
             let source = match name.as_str() {
                 "entity_records.wgsl" | "v774/entity_boxes.wgsl" => continue,
+                "atlas.wgsl" | "atlas_paged.wgsl" => continue,
+                "shader.wgsl" => {
+                    let paged = include_str!("atlas_paged.wgsl").to_owned() + &own();
+                    found.push(("shader paged".to_owned(), paged));
+                    include_str!("atlas.wgsl").to_owned() + &own()
+                }
                 "glsl/bridge.wgsl" | "glsl/mipmaps.wgsl" => own(),
                 pack if pack.starts_with("glsl/") => continue,
                 "entities.wgsl" => own() + include_str!("entity_records.wgsl"),

@@ -11,3 +11,7 @@ success-output = "final"
 [[profile.default.overrides]]
 filter = "package(mako-shaderpack) & binary(limits)"
 threads-required = "num-test-threads"
+
+[[profile.default.overrides]]
+filter = "test(hd_packs_of_every_size)"
+success-output = "final"

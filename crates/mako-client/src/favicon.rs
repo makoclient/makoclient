@@ -23,7 +23,7 @@ pub fn decode(data_url: &str) -> Option<Image> {
         return None;
     }
     drop(reader);
-    mako_assets::decode_png(&bytes).ok()
+    mako_assets::decode_png_limited(&bytes, mako_assets::MAX_IMAGE_SIZE).ok()
 }
 
 pub fn resize(image: &Image) -> Image {

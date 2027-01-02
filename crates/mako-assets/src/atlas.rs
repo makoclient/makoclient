@@ -1,12 +1,29 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::{BlockAtlas, Error, Image, Result, UvRect};
 
+/// The side of one page of the block atlas. A taller atlas is several pages, one below another.
 pub const MAX_ATLAS_SIZE: u32 = 8192;
+/// The most pages an atlas has: 2 GiB of texels, without the smaller copies.
+pub const MAX_ATLAS_PAGES: u32 = 8;
+const DEFAULT_ATLAS_PAGES: u32 = 4;
+
+static ATLAS_PAGES: AtomicU32 = AtomicU32::new(DEFAULT_ATLAS_PAGES);
+
+/// How many pages the machine can hold. The renderer says so before the first atlas is packed, and
+/// again once it knows the graphics card.
+pub fn set_atlas_pages(pages: u32) {
+    ATLAS_PAGES.store(pages.clamp(1, MAX_ATLAS_PAGES), Ordering::Relaxed);
+}
+
+pub fn atlas_pages() -> u32 {
+    ATLAS_PAGES.load(Ordering::Relaxed)
+}
 
 /// The smallest size a pack's textures are cut down to so that the atlas fits.
-const SMALLEST_CUT: u32 = 16;
+pub(crate) const SMALLEST_CUT: u32 = 16;
 
 /// The room of the smallest texture in an atlas packed by size.
 const SMALLEST_CELL: u64 = 16;
@@ -15,7 +32,11 @@ const GUTTER: u32 = 1 << crate::MIP_LEVELS;
 const LARGEST_GUTTERED_SIDE: u32 = 4096;
 
 pub fn pack_atlas(tiles: Vec<(String, Image)>) -> Result<BlockAtlas> {
-    pack_with_limit(tiles, MAX_ATLAS_SIZE, true)
+    let tiles = tiles
+        .into_iter()
+        .map(|(name, image)| (name, Cow::Owned(image)))
+        .collect();
+    pack_tiles(tiles, MAX_ATLAS_SIZE, atlas_pages(), true, 0)
 }
 
 /// Like [`pack_atlas`], but every texture keeps its own size, so that its smaller copies start
@@ -25,9 +46,10 @@ pub(crate) fn pack_atlas_unscaled(tiles: Vec<(String, Image)>) -> Result<BlockAt
         .into_iter()
         .map(|(name, image)| (name, Cow::Owned(image)))
         .collect();
-    pack_tiles(tiles, MAX_ATLAS_SIZE, false, GUTTER)
+    pack_tiles(tiles, MAX_ATLAS_SIZE, atlas_pages(), false, GUTTER)
 }
 
+#[cfg(test)]
 fn pack_with_limit(
     tiles: Vec<(String, Image)>,
     max_size: u32,
@@ -37,14 +59,16 @@ fn pack_with_limit(
         .into_iter()
         .map(|(name, image)| (name, Cow::Owned(image)))
         .collect();
-    pack_tiles(tiles, max_size, fill_cells, 0)
+    pack_tiles(tiles, max_size, 1, fill_cells, 0)
 }
 
 /// Packs tiles that may be borrowed, so that decoded textures the caller keeps are not held twice.
-/// `fill_cells` scales all of them to one size.
+/// `fill_cells` scales all of them to one size where that fits one page; else each keeps its own,
+/// on up to `pages` pages of `max_size`.
 pub(crate) fn pack_tiles(
     mut tiles: Vec<(String, Cow<'_, Image>)>,
     max_size: u32,
+    pages: u32,
     fill_cells: bool,
     gutter: u32,
 ) -> Result<BlockAtlas> {
@@ -102,48 +126,94 @@ pub(crate) fn pack_tiles(
         .then(|| place_by_size(&widths, largest, most, gutter))
         .filter(|&(side, size, _)| size == largest && side <= u64::from(most));
     let gutter = if guttered.is_some() { gutter } else { 0 };
-    let (side, tile_size, places) = match guttered {
-        Some(placed) => placed,
-        None if fill_cells => place_in_cells(&widths, largest, max_size),
-        None => place_by_size(&widths, largest, max_size, 0),
+    let square = |(side, size, places): (u64, u32, Vec<[u32; 3]>)| (side, side, size, places);
+    let cells_fit = fill_cells
+        && (pages <= 1 || atlas_side(columns(widths.len()), largest) <= u64::from(max_size));
+    let (width, height, tile_size, places) = match guttered {
+        Some(placed) => square(placed),
+        None if cells_fit => square(place_in_cells(&widths, largest, max_size)),
+        None => {
+            let one = place_by_size(&widths, largest, max_size, 0);
+            if pages <= 1 || (one.1 == largest && one.0 <= u64::from(max_size)) {
+                square(one)
+            } else {
+                place_in_pages(&widths, largest, max_size, pages)
+            }
+        }
     };
     if tile_size < largest {
         log::warn!("textures of {largest} pixels do not fit the atlas, {tile_size} are kept");
     }
-    if side > u64::from(max_size) {
+    if width > u64::from(max_size) || height > u64::from(max_size) * u64::from(pages) {
         return Err(Error::UnsupportedImage(format!(
-            "atlas of {side}x{side} exceeds {max_size}"
+            "atlas of {width}x{height} exceeds {pages} pages of {max_size}"
         )));
     }
-    let side = side as u32;
+    let (width, height) = (width as u32, height as u32);
 
-    let mut rgba = vec![0u8; side as usize * side as usize * 4];
+    let mut rgba = vec![0u8; width as usize * height as usize * 4];
     let mut uvs = HashMap::with_capacity(frames.len());
-    let atlas_size = side as f32;
+    let (across, down) = (width as f32, height as f32);
 
     for ((name, frame), [x0, y0, size]) in frames.into_iter().zip(places) {
-        blit_scaled(&mut rgba, side, &frame, size, x0, y0);
+        blit_scaled(&mut rgba, width, &frame, size, x0, y0);
         uvs.insert(
             name,
             UvRect {
-                u0: (x0 as f32 + 0.5) / atlas_size,
-                v0: (y0 as f32 + 0.5) / atlas_size,
-                u1: ((x0 + size) as f32 - 0.5) / atlas_size,
-                v1: ((y0 + size) as f32 - 0.5) / atlas_size,
+                u0: (x0 as f32 + 0.5) / across,
+                v0: (y0 as f32 + 0.5) / down,
+                u1: ((x0 + size) as f32 - 0.5) / across,
+                v1: ((y0 + size) as f32 - 0.5) / down,
             },
         );
     }
 
     Ok(BlockAtlas {
         image: Image {
-            width: side,
-            height: side,
+            width,
+            height,
             rgba,
         },
         tiles: uvs,
         mips: None,
         gutter,
+        shrunk: (tile_size < largest).then_some([largest, tile_size]),
     })
+}
+
+/// Rows of textures across pages of `page`, the largest first. Every cell is a power of two and no
+/// larger one follows a smaller one, so no texture crosses from a page into the next. Returns the
+/// width and height of all pages, the largest size kept and the places.
+fn place_in_pages(
+    widths: &[u32],
+    largest: u32,
+    page: u32,
+    pages: u32,
+) -> (u64, u64, u32, Vec<[u32; 3]>) {
+    let mut order: Vec<usize> = (0..widths.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(widths[i]));
+    let page = u64::from(page);
+    let mut limit = largest;
+    loop {
+        let mut places = vec![[0; 3]; widths.len()];
+        let (mut x, mut y, mut row) = (0, 0, 0);
+        for &i in &order {
+            let size = widths[i].min(limit);
+            let cell = u64::from(size).next_power_of_two().max(SMALLEST_CELL);
+            if x + cell > page {
+                (x, y) = (0, y + row);
+                row = 0;
+            }
+            row = row.max(cell);
+            places[i] = [x as u32, y as u32, size];
+            x += cell;
+        }
+        let used = (y + row).div_ceil(page);
+        if used <= u64::from(pages) || limit / 2 < SMALLEST_CUT {
+            return (page, used * page, limit, places);
+        }
+        limit /= 2;
+    }
 }
 
 /// Every texture scaled to one size, row by row. Returns the atlas side, that size and the
@@ -220,16 +290,13 @@ fn fitting_tile_size(count: usize, wanted: u32, max_size: u32) -> u32 {
     size
 }
 
-/// A block texture (one frame or a strip of them) at the size that `count` of them can have in
-/// the atlas. Cutting it down before the atlas is built keeps a high-resolution pack within the
-/// texture budget.
-pub(crate) fn cut_to_fit(image: Image, count: usize) -> Image {
-    let size = fitting_tile_size(count, image.width, MAX_ATLAS_SIZE);
-    if size == image.width || !image.height.is_multiple_of(image.width) {
+/// A block texture (one frame or a strip of them) no wider than `side`, which is a power of two.
+pub(crate) fn cut_to(image: Image, side: u32) -> Image {
+    if image.width <= side || !image.height.is_multiple_of(image.width) {
         return image;
     }
-    let height = image.height / image.width * size;
-    crate::resample(&image, size, height)
+    let height = image.height / image.width * side;
+    crate::resample(&image, side, height)
 }
 
 pub(crate) fn first_frame(image: Image) -> Option<Image> {
@@ -445,6 +512,28 @@ mod tests {
         assert_eq!(atlas.image.width, 2048);
         let first = crate::animation::tile_origin(&atlas, "t0000").unwrap();
         assert_eq!(first, (0, 0, 16));
+    }
+
+    #[test]
+    fn textures_too_large_for_one_page_go_onto_several() {
+        let tiles: Vec<(String, Cow<'_, Image>)> = (0..9u8)
+            .map(|i| (format!("t{i}"), Cow::Owned(solid(64, 64, [i, 0, 0, 255]))))
+            .chain([("u".to_string(), Cow::Owned(solid(16, 16, [99, 0, 0, 255])))])
+            .collect();
+        let atlas = pack_tiles(tiles.clone(), 128, 4, true, 0).unwrap();
+        assert_eq!((atlas.image.width, atlas.image.height), (128, 384));
+        assert_eq!(atlas.shrunk, None);
+        for (name, image) in &tiles {
+            let (x, y, size) = crate::animation::tile_origin(&atlas, name).unwrap();
+            assert_eq!(size, image.width, "{name}");
+            assert_eq!(y / 128, (y + size - 1) / 128, "{name}");
+            assert_eq!(pixel(&atlas, x, y)[0], image.rgba[0], "{name}");
+        }
+        let two = pack_tiles(tiles.clone(), 128, 2, true, 0).unwrap();
+        assert_eq!((two.image.width, two.image.height), (128, 128));
+        assert_eq!(two.shrunk, Some([64, 32]));
+        let none = pack_tiles(tiles, 16, 1, true, 0);
+        assert!(none.is_err());
     }
 
     #[test]

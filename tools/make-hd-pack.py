@@ -3,6 +3,7 @@
 
 import pathlib
 import struct
+import sys
 import zipfile
 import zlib
 
@@ -59,8 +60,67 @@ FILES = {
     "assets/minecraft/textures/item/golden_apple.png": ball(32, (250, 200, 40)),
 }
 
-with zipfile.ZipFile(OUT, "w") as pack:
-    for name, data in FILES.items():
-        info = zipfile.ZipInfo(name, (2027, 1, 1, 0, 0, 0))
-        info.compress_type = zipfile.ZIP_DEFLATED
-        pack.writestr(info, data)
+
+
+def sheet(side, colour, frames):
+    """Cells with a one-texel edge and one-texel stripes in a corner, fast to draw at any size."""
+    cell = max(side // 4, 2)
+
+    def row(kind):
+        out = bytearray()
+        for x in range(side):
+            edge = x % cell == 0 or kind == "edge"
+            stripe = kind == "stripes" and x < side // 2 and x % 2 == 0
+            shade = 60 if edge else 255 if stripe else 190 if (x // cell) % 2 == 0 else 150
+            out += bytes((*(c * shade // 255 for c in colour), 255))
+        return b"\0" + bytes(out)
+
+    rows = {kind: row(kind) for kind in ("edge", "stripes", "plain")}
+
+    def kind(y):
+        return "edge" if y % cell == 0 else "stripes" if y < side // 2 else "plain"
+
+    packer = zlib.compressobj(1)
+    data = bytearray()
+    for frame in range(frames):
+        for y in range(side):
+            data += packer.compress(rows[kind((y + frame * cell) % side)])
+    data += packer.flush()
+
+    def chunk(name, body):
+        return struct.pack(">I", len(body)) + name + body + struct.pack(">I", zlib.crc32(name + body))
+
+    header = struct.pack(">IIBBBBB", side, side * frames, 8, 6, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", bytes(data)) + chunk(b"IEND", b"")
+
+
+def block_files(side, jar):
+    """A texture of `side` for every block texture the jar names."""
+    with zipfile.ZipFile(jar) as game:
+        names = set(game.namelist())
+        old = any(name.startswith("assets/minecraft/textures/blocks/") for name in names)
+        yield "pack.mcmeta", b'{"pack":{"pack_format":1,"description":"Mako HD test pack"}}' if old else FILES["pack.mcmeta"]
+        folder = "assets/minecraft/textures/blocks/" if old else "assets/minecraft/textures/block/"
+        for name in sorted(names):
+            if not name.startswith(folder) or not name.endswith(".png"):
+                continue
+            width, height = struct.unpack(">II", game.read(name)[16:24])
+            frames = height // width if name + ".mcmeta" in names else 1
+            seed = zlib.crc32(name.encode())
+            colour = [96 + (seed >> shift) % 160 for shift in (0, 8, 16)]
+            yield name, sheet(side, colour, frames)
+
+
+def write(out, files):
+    with zipfile.ZipFile(out, "w") as pack:
+        for name, data in files:
+            info = zipfile.ZipInfo(name, (2027, 1, 1, 0, 0, 0))
+            info.compress_type = zipfile.ZIP_DEFLATED
+            pack.writestr(info, data)
+
+
+# Without arguments: the held item pack. With SIZE JAR OUT: a block pack of that size, never committed.
+if len(sys.argv) == 4:
+    write(sys.argv[3], block_files(int(sys.argv[1]), sys.argv[2]))
+else:
+    write(OUT, FILES.items())

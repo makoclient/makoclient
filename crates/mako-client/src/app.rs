@@ -910,7 +910,7 @@ fn set_footprint(renderer: &mut Renderer, footprint: Option<&Image>) {
 pub fn load_gui_atlas() -> Option<(Vec<u8>, ItemIcons)> {
     let load = || -> Result<_> {
         let mut jar = version(Vec::new())?;
-        let (mut gui, icons) = gui_assets(&mut jar, None, None, None)?;
+        let (mut gui, icons, _) = gui_assets(&mut jar, None, None, None)?;
         let skins = jar.default_skins()?;
         heads::paste(&mut gui, &skins.0, &skins.1);
         Ok((gui, icons))
@@ -929,7 +929,7 @@ fn gui_assets(
     decoded_blocks: Option<&mako_assets::DecodedBlocks>,
     grass_map: Option<&Image>,
     foliage_map: Option<&Image>,
-) -> mako_assets::Result<(Vec<u8>, ItemIcons)> {
+) -> mako_assets::Result<(Vec<u8>, ItemIcons, Vec<mako_render::Picture>)> {
     let mut atlas = jar.gui_atlas_with(decoded_blocks, grass_map, foliage_map)?;
     let mut models = jar.item_models(&atlas.icons, &atlas.image.rgba, atlas.image.width);
     let tile_items = jar.tile_item_models(&mut atlas.image.rgba, &mut models);
@@ -938,7 +938,11 @@ fn gui_assets(
         jar.read(path).ok()
     }));
     let icons = ItemIcons::new(models, &atlas);
-    Ok((atlas.image.rgba, icons))
+    let finer = std::mem::take(&mut atlas.finer)
+        .into_iter()
+        .map(|(place, image)| mako_render::Picture::new(place, image))
+        .collect();
+    Ok((atlas.image.rgba, icons, finer))
 }
 
 struct ClientAssets {
@@ -953,6 +957,7 @@ struct BlockAssets {
     animations: Vec<mako_assets::TileAnimation>,
     tile_sheet: Option<mako_assets::TileSheet>,
     gui: Vec<u8>,
+    finer_gui: Vec<mako_render::Picture>,
     icons: ItemIcons,
 }
 
@@ -1033,13 +1038,14 @@ impl BlockAssets {
             crate::startup::mark("assets: gui atlas and item models built");
             (gui, extras.finish())
         });
-        let (gui, icons) = gui?;
+        let (gui, icons, finer_gui) = gui?;
         let (animations, tile_sheet) = extras?;
         Ok(Self {
             atlas,
             animations,
             tile_sheet,
             gui,
+            finer_gui,
             icons,
         })
     }
@@ -1160,6 +1166,7 @@ impl ClientAssets {
             blocks, pictures, ..
         } = self;
         renderer.set_gui_atlas(&blocks.gui);
+        renderer.set_interface_pictures(&[&blocks.finer_gui]);
         let skins = renderer.set_player_skins(&pictures.skins.0, &pictures.skins.1);
         renderer.set_sky_textures(&pictures.sky.0, &pictures.sky.1);
         renderer.set_pack_sky(&[]);
@@ -2424,6 +2431,10 @@ impl App {
             self.panorama_loaded,
         ) = assets.apply(renderer, self.skins.clone());
         self.skins.redraw_faces(renderer);
+        if let Some([wanted, kept]) = renderer.atlas_shrunk() {
+            self.menu
+                .show_notice(&crate::menu::shrunk_notice(wanted, kept));
+        }
         self.particles.set_items(self.item_icons.clone());
         self.hud.set_font(self.font.clone());
         self.hud.items = self.item_icons.clone();

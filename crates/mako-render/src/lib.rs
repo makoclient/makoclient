@@ -3,6 +3,7 @@ pub mod atlas;
 pub mod badge;
 pub mod biome_colors;
 pub mod block_models;
+mod block_texture;
 mod blur;
 mod book_anim;
 pub mod book_model;
@@ -76,6 +77,7 @@ pub mod weather;
 pub mod world_renderer;
 
 pub use atlas::checker_atlas;
+pub use block_texture::allow_atlas_pages_by_memory;
 pub use blur::BlurLook;
 pub use book_anim::BookAnim;
 pub use book_model::{BookPose, ScreenBookFace, gui_book_faces};

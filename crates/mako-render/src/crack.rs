@@ -136,24 +136,21 @@ fn tile_pixels(atlas: &BlockAtlas, name: &str) -> Option<(u32, u32, u32)> {
     fits.then_some((x as u32, y as u32, size as u32))
 }
 
+/// The stages one after another, each at the size of the finest.
 fn stage_layers(atlas: &BlockAtlas) -> Option<(u32, Vec<u8>)> {
-    let mut size = 0;
     let mut tiles = Vec::with_capacity(STAGES);
     for stage in 0..STAGES {
-        let (x, y, tile) = tile_pixels(atlas, &format!("destroy_stage_{stage}"))?;
-        if size == 0 {
-            size = tile;
-        } else if size != tile {
-            return None;
-        }
-        tiles.push((x, y));
+        tiles.push(tile_pixels(atlas, &format!("destroy_stage_{stage}"))?);
     }
-    let row = size as usize * 4;
-    let mut rgba = Vec::with_capacity(row * size as usize * STAGES);
-    for (x, y) in tiles {
+    let size = tiles.iter().map(|&(.., side)| side).max()?;
+    let mut rgba = Vec::with_capacity(size as usize * size as usize * 4 * STAGES);
+    for (x, y, side) in tiles {
         for line in 0..size {
-            let start = ((y + line) as usize * atlas.image.width as usize + x as usize) * 4;
-            rgba.extend_from_slice(atlas.image.rgba.get(start..start + row)?);
+            let row = (y + line * side / size) as usize * atlas.image.width as usize;
+            for column in 0..size {
+                let at = (row + (x + column * side / size) as usize) * 4;
+                rgba.extend_from_slice(atlas.image.rgba.get(at..at + 4)?);
+            }
         }
     }
     Some((size, rgba))
@@ -679,6 +676,7 @@ mod tests {
             tiles,
             mips: None,
             gutter: 0,
+            shrunk: None,
         }
     }
 

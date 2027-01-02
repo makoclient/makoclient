@@ -214,7 +214,12 @@ fn atlas_texture(
         rgba: vec![255; 4],
     };
     let image = palette.and_then(LodPalette::atlas).unwrap_or(&white);
-    let chain = crate::atlas::mip_chain(image, ATLAS_LEVELS);
+    let side = device.limits().max_texture_dimension_2d;
+    let mut image = std::borrow::Cow::Borrowed(image);
+    while image.width.max(image.height) > side {
+        image = std::borrow::Cow::Owned(crate::atlas::downsample(&image));
+    }
+    let chain = crate::atlas::mip_chain(&image, ATLAS_LEVELS);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("lod atlas"),
         size: wgpu::Extent3d {

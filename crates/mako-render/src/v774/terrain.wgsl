@@ -55,13 +55,13 @@ fn tile_texel(tile: Tile, texel: vec2<f32>, level: f32) -> vec4<f32> {
     let at = clamp(texel, tile.first + far_edge, tile.end - far_edge);
     // Away from the tile's border the sampler blends both copies in one read.
     if all(at == texel) || level == far {
-        return textureSampleLevel(atlas, atlas_sampler, at * tile.size, level);
+        return atlas_level(at * tile.size, level);
     }
     let near_edge = 0.5 * far_edge;
     let near_at = clamp(texel, tile.first + near_edge, tile.end - near_edge);
     return mix(
-        textureSampleLevel(atlas, atlas_sampler, near_at * tile.size, far - 1.0),
-        textureSampleLevel(atlas, atlas_sampler, at * tile.size, far),
+        atlas_level(near_at * tile.size, far - 1.0),
+        atlas_level(at * tile.size, far),
         level - far + 1.0,
     );
 }
@@ -75,13 +75,10 @@ fn paired_texel(tile: Tile, texel: vec2<f32>, level: f32) -> vec4<f32> {
     let whole = all(at == texel) || level == far;
     let near_edge = 0.5 * far_edge;
     let near_at = clamp(texel, tile.first + near_edge, tile.end - near_edge);
-    let first_read = textureSampleLevel(
-        atlas,
-        atlas_sampler,
-        select(near_at, at, whole) * tile.size,
+    let first_read = atlas_level(select(near_at, at, whole) * tile.size,
         select(far - 1.0, level, whole),
     );
-    let far_read = textureSampleLevel(atlas, atlas_sampler, at * tile.size, far);
+    let far_read = atlas_level(at * tile.size, far);
     return mix(first_read, far_read, select(level - far + 1.0, 0.0, whole));
 }
 
@@ -92,7 +89,7 @@ fn even_texel(tile: Tile, texel: vec2<f32>, level: f32, framed: bool) -> vec4<f3
     if framed {
         let near_edge = 0.25 * exp2(ceil(level));
         let at = clamp(texel, tile.first + near_edge, tile.end - near_edge);
-        return textureSampleLevel(atlas, atlas_sampler, at * tile.size, level);
+        return atlas_level(at * tile.size, level);
     }
     return paired_texel(tile, texel, level);
 }
@@ -164,7 +161,7 @@ fn block_texel(texel: vec2<f32>, packed: vec2<u32>, framed: bool) -> vec4<f32> {
     let start = select(1.0, 0.5, last == 0.0);
     if longest <= 1.0 && (filter_mode == 0u || extent <= start) {
         let at = clamp(sharp, tile.first + 0.5, tile.end - 0.5);
-        return textureSampleLevel(atlas, atlas_sampler, at * size, 0.0);
+        return atlas_level(at * size, 0.0);
     }
     let level = clamp(0.5 * log2(longest), 0.0, last);
     if filter_mode == 0u || extent <= start {
