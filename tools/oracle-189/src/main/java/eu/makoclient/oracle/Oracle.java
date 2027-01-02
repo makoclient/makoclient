@@ -246,6 +246,7 @@ public final class Oracle {
 						overworld.setTimeOfDay(6000L);
 					});
 					ChatItemProbe.record(mc);
+					PackProbe.record(mc, outDir);
 					if (outlineOut != null) {
 						OutlineProbe.record(mc, outlineOut);
 					}

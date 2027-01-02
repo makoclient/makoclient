@@ -51,7 +51,7 @@ pub struct MipRule {
 
 impl MipRule {
     pub fn from_mcmeta(json: &[u8]) -> Self {
-        let value: Value = serde_json::from_slice(json).unwrap_or_default();
+        let value: Value = crate::loose_json::read(json).unwrap_or_default();
         let texture = &value["texture"];
         Self {
             strategy: match texture["mipmap_strategy"].as_str() {

@@ -199,7 +199,7 @@ pub struct Blockstate {
 
 impl Blockstate {
     pub fn parse(bytes: &[u8]) -> Option<Self> {
-        let root: Value = serde_json::from_slice(bytes).ok()?;
+        let root: Value = crate::loose_json::read(bytes).ok()?;
         let mut alternatives = Vec::new();
         if let Some(variants) = root.get("variants").and_then(Value::as_object) {
             let mut out = Vec::with_capacity(variants.len());
@@ -435,7 +435,7 @@ fn bake_with(
             cached.as_ref()?.clone()
         } else {
             let parsed = read(&model_path(&path))
-                .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+                .and_then(|bytes| crate::loose_json::read(&bytes).ok())
                 .map(Arc::new);
             cache.insert(path.clone(), parsed.clone());
             parsed?

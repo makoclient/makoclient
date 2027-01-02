@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
-use crate::{AssetStore, Error, Result, VersionJar};
+use crate::{AssetStore, Error, Result, VersionJar, loose_json};
 
 const MAX_META_BYTES: usize = 1024 * 1024;
 const MAX_LANG_BYTES: usize = 1024 * 1024;
@@ -41,7 +42,8 @@ impl LanguageInfo {
 
 #[derive(Deserialize)]
 struct PackMeta {
-    language: Option<HashMap<String, RawLanguage>>,
+    #[serde(default)]
+    language: Value,
 }
 
 #[derive(Deserialize)]
@@ -108,17 +110,15 @@ pub fn read_language_json(
         layers
     };
     let mut entries: HashMap<String, String> = HashMap::new();
-    for bytes in &layers {
-        if bytes.len() > MAX_JSON_LANG_BYTES {
-            return Err(Error::AssetTooLarge(lower));
+    for (index, bytes) in layers.iter().enumerate() {
+        match language_layer(bytes, &lower) {
+            Ok(layer) => entries.extend(layer),
+            // A pack's broken file costs the player that file, not every text of the game.
+            Err(error) if index > 0 => {
+                log::warn!("skipping a resource pack's language file: {error}")
+            }
+            Err(error) => return Err(error),
         }
-        let layer: HashMap<String, String> = serde_json::from_slice(bytes)
-            .map_err(|e| Error::InvalidMetadata(format!("{lower}.json: {e}")))?;
-        entries.extend(
-            layer
-                .into_iter()
-                .filter(|(_, text)| text.matches('%').count() <= MAX_PLACES),
-        );
         if entries.len() > MAX_LANG_ENTRIES {
             return Err(Error::InvalidMetadata(format!(
                 "{lower}.json has too many entries"
@@ -131,13 +131,34 @@ pub fn read_language_json(
     Ok(entries)
 }
 
+/// The texts of one language file. Numbers and switches are texts, too, as in the real 1.21.11 client.
+fn language_layer(bytes: &[u8], lower: &str) -> Result<HashMap<String, String>> {
+    if bytes.len() > MAX_JSON_LANG_BYTES {
+        return Err(Error::AssetTooLarge(lower.to_owned()));
+    }
+    let layer: HashMap<String, Value> = loose_json::read(bytes)
+        .map_err(|e| Error::InvalidMetadata(format!("{lower}.json: {e}")))?;
+    let text = |value| match value {
+        Value::String(text) => Some(text),
+        Value::Number(number) => Some(number.to_string()),
+        Value::Bool(switch) => Some(switch.to_string()),
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
+    };
+    Ok(layer
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, text(value)?)))
+        .filter(|(_, text)| text.matches('%').count() <= MAX_PLACES)
+        .collect())
+}
+
 fn merge_meta(map: &mut HashMap<String, LanguageInfo>, bytes: &[u8]) -> Result<()> {
     if bytes.len() > MAX_META_BYTES {
         return Err(Error::UnsupportedImage("pack.mcmeta is too large".into()));
     }
-    let meta: PackMeta = serde_json::from_slice(bytes)
+    let meta: PackMeta = loose_json::read(bytes)
         .map_err(|e| Error::UnsupportedImage(format!("pack.mcmeta: {e}")))?;
-    let Some(entries) = meta.language else {
+    // Both real clients list a pack whose languages they cannot read.
+    let Ok(entries) = serde_json::from_value::<HashMap<String, RawLanguage>>(meta.language) else {
         return Ok(());
     };
     if entries.len() > MAX_LANGUAGES {
@@ -433,6 +454,67 @@ mod tests {
             read_language_json(&mut jar, &bad_store, "de_de"),
             Err(Error::InvalidMetadata(_))
         ));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What the real 1.21.11 client shows with each of these files in a pack.
+    #[test]
+    fn a_pack_with_a_broken_language_file_leaves_the_texts_of_the_game() {
+        use crate::loose_json::recorded::{V1211, recording};
+        let recorded = recording(V1211);
+        let root = scratch("words");
+        let own = br#"{"gui.done":"Done","gui.cancel":"Cancel","gui.back":"Back"}"#;
+        let store = write_store(&root, &[]);
+        for (name, text) in [
+            ("plain", r#"{"gui.done": "Ready", "probe.word": "hello"}"#),
+            (
+                "trailing_comma",
+                r#"{"gui.done": "Ready", "probe.word": "hello",}"#,
+            ),
+            (
+                "comment",
+                "{\"gui.done\": \"Ready\", // a note\n\"probe.word\": \"hello\"}",
+            ),
+            ("no_json", "gui.done=Ready"),
+            ("empty", ""),
+            (
+                "number",
+                r#"{"gui.done": "Ready", "probe.word": 5, "gui.cancel": "Stop"}"#,
+            ),
+            (
+                "true",
+                r#"{"gui.done": "Ready", "probe.word": true, "gui.cancel": "Stop"}"#,
+            ),
+            ("null", r#"{"gui.done": "Ready", "probe.word": null}"#),
+            (
+                "object",
+                r#"{"gui.done": "Ready", "probe.word": {"a": "b"}}"#,
+            ),
+            ("list", r#"{"gui.done": "Ready", "probe.word": ["a"]}"#),
+        ] {
+            let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+            for (path, bytes) in [
+                (
+                    "pack.mcmeta",
+                    &br#"{"pack":{"pack_format":1,"description":"x"}}"#[..],
+                ),
+                ("assets/minecraft/lang/en_us.json", text.as_bytes()),
+            ] {
+                zip.start_file(path, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                zip.write_all(bytes).unwrap();
+            }
+            let pack = zip.finish().unwrap().into_inner();
+            let pack = crate::ResourcePack::from_zip(name.into(), pack).unwrap();
+            let mut jar = write_jar(&root, &[("assets/minecraft/lang/en_us.json", own.to_vec())])
+                .with_packs(vec![pack]);
+            let words = read_language_json(&mut jar, &store, "en_us").unwrap();
+            let real = &recorded["words"][format!("words_{name}.zip")];
+            for (key, real) in real.as_object().unwrap() {
+                let ours = words.get(key).map_or("(missing)", String::as_str);
+                assert_eq!(ours, real, "{name} {key}");
+            }
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

@@ -10,6 +10,7 @@ mod item_definitions;
 mod items;
 mod jar_file;
 mod lang;
+mod loose_json;
 mod mips;
 mod mobs;
 mod pack;
@@ -1184,23 +1185,20 @@ pub const CLOUDS_TEXTURE: &str = "assets/minecraft/textures/environment/clouds.p
 pub const UNDERWATER_TEXTURE: &str = "assets/minecraft/textures/misc/underwater.png";
 
 fn parse_frame_ticks(meta: &[u8]) -> Option<u64> {
-    let meta: serde_json::Value = serde_json::from_slice(meta).ok()?;
-    let ticks = meta.get("animation")?.get("frametime")?.as_u64()?;
-    Some(ticks.max(1))
+    let meta: serde_json::Value = loose_json::read(meta).ok()?;
+    let ticks = loose_json::whole(meta.get("animation")?.get("frametime")?)?;
+    Some(u64::from(ticks.max(1)))
 }
 
 /// The `frames` list of an animation, when every entry is a frame number (or `{"index": n}`).
 fn parse_frame_order(meta: &[u8]) -> Option<Vec<usize>> {
-    let meta: serde_json::Value = serde_json::from_slice(meta).ok()?;
+    let meta: serde_json::Value = loose_json::read(meta).ok()?;
     let frames = meta.get("animation")?.get("frames")?.as_array()?;
     let order: Option<Vec<usize>> = frames
         .iter()
-        .map(|frame| {
-            frame
-                .as_u64()
-                .or_else(|| frame.get("index").and_then(serde_json::Value::as_u64))
-                .map(|n| n as usize)
-        })
+        // Left behind by a comma too many.
+        .filter(|frame| !frame.is_null())
+        .map(|frame| loose_json::whole(frame.get("index").unwrap_or(frame)).map(|n| n as usize))
         .collect();
     order.filter(|order| !order.is_empty())
 }
