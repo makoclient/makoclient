@@ -326,6 +326,31 @@ impl Player {
         self.rest()
     }
 
+    /// Waits until the server has done `count` more ticks. A busy machine needs longer for them than
+    /// 50 ms each.
+    pub fn wait_ticks(&self, count: i32) -> Came {
+        let mut came = Vec::new();
+        let until = self.game_time(&mut came) + count;
+        while self.game_time(&mut came) < until {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        came
+    }
+
+    fn game_time(&self, came: &mut Came) -> i32 {
+        let heard = self.run("time query gametime");
+        let time = heard.iter().find_map(|payload| {
+            let line = SystemChat::decode(payload).ok()?.content;
+            let asked = line.get("translate")?.as_str()? == "commands.time.query";
+            match line.get("with")? {
+                Nbt::List(with) if asked => Some(with.first()?.get("")?.as_f64()? as i32),
+                _ => None,
+            }
+        });
+        came.extend(heard);
+        time.unwrap()
+    }
+
     /// Puts a stack into a slot of the own menu; the player has to be in Creative.
     pub fn put(&self, slot: i16, item: &Slot) {
         self.send(&SetCreativeModeSlot {
