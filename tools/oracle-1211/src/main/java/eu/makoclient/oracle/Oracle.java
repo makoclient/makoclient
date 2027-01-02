@@ -324,7 +324,7 @@ public final class Oracle {
 				break;
 			case WAIT_WORLD:
 				if (mc.player != null && mc.level != null && serverPlayer(mc) != null && datapackReady(mc)
-						&& SkinProbe.done(mc, outDir)) {
+						&& SkinProbe.done(mc, outDir) && PackProbe.done(mc, outDir)) {
 					IntegratedServer server = mc.getSingleplayerServer();
 					server.execute(() -> {
 						ServerLevel overworld = server.overworld();
