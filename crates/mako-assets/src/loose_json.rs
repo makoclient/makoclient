@@ -215,9 +215,12 @@ fn bare(word: &str) -> Value {
 
 #[cfg(test)]
 pub(crate) mod recorded {
+    use std::io::{Cursor, Write};
+
     use serde_json::{Map, Value};
 
     use super::*;
+    use crate::ResourcePack;
 
     pub(crate) const V189: &str =
         include_str!("../../mako-difftest/traces/1.8.9-packs-read/pack-probe.json");
@@ -330,5 +333,66 @@ pub(crate) mod recorded {
         ] {
             assert!(read::<Value>(text.as_bytes()).is_err(), "{text}");
         }
+    }
+
+    /// Every pack that the real 1.8.9 or 1.21.11 client lists is listed, with the same words below its name.
+    #[test]
+    fn packs_with_an_odd_description_file_are_listed_like_in_the_real_clients() {
+        let (old, new) = (recording(V189), recording(V1211));
+        let (mut listed, mut ours_alone) = (0, Vec::new());
+        for case in cases(V189, "pack") {
+            let name = format!("{}.zip", case.name);
+            let real = |list: &Value| {
+                let pack = &list["packs"][&name];
+                pack.get("description").is_some().then(|| pack.clone())
+            };
+            let (old, new) = (real(&old), real(&new));
+            let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            zip.start_file("pack.mcmeta", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(&case.bytes).unwrap();
+            let pack = ResourcePack::from_zip(name, zip.finish().unwrap().into_inner());
+            let Some(shown) = new.as_ref().or(old.as_ref()) else {
+                if pack.is_ok() {
+                    ours_alone.push(case.name);
+                }
+                continue;
+            };
+            listed += 1;
+            let pack = pack.unwrap_or_else(|error| panic!("{}: {error}", case.name));
+            // 1.8.9 ends each text with a reset.
+            let words = shown["description"].as_str().unwrap();
+            let words = words.strip_suffix("§r").unwrap_or(words);
+            match case.name.as_str() {
+                "description_decimal" => assert_eq!((words, &*pack.description), ("5.50", "5.5")),
+                "description_translate" => {
+                    assert_eq!((words, &*pack.description), ("Done", "gui.done"));
+                }
+                _ => assert_eq!(pack.description, words, "{}", case.name),
+            }
+            // Numbers that no format has.
+            if let Some(old) =
+                old.filter(|_| !["format_huge", "format_negative"].contains(&&*case.name))
+            {
+                assert_eq!(old["format"], pack.format, "{}", case.name);
+            }
+        }
+        assert!(listed > 60, "{listed}");
+        ours_alone.sort_unstable();
+        // Listed without words or without a format.
+        assert_eq!(
+            ours_alone,
+            [
+                "description_list_empty",
+                "description_null",
+                "description_object_empty",
+                "description_object_unknown",
+                "format_bare_word",
+                "format_hex",
+                "format_leading_zero",
+                "format_nan",
+                "format_plus",
+            ]
+        );
     }
 }
