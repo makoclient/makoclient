@@ -1,3 +1,4 @@
-# stage  minimum match over all golden seeds (may only go up)
+# stage  lowest share allowed for every seed and area, in percent (may only go up)
+# B0: identical biome cells. Block stages: chunks without a wrong block.
 S0 100
 B0 99.95

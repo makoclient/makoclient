@@ -159,6 +159,10 @@ New test target in `crates/mako-difftest` (`tests/worldgen_1211.rs`, `tests/worl
 - CI keeps a ratchet: the exact-chunk percent per stage may never drop. A milestone is done when its stage is at 100 % for at least 5 seeds (0, 1, -1, a text seed, a random 64-bit seed), each over 1,024 chunks, for normal, large biomes and amplified where they apply.
 - Unit tests compare our noises, climate and biome lookup with cubiomes on random points (cubiomes built as a test-only C dependency, or its outputs saved as a test table).
 
+### 4.4 In CI
+
+`.github/workflows/worldgen-oracle.yml` runs the comparison for pull requests and on `main` when the generator, the oracle, the test, its limits or the workflow change: stages B0 and S0, three seeds, three areas. The job summary has the identical share and the time per chunk for each. The real server's worlds are kept in the Actions cache under the jars' hashes, the oracle script, the seeds, the stages and the areas, so the server only starts when one of them changes. A missing world, a stage without a limit, or a share below its limit fails the run. More seeds, areas and the `P_` probes run by hand (`gh workflow run worldgen-oracle.yml`). A new stage adds its name to the workflow and a line to `ratchet.txt`.
+
 ## 5. Milestones
 
 Code goes into a new crate `crates/mako-worldgen` (no game data inside). Modules: `rng`, `noise`, `density` (parser and compiler), `climate`, `chunk_noise`, `aquifer`, `surface`, `carver`, `feature`, `structure`, `legacy189`. The integrated server calls it through the existing `Terrain` (1.8.9) and `TerrainWorld` (1.21.11) entry points.

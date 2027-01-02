@@ -1,10 +1,13 @@
+use std::cmp::Reverse;
 use std::collections::HashMap;
 
 use mako_physics::Aabb;
-use mako_world::{Entities, Entity, EntityKind, FixedPos};
+use mako_world::{Entities, Entity, EntityKind, FixedPos, World};
+
+use super::ground::Ground;
 
 const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
-const FIRST_ID: i32 = 0x5000_0000;
+const FIRST_ID: i32 = 0x5800_0000;
 const DESPAWN_TICKS: u32 = 6000;
 const GRAB_WIDTH: f64 = 1.0;
 const GRAB_HEIGHT: f64 = 0.5;
@@ -12,6 +15,7 @@ const ORB_SIZE: f64 = 0.5;
 const FIXED_SCALE: f64 = 32.0;
 const VELOCITY_SCALE: f64 = 8000.0;
 const MAX_ORBS: usize = 512;
+const MAX_WAITING_ORBS: usize = 4096;
 const PICKUP_COOLDOWN: u8 = 2;
 
 pub fn orb_size(value: i32) -> i32 {
@@ -42,6 +46,7 @@ pub struct OrbField {
 struct Orb {
     value: i32,
     age: u32,
+    waits: bool,
 }
 
 fn fixed(value: f64) -> i32 {
@@ -65,7 +70,7 @@ impl OrbField {
         at: [f64; 3],
         motion: [f64; 3],
     ) -> bool {
-        if value < 1 || self.by_id.len() >= MAX_ORBS {
+        if value < 1 || self.by_id.values().filter(|orb| !orb.waits).count() >= MAX_ORBS {
             return false;
         }
         let id = FIRST_ID + self.next;
@@ -81,8 +86,39 @@ impl OrbField {
         }
         entities.set_velocity(id, motion.map(velocity));
         self.next += 1;
-        self.by_id.insert(id, Orb { value, age: 0 });
+        self.by_id.insert(
+            id,
+            Orb {
+                value,
+                age: 0,
+                waits: false,
+            },
+        );
         true
+    }
+
+    /// Decides which orbs wait in the next tick. The oldest of too many waiting ones go.
+    pub fn settle(
+        &mut self,
+        world: &mut World,
+        ground: &Ground,
+        place_of: impl Fn(i32) -> Option<[f64; 3]>,
+    ) {
+        for (id, orb) in &mut self.by_id {
+            let at = place_of(*id).or_else(|| entity_position(&world.entities, *id));
+            orb.waits = at.is_some_and(|at| !ground.ticks(world, at));
+        }
+        let waiting = self.by_id.iter().filter(|(_, orb)| orb.waits);
+        let excess = waiting.clone().count().saturating_sub(MAX_WAITING_ORBS);
+        if excess == 0 {
+            return;
+        }
+        let mut oldest: Vec<_> = waiting.map(|(id, orb)| (Reverse(orb.age), *id)).collect();
+        oldest.sort_unstable();
+        for (_, id) in oldest.into_iter().take(excess) {
+            self.by_id.remove(&id);
+            world.entities.remove(id);
+        }
     }
 
     pub fn tick(
@@ -101,6 +137,9 @@ impl OrbField {
             let Some(orb) = self.by_id.get_mut(&id) else {
                 continue;
             };
+            if orb.waits {
+                continue;
+            }
             orb.age += 1;
             if orb.age >= DESPAWN_TICKS {
                 gone.push(id);
@@ -215,6 +254,31 @@ mod tests {
             field.spawn(&mut entities, 1, [5.0, 64.0, 5.0], [0.0; 3]);
         }
         assert_eq!(field.len(), MAX_ORBS);
+    }
+
+    #[test]
+    fn too_many_waiting_orbs_lose_their_oldest() {
+        let mut field = OrbField::default();
+        let mut world = World::new();
+        let here = [5.0, 64.0, 5.0];
+        let nowhere = Ground::default();
+        let mut made = 0;
+        while made < MAX_WAITING_ORBS + 10 {
+            assert!(field.spawn(&mut world.entities, 1, here, [0.0; 3]));
+            made += 1;
+            if made == 10 {
+                field.tick(&mut world.entities, &near([50.0, 64.0, 50.0]), |_| None);
+            }
+            if made % 500 == 0 {
+                field.settle(&mut world, &nowhere, |_| None);
+            }
+        }
+        assert_eq!(field.len(), made);
+        field.settle(&mut world, &nowhere, |_| None);
+        assert_eq!(field.len(), MAX_WAITING_ORBS);
+        assert_eq!(world.entities.len(), MAX_WAITING_ORBS);
+        assert!(field.by_id.values().all(|orb| orb.age == 0));
+        assert!(field.spawn(&mut world.entities, 1, here, [0.0; 3]));
     }
 
     #[test]

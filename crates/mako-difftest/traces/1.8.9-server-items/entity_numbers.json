@@ -1,0 +1,20 @@
+{
+  "source": "The real 1.8.9 server, GitHub run 53167938551 of 0x90sh/makoclient: spawn packets of entities summoned in turn.",
+  "spawned": [
+    {"packet": "mob", "id": 5, "kind": 92},
+    {"packet": "orb", "id": 6, "kind": null},
+    {"packet": "object", "id": 7, "kind": 2},
+    {"packet": "object", "id": 8, "kind": 50},
+    {"packet": "object", "id": 9, "kind": 60},
+    {"packet": "mob", "id": 10, "kind": 92},
+    {"packet": "orb", "id": 11, "kind": null},
+    {"packet": "object", "id": 12, "kind": 2},
+    {"packet": "object", "id": 13, "kind": 50},
+    {"packet": "object", "id": 14, "kind": 60},
+    {"packet": "mob", "id": 15, "kind": 92},
+    {"packet": "orb", "id": 16, "kind": null},
+    {"packet": "object", "id": 17, "kind": 2},
+    {"packet": "object", "id": 18, "kind": 50},
+    {"packet": "object", "id": 19, "kind": 60}
+  ]
+}

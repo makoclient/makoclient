@@ -15,7 +15,11 @@ only the biomes. --reports DIR also runs the server jar's data generator (`--rep
 writes reports/biome_parameters/minecraft/overworld.json there; that file is never committed.
 
 Usage: oracle.py --work DIR --out DIR [--seeds 0 1 -1 mako] [--stages S0 P_NOCAVE] [--radius 8]
-       [--center CX CZ] [--preset normal|large_biomes|amplified]
+       [--center CX CZ] [--preset normal|large_biomes|amplified] [--runs JSON] [--reuse] [--key]
+
+--runs takes several areas at once, [{"preset": "normal", "center": "0 0", "radius": 8}], and gives
+each its own folder in OUT. --reuse starts no server for a world that is already in OUT. --key only
+prints a name for the worlds the other arguments ask for; it changes with the jars and this file.
 
 Formats are from the Minecraft Wiki pages "Region file format", "Chunk format" and "NBT format".
 """
@@ -114,14 +118,17 @@ def file_sha1(path):
     return h.hexdigest()
 
 
-def fetch_jars(version, work):
-    os.makedirs(work, exist_ok=True)
+def downloads(version):
     with urllib.request.urlopen(MANIFEST) as r:
         manifest = json.load(r)
     url = next(v["url"] for v in manifest["versions"] if v["id"] == version)
     with urllib.request.urlopen(url) as r:
-        meta = json.load(r)
-    d = meta["downloads"]
+        return json.load(r)["downloads"]
+
+
+def fetch_jars(version, work):
+    os.makedirs(work, exist_ok=True)
+    d = downloads(version)
     server = fetch(d["server"]["url"], os.path.join(work, f"server-{version}.jar"), d["server"]["sha1"])
     client = fetch(d["client"]["url"], os.path.join(work, f"client-{version}.jar"), d["client"]["sha1"])
     return server, client
@@ -617,10 +624,36 @@ def dump(world, seed, stage, want, out, name, preset):
     print(f"  {seed} {stage}: block counts {json.dumps(counts)}", flush=True)
 
 
+def parse_runs(text):
+    """--runs as (folder, preset, center, radius)."""
+    runs = []
+    for run in json.loads(text):
+        preset = run["preset"]
+        cx, cz = (int(v) for v in run["center"].split())
+        radius = int(run["radius"])
+        if preset not in SETTINGS or radius < 1:
+            raise SystemExit(f"bad run {run}")
+        runs.append((f"{preset}_{cx}_{cz}_{radius}", preset, (cx, cz), radius))
+    if not runs:
+        raise SystemExit("--runs is empty")
+    return runs
+
+
+def cache_key(version, seeds, stages, runs):
+    jars = downloads(version)
+    parts = [jars["server"]["sha1"], jars["client"]["sha1"], file_sha1(__file__), seeds, stages, runs]
+    return f"worldgen-{version}-{hashlib.sha256(json.dumps(parts).encode()).hexdigest()}"
+
+
+def world_files(out, name, stage):
+    kinds = ("biomes.gz",) if stage == "B0" else ("biomes.gz", "blocks.gz", "hashes")
+    return [os.path.join(out, f"{name}.{kind}") for kind in kinds]
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--work", required=True)
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--work")
+    ap.add_argument("--out")
     ap.add_argument("--version", default="1.21.11")
     ap.add_argument("--seeds", nargs="+", default=["0", "1", "-1", "mako", "7489375462958107353"])
     ap.add_argument("--stages", nargs="+", default=["S0"], choices=STAGES)
@@ -628,23 +661,38 @@ def main():
     ap.add_argument("--center", type=int, nargs=2, default=[0, 0], metavar=("CX", "CZ"))
     ap.add_argument("--preset", default="normal", choices=sorted(SETTINGS))
     ap.add_argument("--reports", help="run the data generator and write its reports here")
+    ap.add_argument("--runs", help="JSON list of areas, in place of --preset, --center and --radius")
+    ap.add_argument("--reuse", action="store_true", help="keep the worlds that OUT already has")
+    ap.add_argument("--key", action="store_true", help="print a cache key and stop")
     args = ap.parse_args()
-    os.makedirs(args.out, exist_ok=True)
+    runs = parse_runs(args.runs) if args.runs else [("", args.preset, tuple(args.center), args.radius)]
+    if args.key:
+        print(cache_key(args.version, args.seeds, args.stages, runs))
+        return
+    if not args.work or not args.out:
+        ap.error("--work and --out are required")
     server_jar, client_jar = fetch_jars(args.version, args.work)
     if args.reports:
         run_reports(server_jar, args.reports)
-    chunks = area(tuple(args.center), args.radius)
-    suffix = "" if args.preset == "normal" else f"-{args.preset}"
-    for stage in args.stages:
-        export = os.path.join(args.out, f"{stage}{suffix}.datapack")
-        for seed in args.seeds:
-            name = f"{seed}-{stage}{suffix}"
-            print(f"seed {seed}, stage {stage}, preset {args.preset}", flush=True)
-            root = os.path.join(args.work, f"run-{name}")
-            world = run_world(server_jar, client_jar, seed, stage, chunks, root, export, args.preset)
-            dump(world, seed, stage, chunks, args.out, name, args.preset)
-            shutil.copy(os.path.join(root, "server.log"), os.path.join(args.out, f"{name}.server.log"))
-            shutil.rmtree(root)
+    for folder, preset, center, radius in runs:
+        out = os.path.join(args.out, folder)
+        os.makedirs(out, exist_ok=True)
+        chunks = area(center, radius)
+        suffix = "" if preset == "normal" else f"-{preset}"
+        for stage in args.stages:
+            export = os.path.join(out, f"{stage}{suffix}.datapack")
+            for seed in args.seeds:
+                name = f"{seed}-{stage}{suffix}"
+                print(f"seed {seed}, stage {stage}, preset {preset}, center {center}", flush=True)
+                root = os.path.join(args.work, f"run-{name}")
+                if args.reuse and all(os.path.exists(f) for f in world_files(out, name, stage)):
+                    print("  already there", flush=True)
+                    build_datapack(client_jar, stage, root, export, preset)
+                else:
+                    world = run_world(server_jar, client_jar, seed, stage, chunks, root, export, preset)
+                    dump(world, seed, stage, chunks, out, name, preset)
+                    shutil.copy(os.path.join(root, "server.log"), os.path.join(out, f"{name}.server.log"))
+                shutil.rmtree(root, ignore_errors=True)
 
 
 if __name__ == "__main__":
