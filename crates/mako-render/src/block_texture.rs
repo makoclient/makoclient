@@ -9,8 +9,8 @@ const FLAT_SIDE: u32 = 4096;
 
 /// The levels of a paged atlas that are uploaded page by page.
 const LARGE_LEVELS: usize = 2;
-/// The memory a machine needs for each page. The client takes up to 1.3 GiB for one while it starts,
-/// and the system and other programs need some too.
+/// The memory a machine needs for each page. The client takes about 1.1 GiB for one while it starts
+/// (5.6 GiB with five, run 53226824003), and the system and other programs need some too.
 const BYTES_A_PAGE_OF_MEMORY: u64 = 3 << 30;
 /// The pages of a graphics card that shares the memory, and of a machine that does not say how much
 /// it has.
