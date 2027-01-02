@@ -4422,8 +4422,9 @@ impl LocalPlayer {
                 .then(|| click(view.registry, state, item))
                 .flatten()
         };
-        // A block that takes a stick reacts to whatever is held; sneaking skips that, and the
-        // item then does what it would do on plain stone.
+        // A block that takes a stick reacts to whatever is held. Sneaking skips that, and so does a
+        // click where a bell or a shelf does not react: the item then does what it would do on
+        // plain stone (`1.21.11-bell-items`, run 53218969163).
         let height = hit.hit[1] - f64::from(y);
         let reacts =
             taken(Some("stick")).is_some() && faces_front(view.registry, state, hit.face, height);
@@ -4435,11 +4436,16 @@ impl LocalPlayer {
                     view.registry.block_name(placed) == view.registry.block_name(state)
                 })
         });
-        let clicked = if bypass_actions && reacts {
+        let skipped = if reacts {
+            bypass_actions
+        } else {
+            front_only(view.registry, state)
+        };
+        let clicked = if skipped {
             view.registry
                 .default_state("minecraft:stone")
                 .and_then(|stone| click(view.registry, stone, item_name))
-        } else if reacts || !(own_kind || front_only(view.registry, state)) {
+        } else if reacts || !own_kind {
             taken(item_name)
         } else {
             None
@@ -6258,8 +6264,9 @@ impl mako_integrated_server::v774::PlacementWorld for ClientPlacementWorld<'_, '
     }
 }
 
-/// A hit above this height of the cell misses the body of a bell.
-const BELL_BODY_TOP: f32 = 0.8124;
+/// The top of a bell's body in its shape. A hit at 0.81234 of the cell rings it, one at 0.81255 does
+/// not (`1.21.11-bell-items/bell_edge`, run 53218969163).
+const BELL_BODY_TOP: f64 = 13.0 / 16.0;
 
 /// Shelves and the chiseled bookshelf react on their front face only, a bell where it can swing.
 fn front_only(
@@ -6281,7 +6288,7 @@ fn faces_front(
         let along_x = matches!(registry.property(state, "facing"), Some("east" | "west"));
         let side_x = matches!(face, Dir::East | Dir::West);
         return !matches!(face, Dir::Up | Dir::Down)
-            && height <= f64::from(BELL_BODY_TOP)
+            && height <= BELL_BODY_TOP
             && match registry.property(state, "attachment") {
                 Some("floor") => side_x == along_x,
                 Some("ceiling") => true,
