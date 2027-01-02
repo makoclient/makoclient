@@ -1,0 +1,27 @@
+{
+ "from": "tools/server-probe/wear.py, real 1.21.11 server, run 53168766407 and 53174682349 of 0x90sh/makoclient",
+ "armour": [
+  ["iron", 0.1, 1, 1, 1, 1],
+  ["iron", 1, 1, 1, 1, 1],
+  ["iron", 3.99, 1, 1, 1, 1],
+  ["iron", 4, 1, 1, 1, 1],
+  ["iron", 7.99, 1, 1, 1, 1],
+  ["iron", 8, 2, 2, 2, 2],
+  ["iron", 11.99, 2, 2, 2, 2],
+  ["iron", 12, 3, 3, 3, 3],
+  ["iron", 15.99, 3, 3, 3, 3],
+  ["iron", 16, 4, 4, 4, 4],
+  ["iron", 19.99, 4, 4, 4, 4],
+  ["iron", 20, 5, 5, 5, 5],
+  ["leather", 1, 1, 1, 1, 1],
+  ["leather", 7.99, 1, 1, 1, 1],
+  ["leather", 8, 2, 2, 2, 2],
+  ["leather", 12, 3, 3, 3, 3],
+  ["diamond", 7.99, 1, 1, 1, 1],
+  ["diamond", 8, 2, 2, 2, 2],
+  ["diamond", 20, 5, 5, 5, 5]
+ ],
+ "armour_twice": [[8, 20, 2, 5], [20, 8, 5, 5], [20, 20, 5, 5], [4, 7, 1, 2]],
+ "armour_last_hit": 1.92,
+ "hurts": {"9": true, "10": false, "18": false, "19": false, "25": true, "28": true, "30": true, "31": false, "34": true}
+}

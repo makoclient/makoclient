@@ -1,16 +1,14 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
-use mako_protocol::v774::chunk::{ChunkData, LightData, SECTION_BLOCKS};
+use mako_protocol::v774::chunk::{ChunkData, SECTION_BLOCKS};
 use mako_world_v774::{AIR, BlockRegistry, BlockState, Dimension, Section};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::registries::BIOME_NAMES;
 use super::terrain_v2::V2;
 use super::terrain_vanilla::{Vanilla, VanillaFiles};
-use super::world::{
-    LightOpacity, LitChunks, chunk_sky_light, encode_chunk_biomes, encode_chunk_cells, opacity_of,
-};
+use super::world::{LightOpacity, LitChunks, encode_chunk_biomes, encode_chunk_cells, opacity_of};
 
 pub const SEA_LEVEL: i32 = 62;
 const STONE_LINE: i32 = 90;
@@ -829,17 +827,6 @@ impl TerrainWorld {
             .into_iter()
             .flatten()
             .collect()
-    }
-
-    /// The light of [`Self::chunk_packet`], without building the rest of it.
-    pub(super) fn chunk_light(&mut self, cx: i32, cz: i32) -> LightData {
-        let dimension = self.dimension;
-        self.column_mut(cx, cz);
-        let table = self.opacity.as_ref();
-        let filters = self.filters();
-        chunk_sky_light(dimension, &self.chunks[&(cx, cz)], &|state| {
-            opacity_of(table, &filters, state)
-        })
     }
 
     pub fn chunk_packet(&mut self, cx: i32, cz: i32) -> ChunkData {

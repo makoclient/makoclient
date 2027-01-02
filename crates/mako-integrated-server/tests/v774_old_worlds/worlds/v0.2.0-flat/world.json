@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "flat",
+  "seed": -7489375462958107353,
+  "created": 1767000000000,
+  "last_played": 1798836651810,
+  "game_mode": "survival",
+  "world_type": "flat",
+  "time_of_day": 77063,
+  "difficulty": 3,
+  "generator": 2,
+  "weather": {
+    "raining": true,
+    "rain_ticks": 8937,
+    "thundering": false,
+    "thunder_ticks": 19937
+  },
+  "hardcore": false,
+  "commands": true,
+  "over": false,
+  "player": "0000000000000000000000005e771e12"
+}

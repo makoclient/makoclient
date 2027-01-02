@@ -85,25 +85,39 @@ pub fn stack_limit_of(item: Option<&ItemEntry>, stack: &Slot) -> i32 {
     own.unwrap_or_else(|| item.map_or(DEFAULT_MAX_STACK, |item| item.max_stack_size))
 }
 
-/// Puts what a player gets from a click or a use into the 27 `storage` and 9 hotbar slots of `rows`:
-/// onto matching stacks, first that of the hotbar slot `held`, then the off hand's, then into the
-/// first empty slots, hotbar first. What does not fit stays in `stack`.
+/// Puts what a player gets into the 27 `storage` and 9 hotbar slots of `rows`: onto matching stacks,
+/// first that of the hotbar slot `held`, then the off hand's, then into the first empty slots, hotbar
+/// first (`1.21.11-own-pick-up`). What does not fit stays in `stack`.
 pub fn stow(rows: &mut [Slot], offhand: &mut Slot, held: usize, max: i32, stack: &mut Slot) {
+    stow_into(rows, offhand, held, max, stack, |_| ());
+}
+
+/// [`stow`], which tells `filled` the row of each slot that got something, and for the off hand the one
+/// after the last.
+fn stow_into(
+    rows: &mut [Slot],
+    offhand: &mut Slot,
+    held: usize,
+    max: i32,
+    stack: &mut Slot,
+    mut filled: impl FnMut(usize),
+) {
     const HOTBAR: usize = 27;
-    let join = |there: &mut Slot, stack: &mut Slot| {
-        if !there.is_empty() && there.count < max && same_kind(there, stack) {
+    let mut join = |there: &mut Slot, at: usize, stack: &mut Slot| {
+        if stack.count > 0 && !there.is_empty() && there.count < max && same_kind(there, stack) {
             let amount = (max - there.count).min(stack.count);
             there.count += amount;
             stack.count -= amount;
+            filled(at);
         }
     };
     if let Some(selected) = rows.get_mut(HOTBAR + held) {
-        join(selected, stack);
+        join(selected, HOTBAR + held, stack);
     }
-    join(offhand, stack);
+    join(offhand, rows.len(), stack);
     let order = (HOTBAR..rows.len()).chain(0..HOTBAR.min(rows.len()));
     for at in order.clone() {
-        join(&mut rows[at], stack);
+        join(&mut rows[at], at, stack);
     }
     for at in order {
         if stack.count <= 0 {
@@ -116,13 +130,10 @@ pub fn stow(rows: &mut [Slot], offhand: &mut Slot, held: usize, max: i32, stack:
                 ..stack.clone()
             };
             stack.count -= amount;
+            filled(at);
         }
     }
     empty_when_zero(stack);
-}
-
-fn player_fill_order() -> impl Iterator<Item = usize> {
-    (HOTBAR_START..PLAYER_MENU_SLOTS - 1).chain(9..HOTBAR_START)
 }
 
 static EMPTY_SLOT: Slot = Slot::empty();
@@ -703,92 +714,29 @@ impl InventoryState {
         changed
     }
 
-    pub fn fill(&mut self, item_id: i32, mut count: i32, items: &ItemRegistry) -> Vec<usize> {
-        let mut changed = Vec::new();
-        if count <= 0 {
-            return changed;
-        }
-        let max = max_stack_size(items, item_id);
-        for idx in player_fill_order() {
-            if count == 0 {
-                break;
-            }
-            let slot = &mut self.player_slots[idx];
-            if slot.is_empty()
-                || slot.item_id != item_id
-                || !slot.added.is_empty()
-                || !slot.removed.is_empty()
-                || slot.count >= max
-            {
-                continue;
-            }
-            let taken = (max - slot.count).min(count);
-            slot.count += taken;
-            count -= taken;
-            changed.push(idx);
-        }
-        for idx in player_fill_order() {
-            if count == 0 {
-                break;
-            }
-            let slot = &mut self.player_slots[idx];
-            if !slot.is_empty() {
-                continue;
-            }
-            let taken = max.min(count);
-            *slot = Slot {
-                count: taken,
-                item_id,
-                added: Vec::new(),
-                removed: Vec::new(),
-            };
-            count -= taken;
-            changed.push(idx);
-        }
-        changed
+    pub fn fill(&mut self, item_id: i32, count: i32, items: &ItemRegistry) -> Vec<usize> {
+        let stack = Slot {
+            count,
+            item_id,
+            ..Slot::empty()
+        };
+        self.insert_stack(stack, items).0
     }
 
-    /// Puts `stack` into the player's inventory like a pickup: onto matching
-    /// stacks first, then into empty slots, hotbar before main inventory.
-    /// Returns the changed menu slots and what did not fit.
+    /// Puts `stack` into the player's inventory, in the order of [`stow`]. Returns the changed menu
+    /// slots and what did not fit.
     pub fn insert_stack(&mut self, mut stack: Slot, items: &ItemRegistry) -> (Vec<usize>, Slot) {
         let mut changed = Vec::new();
         if stack.is_empty() {
             return (changed, Slot::empty());
         }
         let max = stack_limit(items, &stack);
-        for idx in player_fill_order() {
-            if stack.is_empty() {
-                break;
-            }
-            let slot = &mut self.player_slots[idx];
-            if slot.is_empty() || !same_kind(slot, &stack) || slot.count >= max {
-                continue;
-            }
-            let taken = (max - slot.count).min(stack.count);
-            slot.count += taken;
-            stack.count -= taken;
-            changed.push(idx);
-        }
-        for idx in player_fill_order() {
-            if stack.is_empty() {
-                break;
-            }
-            let slot = &mut self.player_slots[idx];
-            if !slot.is_empty() {
-                continue;
-            }
-            let taken = max.min(stack.count);
-            *slot = Slot {
-                count: taken,
-                ..stack.clone()
-            };
-            stack.count -= taken;
-            changed.push(idx);
-        }
-        if stack.is_empty() {
-            stack = Slot::empty();
-        }
+        let (slots, offhand) = self.player_slots.split_at_mut(OFFHAND_SLOT);
+        let rows = &mut slots[MENU_MAIN_FIRST..];
+        let held = usize::from(self.held_slot);
+        stow_into(rows, &mut offhand[0], held, max, &mut stack, |row| {
+            changed.push(MENU_MAIN_FIRST + row);
+        });
         (changed, stack)
     }
 
@@ -1001,6 +949,8 @@ impl InventoryState {
 
 #[cfg(test)]
 mod tests {
+    use std::slice::from_ref;
+
     use super::*;
     use crate::{Dimension, World};
 
@@ -1303,6 +1253,70 @@ mod tests {
         assert!(changed.is_empty());
         assert_eq!(rest, item(stone, 7));
         assert_eq!(full.insert_stack(Slot::empty(), &registry).1, Slot::empty());
+    }
+
+    /// Whatever the slots hold, each item lies in them afterwards or is handed back, and the slots that
+    /// are named are the ones that changed.
+    #[test]
+    fn insert_stack_neither_loses_nor_doubles_an_item() {
+        let registry = items();
+        let id = |name: &str| i32::from(registry.index(name).unwrap());
+        let worn = Slot {
+            added: vec![DataComponent::Damage(3)],
+            ..item(id("minecraft:stone"), 1)
+        };
+        let kinds = [
+            item(id("minecraft:stone"), 1),
+            worn,
+            item(id("minecraft:snowball"), 1),
+            item(id("minecraft:end_crystal"), 1),
+        ];
+        let mut seed = 1u32;
+        let mut roll = |below: i32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as i32 % below
+        };
+        for round in 0..2000 {
+            let mut inv = InventoryState::default();
+            inv.set_held_slot(roll(9));
+            // In some rounds nearly all slots are taken.
+            let free = 1 + roll(12);
+            for slot in &mut inv.player_slots[5..] {
+                if roll(free) == 0 {
+                    let kind = &kinds[roll(4) as usize];
+                    let count = 1 + roll(stack_limit(&registry, kind));
+                    *slot = Slot {
+                        count,
+                        ..kind.clone()
+                    };
+                }
+            }
+            let before = inv.player_slots.clone();
+            let stack = Slot {
+                count: 1 + roll(200),
+                ..kinds[roll(4) as usize].clone()
+            };
+            let (mut changed, rest) = inv.insert_stack(stack.clone(), &registry);
+            let after = &inv.player_slots;
+            for kind in &kinds {
+                let all = |slots: &[Slot]| -> i32 {
+                    let same = slots.iter().filter(|slot| same_kind(slot, kind));
+                    same.map(|slot| slot.count).sum()
+                };
+                let (came, left) = (all(from_ref(&stack)), all(from_ref(&rest)));
+                assert_eq!(all(after), all(&before) + came - left, "round {round}");
+            }
+            let max = stack_limit(&registry, &stack);
+            let has_room =
+                |slot: &Slot| slot.is_empty() || (same_kind(slot, &stack) && slot.count < max);
+            assert!(rest.is_empty() || !after[9..45].iter().any(has_room));
+            assert!(rest.is_empty() || after[45].is_empty() || !has_room(&after[45]));
+            assert_eq!(after[..9], before[..9], "round {round}");
+            assert_eq!(after[45].is_empty(), before[45].is_empty());
+            let differ = (0..PLAYER_MENU_SLOTS).filter(|&at| after[at] != before[at]);
+            changed.sort_unstable();
+            assert_eq!(changed, differ.collect::<Vec<_>>(), "round {round}");
+        }
     }
 
     #[test]

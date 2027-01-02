@@ -147,6 +147,13 @@ pub struct GameData {
 }
 
 impl GameData {
+    /// The number clients know an entry of a sent registry by.
+    pub(super) fn number(&self, registry: &str, name: &str) -> Option<i32> {
+        let registry = self.registries.iter().find(|known| known.id == registry)?;
+        let at = registry.entries.iter().position(|entry| entry.id == name)?;
+        i32::try_from(at).ok()
+    }
+
     /// The files whose contents [`GameData::read`] wants, out of all names in the jar.
     pub fn wants(path: &str) -> bool {
         let tag = path

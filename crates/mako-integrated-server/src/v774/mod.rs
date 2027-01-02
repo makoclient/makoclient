@@ -1,3 +1,4 @@
+mod advancements;
 mod announce;
 mod around;
 mod block_data;
@@ -27,6 +28,7 @@ mod save;
 mod server;
 mod session;
 mod special;
+mod stations;
 mod tcp;
 mod terrain;
 mod terrain_v2;
@@ -37,6 +39,7 @@ mod weather;
 mod world;
 pub mod worldgen;
 
+pub use advancements::{Advancements, Earned, Progress, SavedAdvancements};
 pub use announce::{LAN_GROUP, LAN_PORT, LanAnnouncement};
 pub use chests::{CHEST_SLOTS, ChestStore};
 pub use game_data::{BUILT_IN, DATA_DIR, EntityIds, GameData};
@@ -51,10 +54,10 @@ pub use registries::{BIOME_NAMES, OVERWORLD, item_blocks, overworld_dimension_ty
 pub use save::{
     ChunkStoreV774, FORMAT_VERSION as SAVE_FORMAT_VERSION, ItemPatch, PlayerDataV774, SaveLock,
     SaveTarget, SavedChunkV774, SavedContainerV774, SavedItemEntityV774, SavedItemV774,
-    SavedMobV774, SavedMobsV774, SavedSlotV774, SavedStoveV774, SavedVitalsV774, SavesV774,
-    WorldEntryV774, WorldMetaV774, WorldTypeV774, read_chunks, read_containers, read_item_entities,
-    read_meta, read_mobs, read_player, write_chunks, write_containers, write_item_entities,
-    write_meta, write_mobs, write_player,
+    SavedMobV774, SavedMobsV774, SavedOrbV774, SavedSlotV774, SavedStoveV774, SavedVitalsV774,
+    SavesV774, WorldEntryV774, WorldMetaV774, WorldTypeV774, read_chunks, read_containers,
+    read_item_entities, read_meta, read_mobs, read_player, write_chunks, write_containers,
+    write_item_entities, write_meta, write_mobs, write_player,
 };
 pub use server::{Guests, LocalConnection, LocalServer, last_tick, tick_millis};
 pub use session::{

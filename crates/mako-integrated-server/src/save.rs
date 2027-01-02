@@ -52,6 +52,8 @@ pub enum SaveError {
     Newer { what: &'static str, found: u32 },
     #[error("the {what} has an unknown format ({found})")]
     Unknown { what: &'static str, found: u32 },
+    #[error("needs a newer Mako (terrain {found})")]
+    NewerTerrain { found: u32 },
     #[error("the world name is not valid")]
     InvalidName,
     #[error("the world folder is not valid")]

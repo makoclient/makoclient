@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use mako_physics_v774::dig::{self, DigBlock, DigState};
 use mako_physics_v774::{Direction, Spot};
 
+use super::advancements::Advancements;
 use super::drops;
 use super::game_data::{EntityIds, GameData};
 use super::guests::{Guest, goodbye};
@@ -25,8 +26,7 @@ use mako_protocol::v774::configuration::clientbound as cfg_cb;
 use mako_protocol::v774::configuration::serverbound as cfg_sb;
 use mako_protocol::v774::entities::LpVec3;
 use mako_protocol::v774::entities::clientbound::{
-    AcknowledgeBlockChange, AttributeModifier, EntityAttribute, EntityEvent, OpenScreen,
-    SetEntityMotion, UpdateAttributes,
+    AcknowledgeBlockChange, EntityEvent, OpenScreen, SetEntityMotion,
 };
 use mako_protocol::v774::entities::serverbound::{
     COMMAND_START_SPRINTING, COMMAND_STOP_SPRINTING, CloseContainer, ContainerClick, PlayerAction,
@@ -46,15 +46,13 @@ use mako_protocol::v774::recipe_book::clientbound::{
 };
 use mako_protocol::v774::recipe_book::serverbound::{ChangeRecipeBookSettings, SeenRecipe};
 use mako_protocol::v774::recipe_book::{BOOK_SMOKER, BookSetting};
-use mako_protocol::v774::screens::serverbound::{EditBook, ProgramCommandBlock};
+use mako_protocol::v774::screens::serverbound::{AdvancementTab, EditBook, ProgramCommandBlock};
 use mako_protocol::v774::slot::Slot;
 use mako_protocol::v774::slot::clientbound::{
     ContainerSetContent, ContainerSetSlot, SetCursorItem,
 };
 use mako_protocol::v774::slot::serverbound::SetCreativeModeSlot;
-use mako_world_v774::inventory::{
-    CRAFTING_TABLE_SLOTS, MENU_CRAFTING, OpenContainer, PLAYER_MENU_SLOTS, stack_limit,
-};
+use mako_world_v774::inventory::{OpenContainer, PLAYER_MENU_SLOTS, stack_limit};
 use mako_world_v774::menu_click::MODE_CLONE;
 use mako_world_v774::{
     AIR, BlockRegistry, Dimension, InventoryState, ItemRegistry,
@@ -72,6 +70,7 @@ use super::placement;
 use super::recipes::{RecipeBook, UnlockEvent};
 use super::registries;
 use super::save::SaveTarget;
+use super::stations::smithing::with_patterns;
 use super::vitals::{Hazard, Vitals, VitalsChange};
 use super::world::ServerWorld;
 use crate::save::{GameMode, SaveError};
@@ -102,16 +101,21 @@ const ACTION_PERFORM_RESPAWN: i32 = 0;
 const ACTION_RELEASE_USE_ITEM: i32 = 5;
 /// Player Abilities (minecraft.wiki/w/Java_Edition_protocol).
 const ABILITY_FLYING: i8 = 0x02;
+mod advancements;
+mod attributes;
 mod books;
 #[cfg(test)]
 mod command_block_tests;
 mod command_blocks;
+mod creative;
 mod food;
 mod held;
 #[cfg(test)]
 mod sign_tests;
 mod signs;
+mod tools;
 mod use_blocks;
+mod wear;
 mod windows;
 
 /// The sneak key in Player Input (minecraft.wiki/w/Java_Edition_protocol).
@@ -141,8 +145,6 @@ const SOUND_CATEGORY_PLAYERS: i32 = 7;
 const KILL_CREDIT_TICKS: u64 = 100;
 /// Falls longer than this are "fell from a high place" (the Wiki's death messages).
 const LONG_FALL: f64 = 5.0;
-const CRAFTING_TABLE: &str = "crafting_table";
-const CRAFTING_TITLE: &str = "Crafting";
 
 /// 140 ticks to freeze and a hit every 40 ticks: the Minecraft Wiki, "Freezing". The recording
 /// (`1.21.11-freeze-edge`, `freeze_damage`) has the same, with 1 point per hit, the first hit 18
@@ -150,9 +152,7 @@ const CRAFTING_TITLE: &str = "Crafting";
 const FREEZE_TICKS: i32 = 140;
 const FREEZE_DAMAGE_PERIOD: u64 = 40;
 const FROZEN_TICKS_INDEX: u8 = 7;
-/// The 1.21.11 registry ids of the `movement_speed` attribute and the `freeze` damage type, as
-/// in the real server's packets.
-const MOVEMENT_SPEED_ATTRIBUTE: i32 = 22;
+/// The 1.21.11 registry id of the `freeze` damage type, as in the real server's packets.
 const DAMAGE_FREEZE: i32 = 17;
 
 #[derive(Debug, Error)]
@@ -248,6 +248,7 @@ pub struct ServerConfig {
     pub items: Arc<ItemRegistry>,
     pub blocks: Arc<BlockRegistry>,
     pub recipes: Arc<RecipeBook>,
+    pub advancements: Arc<Advancements>,
     /// What may appear in each biome.
     pub spawns: Arc<SpawnLists>,
     /// What the real client has to be told of the game's own data. Without it only our own client
@@ -279,6 +280,7 @@ impl Default for ServerConfig {
             items: Arc::new(ItemRegistry::empty()),
             blocks: Arc::new(BlockRegistry::empty()),
             recipes: Arc::new(RecipeBook::empty()),
+            advancements: Arc::default(),
             spawns: Arc::default(),
             data: None,
             chests: Arc::new(Mutex::new(ChestStore::new())),
@@ -482,11 +484,11 @@ pub struct Session {
     /// The recipe names the player data holds; `None` for a world saved before unlocks
     /// existed (every recipe stays unlocked there).
     saved_recipes: Option<Vec<String>>,
+    reached: advancements::Reached,
     had_save: bool,
     /// Hash of the item ids in the inventory, to notice a change.
     inventory_signature: u64,
     chest: Option<(i32, Storage)>,
-    last_chest_id: i32,
     window_kind: i32,
     drag: Option<(i8, Vec<usize>)>,
     /// The sign whose editor the player has open.
@@ -504,8 +506,13 @@ pub struct Session {
     ticks: u64,
     /// Ticks spent freezing in powder snow, 0 to 140 (entity data 7).
     frozen: i32,
+    attributes: attributes::Attributes,
+    /// The slots of armour that wore and that the player has not been told of.
+    worn_out: Vec<usize>,
     digging: Option<(BlockPos, u64)>,
     eating: Option<food::Eating>,
+    /// Falls by one with every tick (`creative.rs`).
+    throw_haste: u32,
     rng: Rng,
 }
 
@@ -646,6 +653,9 @@ impl Session {
         if tick.extinguished {
             self.play_sound(SOUND_EXTINGUISH, 0.7, 1.6, out);
         }
+        if let Some((hazard, amount)) = tick.armoured {
+            self.wear_armour(amount, hazard.damage_type(), out)?;
+        }
         let Some((hazard, change)) = tick.damage else {
             return Ok(());
         };
@@ -748,10 +758,10 @@ impl Session {
             book: [BookSetting::default(); 4],
             unlocked: Vec::new(),
             saved_recipes: None,
+            reached: Default::default(),
             had_save: false,
             inventory_signature: 0,
             chest: None,
-            last_chest_id: 0,
             sign: None,
             vitals: Vitals::new(),
             sprinting: false,
@@ -765,8 +775,11 @@ impl Session {
             time_of_day: 1000,
             ticks: 0,
             frozen: 0,
+            attributes: Default::default(),
+            worn_out: Vec::new(),
             digging: None,
             eating: None,
+            throw_haste: 0,
             window_kind: 0,
             drag: None,
             rng: Rng::new(0),
@@ -901,6 +914,28 @@ impl Session {
         self.xp_total
     }
 
+    /// Hurts the player as a mob or a blast does: `amount` is the damage before armour, which takes
+    /// its share and wears.
+    pub(super) fn take_hit(
+        &mut self,
+        amount: f32,
+        event: hud_cb::DamageEvent,
+        knockback: Option<[f64; 3]>,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        let damage_type = event.source_type_id;
+        if !self.vulnerable() || !super::mobs::armour_applies(damage_type) {
+            return self.take_damage(amount, Some(event), knockback, out);
+        }
+        let (points, toughness) = self.armour();
+        let left = super::mobs::armour_reduction(amount, points, toughness);
+        let counted = self.vitals.counted(amount);
+        self.wear_armour(counted, damage_type, out)?;
+        self.take_damage(left, Some(event), knockback, out)?;
+        self.vitals.hit_before_armour(amount);
+        Ok(())
+    }
+
     /// Hurts the player. `event` is the damage event for everyone, `knockback` the motion the
     /// player receives.
     pub fn take_damage(
@@ -1005,8 +1040,10 @@ impl Session {
 
     pub fn tick(&mut self, out: &mut Output) -> Result<(), SessionError> {
         self.ticks += 1;
+        self.throw_haste = self.throw_haste.saturating_sub(1);
         if self.phase == Phase::Play {
             self.check_recipe_unlocks(out)?;
+            self.tick_advancements(out)?;
             self.tick_eating(out)?;
             self.close_far_window(out)?;
         }
@@ -1060,7 +1097,7 @@ impl Session {
         Ok(())
     }
 
-    fn send_frozen(&self, out: &mut Output) -> Result<(), SessionError> {
+    fn send_frozen(&mut self, out: &mut Output) -> Result<(), SessionError> {
         out.send(&SetEntityData {
             entity_id: self.entity_id,
             entries: vec![EntityDataEntry {
@@ -1068,22 +1105,7 @@ impl Session {
                 value: EntityDataValue::Int(self.frozen),
             }],
         })?;
-        let modifiers = (self.frozen > 0)
-            .then(|| AttributeModifier {
-                id: "minecraft:powder_snow".into(),
-                amount: f64::from(-0.05f32 * (self.frozen as f32 / FREEZE_TICKS as f32)),
-                operation: 0,
-            })
-            .into_iter()
-            .collect();
-        out.send(&UpdateAttributes {
-            entity_id: self.entity_id,
-            attributes: vec![EntityAttribute {
-                id: MOVEMENT_SPEED_ATTRIBUTE,
-                base: f64::from(0.1f32),
-                modifiers,
-            }],
-        })
+        self.tell_attributes(true, out)
     }
 
     fn wears_leather(&self) -> bool {
@@ -1314,6 +1336,7 @@ impl Session {
             self.mode = mode;
         }
         self.saved_recipes = data.recipes.clone();
+        self.restore_advancements(data.advancements.clone());
         if let Some(position) = &data.position {
             self.position = [position.x, position.y, position.z];
             self.yaw = position.yaw;
@@ -1502,7 +1525,7 @@ impl Session {
             return Ok(());
         }
         out.send(&RecipeBookAdd {
-            entries,
+            entries: with_patterns(entries, &self.config),
             replace: false,
         })
     }
@@ -1530,7 +1553,10 @@ impl Session {
         self.start_unlocks();
         out.send(&RecipeBookSettings { books: self.book })?;
         out.send(&RecipeBookAdd {
-            entries: self.config.recipes.entries_of(&self.unlocked, 0),
+            entries: with_patterns(
+                self.config.recipes.entries_of(&self.unlocked, 0),
+                &self.config,
+            ),
             replace: true,
         })
     }
@@ -1541,7 +1567,7 @@ impl Session {
         out: &mut Output,
     ) -> Result<(), SessionError> {
         let spawn = world.spawn_point();
-        out.send(&super::commands::tree(self.config.commands))?;
+        out.send(&super::server::commands::tree(self.config.commands))?;
         // Permission level 4 or 0, as the real server tells it (`1.21.11-own-commands`).
         out.send(&EntityEvent {
             entity_id: self.entity_id,
@@ -1690,6 +1716,7 @@ impl Session {
             self.mode = PlayerMode::Spectator;
         }
         self.frozen = 0;
+        self.attributes.begin();
         self.new_body();
         self.xp_total = 0;
         self.score = 0;
@@ -1945,6 +1972,7 @@ impl Session {
                 id,
                 PlayerAction::ID
                     | ContainerClick::ID
+                    | play_sb::ContainerButtonClick::ID
                     | play_sb::PlaceRecipe::ID
                     | play_sb::SignUpdate::ID
                     | EditBook::ID
@@ -2036,7 +2064,9 @@ impl Session {
                 if self.mode != PlayerMode::Creative {
                     return Ok(());
                 }
-                if let Some(menu) = usize::try_from(set.slot)
+                if set.slot < 0 {
+                    self.throw_made(set.item, out);
+                } else if let Some(menu) = usize::try_from(set.slot)
                     .ok()
                     .filter(|&i| i < PLAYER_MENU_SLOTS)
                 {
@@ -2065,6 +2095,13 @@ impl Session {
                 let click = ContainerClick::decode(payload)?;
                 if !self.vitals.dead {
                     self.click_container(&click, out)?;
+                }
+                Ok(())
+            }
+            play_sb::ContainerButtonClick::ID => {
+                let click = play_sb::ContainerButtonClick::decode(payload)?;
+                if !self.vitals.dead {
+                    self.press_button(&click, out)?;
                 }
                 Ok(())
             }
@@ -2171,6 +2208,7 @@ impl Session {
                     payload: ping.payload,
                 })
             }
+            AdvancementTab::ID => self.open_tab(AdvancementTab::decode(payload)?, out),
             play_sb::KeepAlive::ID => {
                 let answer = play_sb::KeepAlive::decode(payload)?;
                 self.ping.answered(answer.id, Instant::now());
@@ -2209,31 +2247,39 @@ impl Session {
         if self.chest.is_some() {
             return self.send_inventory(out);
         }
-        if click.state_id != self.crafting.state_id(&self.inventory) {
-            return self.send_menu(out);
-        }
+        // The client sent this before it heard of the last change.
+        let stale = click.state_id != self.crafting.state_id(&self.inventory);
         let held = self.inventory.cursor.clone();
+        let numbers = self.crafting.numbers().to_vec();
         let mut changed = self.play_crafting_click(click, out);
         let awarded = self.crafting.take_awarded();
         // What the client believes to have changed is told too, so that no wrong guess stays.
         for &(slot, _) in &click.changed_slots {
             if let Ok(slot) = usize::try_from(slot)
-                && slot < CRAFTING_TABLE_SLOTS
+                && slot < self.crafting.slot_count()
                 && !changed.contains(&slot)
             {
                 changed.push(slot);
             }
         }
-        // A client that was in Creative Mode a moment ago shows a copy on the cursor that is not there.
-        if changed.is_empty() && self.inventory.cursor == held && click.mode != MODE_CLONE {
-            return Ok(());
+        if stale {
+            self.crafting.bump_state_id(&mut self.inventory);
+            self.send_menu(out)?;
+        } else {
+            // A client that was in Creative Mode a moment ago shows a copy on the cursor that is not
+            // there.
+            if changed.is_empty() && self.inventory.cursor == held && click.mode != MODE_CLONE {
+                return Ok(());
+            }
+            if !changed.is_empty() {
+                self.send_menu_changes(changed, out)?;
+            }
+            out.send(&SetCursorItem {
+                item: self.inventory.cursor.clone(),
+            })?;
+            self.send_numbers(&numbers, out)?;
         }
-        if !changed.is_empty() {
-            self.send_menu_changes(changed, out)?;
-        }
-        out.send(&SetCursorItem {
-            item: self.inventory.cursor.clone(),
-        })?;
+        self.show_taken(out)?;
         for id in self.crafting.take_made_maps() {
             self.send_map(id, out)?;
         }
@@ -2326,7 +2372,8 @@ impl Session {
             state_id: self.crafting.state_id(&self.inventory),
             items: self.crafting.contents(&self.inventory),
             carried_item: self.inventory.cursor.clone(),
-        })
+        })?;
+        self.send_numbers(&[], out)
     }
 
     fn close_container(
@@ -2410,9 +2457,8 @@ impl Session {
         title: &str,
         out: &mut Output,
     ) -> Result<(), SessionError> {
-        self.put_away(out);
-        self.last_chest_id = self.last_chest_id % 100 + 1;
-        let id = self.last_chest_id;
+        self.make_way(out)?;
+        let id = self.crafting.next_id();
         self.chest = Some((id, storage));
         self.window_kind = kind;
         self.prepare_window(storage);
@@ -2474,8 +2520,10 @@ impl Session {
             return self.apply_window_click(click, storage, out);
         }
         open.state_id = open.state_id.wrapping_add(1);
-        if !stale {
-            self.apply_window_click(click, storage, out)?;
+        self.apply_window_click(click, storage, out)?;
+        if stale && let Some(open) = &mut self.inventory.open_container {
+            // All numbers are told anew.
+            open.properties.clear();
         }
         self.send_chest(storage, out)?;
         self.sync_stove(out)
@@ -2493,21 +2541,6 @@ impl Session {
         if !rest.is_empty() {
             self.throw(rest, out);
         }
-    }
-
-    fn is_crafting_table(&self, state: u32) -> bool {
-        self.config.blocks.short_name(state) == Some(CRAFTING_TABLE)
-    }
-
-    fn open_crafting_table(&mut self, pos: BlockPos, out: &mut Output) -> Result<(), SessionError> {
-        self.put_away(out);
-        let container_id = self.crafting.open_table((pos.x, pos.y, pos.z));
-        out.send(&OpenScreen {
-            container_id,
-            kind: MENU_CRAFTING,
-            title: Nbt::String(CRAFTING_TITLE.into()),
-        })?;
-        self.send_menu(out)
     }
 
     fn within_reach(&self, pos: BlockPos) -> bool {
@@ -2529,7 +2562,6 @@ impl Session {
                 location: pos,
                 block_state: state as i32,
             })?;
-            out.send_all(&world.light_update(pos.x >> 4, pos.z >> 4))?;
             for (at, single) in doubled::left_alone(&self.config.blocks, world, pos) {
                 world.set_block(at.x, at.y, at.z, single);
                 out.send_all(&play_cb::BlockUpdate {
@@ -2542,7 +2574,7 @@ impl Session {
     }
 
     fn resend_block(
-        &mut self,
+        &self,
         pos: BlockPos,
         world: &mut ServerWorld,
         out: &mut Output,
@@ -2572,6 +2604,7 @@ impl Session {
         match state.flatten() {
             Some(state) if state != AIR => {
                 let other = doubled::other_half(&self.config.blocks, world, pos, state);
+                let dug = self.wear_by_digging(state, out)?;
                 self.change_block(pos, AIR, world, out)?;
                 if let Some(other) = other {
                     self.change_block(other, AIR, world, out)?;
@@ -2589,10 +2622,11 @@ impl Session {
                 }
                 if self.mode.mortal() {
                     self.vitals.broke_block();
-                    if self.harvests(state) {
+                    if self.harvests(&dug.tool, state) {
                         self.drop_block_items(state, pos, out);
                     }
                 }
+                self.send_slot_updates(dug.worn.as_slice(), out)?;
             }
             _ => self.resend_block(pos, world, out)?,
         }
@@ -2691,9 +2725,9 @@ impl Session {
         dig::destroy_progress(tool, &block, None, &state)
     }
 
-    /// Whether breaking `state` with the held item yields drops: blocks that
+    /// Whether breaking `state` with `held` yields drops: blocks that
     /// need a tool (stone, ores) drop nothing when dug by hand.
-    fn harvests(&self, state: u32) -> bool {
+    fn harvests(&self, held: &Slot, state: u32) -> bool {
         let Some(name) = self.config.blocks.block_name(state) else {
             return true;
         };
@@ -2701,7 +2735,6 @@ impl Session {
         if !block.hardness.requires_tool {
             return true;
         }
-        let held = self.inventory.held_item();
         let tool = (!held.is_empty())
             .then(|| u16::try_from(held.item_id).ok())
             .flatten()
@@ -2858,7 +2891,8 @@ impl Session {
     }
 
     /// Picks up as much of `stack` as fits and reports the changed slots.
-    /// Returns how many items were taken.
+    /// Returns how many items were taken: in Creative all of them, and what has no room is gone
+    /// (`1.21.11-own-pick-up/77_pick_up_full_creative`).
     pub fn collect(&mut self, stack: &Slot, out: &mut Output) -> Result<i32, SessionError> {
         if !self.can_collect() {
             return Ok(0);
@@ -2867,6 +2901,9 @@ impl Session {
             .inventory
             .insert_stack(stack.clone(), &self.config.items);
         self.send_slot_updates(&changed, out)?;
+        if self.mode == PlayerMode::Creative {
+            return Ok(stack.count);
+        }
         Ok(stack.count - rest.count.max(0))
     }
 
@@ -2896,6 +2933,28 @@ impl Session {
                 sequence: action.sequence,
             });
         }
+        let told = out.own.len();
+        self.click_block(action, world, out)?;
+        // A window comes before the cells, a changed slot after them.
+        let (slots, windows): (Vec<_>, Vec<_>) = out
+            .own
+            .drain(told..)
+            .partition(|payload| packet_id(payload).is_ok_and(|id| id == ContainerSetSlot::ID));
+        out.own.extend(windows);
+        self.tell_clicked(action, world, out)?;
+        out.own.extend(slots);
+        out.send(&AcknowledgeBlockChange {
+            sequence: action.sequence,
+        })
+    }
+
+    /// What the click does, without the cells and the answer that follow every click.
+    fn click_block(
+        &mut self,
+        action: &UseItemOn,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
         let clicked = world.block(action.location.x, action.location.y, action.location.z);
         // With sneak, the click is one of the item in the hand, if there is one.
         let of_the_item = self.sneaking && self.held_ids() != [0, 0];
@@ -2908,26 +2967,15 @@ impl Session {
             && self.within_reach(action.location)
         {
             self.use_storage(action.location, state, world, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         if let Some(state) = clicked
             && !of_the_item
             && self.within_reach(action.location)
-            && self.use_block(action.location, state, world, out)?
+            && (self.use_block(action.location, state, world, out)?
+                || self.carve(action, state, world, out)?)
         {
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
-        }
-        if clicked.is_some_and(|state| self.is_crafting_table(state))
-            && self.within_reach(action.location)
-        {
-            self.open_crafting_table(action.location, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let sign = clicked.filter(|&state| {
             let name = self.config.blocks.short_name(state);
@@ -2939,31 +2987,30 @@ impl Session {
             && self.within_reach(action.location)
         {
             self.use_sign(action.location, state, world, out)?;
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         if let Some(state) = clicked
             && action.hand == MAIN_HAND
             && !of_the_item
             && self.use_command_block(action.location, state, world, out)?
         {
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let bed = clicked
             .and_then(|state| self.config.blocks.short_name(state))
             .is_some_and(|name| name.ends_with("_bed"));
         if bed && self.within_reach(action.location) {
             out.bed = Some(action.location);
-            return out.send(&AcknowledgeBlockChange {
-                sequence: action.sequence,
-            });
+            return Ok(());
         }
         let Some(face) = Direction::from_id(action.direction) else {
             return Ok(());
         };
+        if let Some(state) = clicked
+            && self.use_tool(action, state, world, out)?
+        {
+            return Ok(());
+        }
         let state = self
             .held_state(action.hand)
             .filter(|_| self.mode != PlayerMode::Adventure);
@@ -3031,12 +3078,8 @@ impl Session {
                 }
             }
             self.consume_held(out)?;
-        } else {
-            self.resend_block(target, world, out)?;
         }
-        out.send(&AcknowledgeBlockChange {
-            sequence: action.sequence,
-        })
+        Ok(())
     }
 
     /// Vanilla refuses a solid block whose cell overlaps the player's
@@ -3084,6 +3127,7 @@ impl Session {
 mod tests {
     use super::*;
     use mako_protocol::v774::chunk::ChunkData;
+    use mako_protocol::v774::entities::clientbound::UpdateAttributes;
     use mako_world_v774::World;
     use mako_world_v774::inventory::{CLICK_LEFT, CLICK_RIGHT};
 
@@ -3159,7 +3203,7 @@ mod tests {
                 command: "difficulty hard".into(),
             },
         );
-        // The server runs it and answers (`tests/v774_commands.rs`).
+        // The server runs it and answers (`tests/v774_commands`).
         assert_eq!(out.command.as_deref(), Some("difficulty hard"));
         // The Options page's Difficulty button sends the new level.
         let out = feed(
@@ -3644,13 +3688,11 @@ mod tests {
         join(&mut session, &mut world);
         let out = dig(&mut session, &mut world, pos(1, -61, 0), 7);
         assert_eq!(world.block(1, -61, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3);
+        assert_eq!(out.broadcast.len(), 2);
         let update = play_cb::BlockUpdate::decode(&out.broadcast[0]).unwrap();
         assert_eq!(update.location, pos(1, -61, 0));
         assert_eq!(update.block_state, 0);
-        let light = play_cb::UpdateLight::decode(&out.broadcast[1]).unwrap();
-        assert_eq!((light.chunk_x, light.chunk_z), (0, 0));
-        let effect = hud_cb::LevelEvent::decode(&out.broadcast[2]).unwrap();
+        let effect = hud_cb::LevelEvent::decode(&out.broadcast[1]).unwrap();
         assert_eq!(effect.event, LEVEL_EVENT_BLOCK_BREAK);
         assert_eq!(effect.location, pos(1, -61, 0));
         assert_eq!(effect.data, FlatBlocks::default().grass as i32);
@@ -3702,7 +3744,7 @@ mod tests {
         assert_eq!(update.location, pos(2, -60, 0));
         assert_eq!(update.block_state, 1);
         assert_eq!(
-            AcknowledgeBlockChange::decode(&out.own[0])
+            AcknowledgeBlockChange::decode(out.own.last().unwrap())
                 .unwrap()
                 .sequence,
             9
@@ -3710,11 +3752,7 @@ mod tests {
 
         let out = place(&mut session, &mut world, pos(2, -60, 0), 5, 10);
         assert_eq!(world.block(3, -60, 0), Some(1));
-        assert_eq!(out.broadcast.len(), 2);
-        assert_eq!(
-            packet_id(&out.broadcast[1]).unwrap(),
-            play_cb::UpdateLight::ID
-        );
+        assert_eq!(out.broadcast.len(), 1, "only the block");
     }
 
     #[test]
@@ -3746,9 +3784,14 @@ mod tests {
         let out = place(&mut session, &mut world, pos(2, -61, 0), 0, 11);
         assert!(out.broadcast.is_empty());
         assert_eq!(world.block(2, -62, 0), Some(FlatBlocks::default().dirt));
+        // The clicked cell and the one beside it, as the real server answers every click.
         assert_eq!(
             ids(&out),
-            [play_cb::BlockUpdate::ID, AcknowledgeBlockChange::ID]
+            [
+                play_cb::BlockUpdate::ID,
+                play_cb::BlockUpdate::ID,
+                AcknowledgeBlockChange::ID
+            ]
         );
     }
 
@@ -4869,7 +4912,7 @@ mod tests {
             4,
         );
         assert_eq!(world.block(1, -61, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3, "block, light and break effect");
+        assert_eq!(out.broadcast.len(), 2, "block and break effect");
         assert!(slot_updates(&out).is_empty());
         assert_eq!(out.drops.len(), 1, "the grass drops a dirt item");
     }
@@ -4915,7 +4958,7 @@ mod tests {
         world.set_block(1, -60, 0, 86);
         let out = dig(&mut session, &mut world, pos(1, -60, 0), 1);
         assert_eq!(world.block(1, -60, 0), Some(AIR));
-        assert_eq!(out.broadcast.len(), 3);
+        assert_eq!(out.broadcast.len(), 2);
 
         world.set_block(1, -61, 0, 85);
         mine(&mut session, &mut world, pos(1, -61, 0), 2);
@@ -5144,17 +5187,20 @@ mod tests {
                 ..click.clone()
             },
         );
-        assert!(
-            slot_updates(&out).is_empty(),
-            "a stale state id is not applied"
+        assert!(slot_updates(&out).is_empty());
+        let content = inventory_content(&out);
+        assert_eq!(content.state_id, 2);
+        assert_eq!(
+            (content.items[36].count, content.carried_item.count),
+            (33, 31),
+            "a click with an old state id is played and answered with everything"
         );
-        inventory_content(&out);
 
         let out = feed(
             &mut session,
             &mut world,
             &ContainerClick {
-                state_id: 1,
+                state_id: 2,
                 button: CLICK_LEFT,
                 ..click.clone()
             },
@@ -5168,7 +5214,7 @@ mod tests {
             &mut session,
             &mut world,
             &ContainerClick {
-                state_id: 2,
+                state_id: 3,
                 slot: 40,
                 ..click.clone()
             },
@@ -5179,7 +5225,7 @@ mod tests {
             &mut session,
             &mut world,
             &ContainerClick {
-                state_id: 2,
+                state_id: 3,
                 slot: 4,
                 ..click.clone()
             },
@@ -5193,7 +5239,7 @@ mod tests {
             &mut session,
             &mut world,
             &ContainerClick {
-                state_id: 2,
+                state_id: 3,
                 container_id: 3,
                 ..click.clone()
             },
@@ -5204,7 +5250,7 @@ mod tests {
             &mut session,
             &mut world,
             &ContainerClick {
-                state_id: 2,
+                state_id: 3,
                 mode: 9,
                 ..click.clone()
             },
@@ -5791,7 +5837,7 @@ mod tests {
     }
 
     #[test]
-    fn menu_clicks_for_another_container_or_state_are_not_applied() {
+    fn a_menu_click_is_applied_with_an_old_state_but_not_for_another_container() {
         let (mut session, mut world) = crafting_session();
         let log = item(&session, "minecraft:oak_log");
         session.inventory.player_slots[36] = stack(log, 4);
@@ -5825,8 +5871,11 @@ mod tests {
             },
         );
         assert!(slot_updates(&out).is_empty());
-        assert_eq!(inventory_content(&out).container_id, id);
-        assert!(session.inventory().cursor.is_empty());
+        let content = inventory_content(&out);
+        assert_eq!((content.container_id, content.state_id), (id, state_id + 1));
+        assert!(content.items[37].is_empty());
+        assert_eq!(content.carried_item, stack(log, 4));
+        assert_eq!(session.inventory().cursor, stack(log, 4));
     }
 
     #[test]
@@ -5922,11 +5971,10 @@ mod tests {
             cursor: None,
         };
         let out = feed(&mut first, &mut world, &stale);
-        assert_eq!(
-            inventory_content(&out).items[4],
-            stack(planks, 20),
-            "stale clicks only resync"
-        );
+        let content = inventory_content(&out);
+        assert!(content.items[4].is_empty(), "stale clicks are played too");
+        assert_eq!(content.carried_item, stack(planks, 20));
+        chest_click(&mut first, &mut world, 4, MODE_PICKUP);
 
         feed(
             &mut first,

@@ -222,16 +222,16 @@ impl Session {
         Ok(())
     }
 
-    /// The chest whose window is open is not there any more.
+    /// The block at `key`, whose window may be open, is not there any more.
     pub fn chest_gone(&mut self, key: BlockKey, out: &mut Output) -> Result<(), SessionError> {
-        let Some((id, _)) = self
-            .chest
-            .filter(|(_, open)| open.keys().any(|open| open == key))
-        else {
-            return Ok(());
+        let open = match self.chest {
+            Some((_, storage)) => storage.keys().any(|open| open == key),
+            None => self.crafting.table() == Some(key),
         };
-        self.close_chest(out);
-        out.send(&ent_cb::CloseContainer { container_id: id })?;
+        if !open {
+            return Ok(());
+        }
+        self.shut_window(out)?;
         self.send_inventory(out)
     }
 
