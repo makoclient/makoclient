@@ -3,6 +3,8 @@
 //! and every tick its packets, motion, pose, hands and attack charge must be the real ones.
 //! Recorded with `tools/oracle-1211` (`play_packets`, `remote_motion`).
 
+mod game_blocks;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -135,7 +137,18 @@ const SETS: &[&str] = &[
     "1.21.11-flying-targets",
     "1.21.11-mixed-moves",
     "1.21.11-reach-limit",
+    BELL_SET,
+    BELL_ITEMS_SET,
+    SPRINT_WALL_SET,
 ];
+/// A sprint the server ends late, against a wall, with the sprint key held.
+const SPRINT_WALL_SET: &str = "1.21.11-sprint-wall";
+/// Clicks on the front and the top of every hanging of a bell, with a bow in hand.
+const BELL_SET: &str = "1.21.11-bell";
+/// Other items on a bell, above its body and sneaking, and on the back of a bookshelf.
+const BELL_ITEMS_SET: &str = "1.21.11-bell-items";
+/// Sets whose scenes hold blocks that `block_list` does not know.
+const FULL_BLOCK_SETS: [&str; 3] = [SPRINT_WALL_SET, BELL_SET, BELL_ITEMS_SET];
 /// Pistons beside the player, with every block of the scene and every block under way.
 const PISTON_SETS: [&str; 4] = [
     "1.21.11-pistons",
@@ -234,6 +247,8 @@ fn items() -> Vec<(i32, &'static str, Value)> {
     let block = |name: &str| json!({"translation": format!("block.minecraft.{name}")});
     let armour = |slot: &str, life: i32| json!({"minecraft:equippable": {"slot": slot}, "minecraft:max_damage": life});
     let kept_on = json!({"minecraft:equippable": {"slot": "head", "swappable": false}});
+    // No scene eats one of these up, so only that they are food counts.
+    let snack = || json!({"minecraft:consumable": {}, "minecraft:food": {"nutrition": 1}});
     let for_mobs = |slot: &str, tag: &str| {
         json!({"minecraft:equippable": {
             "slot": slot, "allowed_entities": format!("#minecraft:{tag}")
@@ -262,6 +277,14 @@ fn items() -> Vec<(i32, &'static str, Value)> {
         (1128, "minecraft:ender_eye", json!({})),
         (1231, "minecraft:map", json!({})),
         (1, "minecraft:stone", block("stone")),
+        (985, "minecraft:painting", json!({})),
+        (1132, "minecraft:pig_spawn_egg", json!({})),
+        (1224, "minecraft:item_frame", json!({})),
+        (1227, "minecraft:carrot", snack()),
+        (1228, "minecraft:potato", snack()),
+        (1254, "minecraft:armor_stand", json!({})),
+        (1373, "minecraft:sweet_berries", snack()),
+        (1374, "minecraft:glow_berries", snack()),
         (1398, "minecraft:candle", block("candle")),
         (1378, "minecraft:honeycomb", json!({})),
         (232, "minecraft:poppy", block("poppy")),
@@ -588,7 +611,12 @@ fn cell(name: &str) -> Result<[i32; 3]> {
 
 impl Game {
     fn new(scenario: &Value, ticks: &[Value]) -> Result<Self> {
-        let blocks = block_list()?;
+        let full = FULL_BLOCK_SETS.iter().any(|set| scenario["set"] == *set);
+        let blocks = if full {
+            game_blocks::game()?.registry
+        } else {
+            block_list()?
+        };
         let wears = scenario["set"] == WEAR_SET;
         let every_item = if wears { item_list()? } else { Vec::new() };
         let mut listing = items();

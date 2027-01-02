@@ -7,6 +7,7 @@ use mako_world::{Entities, Entity, EntityKind, OBJECT_ARMOR_STAND, OBJECT_ITEM, 
 
 use crate::debug_screen::hitbox_size;
 use crate::sim::TICK_SECONDS;
+use crate::survival::Ground;
 
 const MAX_CATCH_UP_TICKS: u32 = 10;
 const MAX_IMPACTS: usize = 256;
@@ -186,6 +187,7 @@ fn is_dropped_item(entity: &Entity) -> bool {
 struct TrackedDrop {
     item: DroppedItem,
     seen: Seen,
+    waits: bool,
 }
 
 impl TrackedDrop {
@@ -203,6 +205,7 @@ impl TrackedDrop {
         Self {
             item,
             seen: Seen::of(entity),
+            waits: false,
         }
     }
 
@@ -294,6 +297,12 @@ impl Projectiles {
         self.drops.get(&id).map(|tracked| tracked.item.position())
     }
 
+    /// Where the dropped item `id` is and how it moves.
+    pub fn dropped_flight(&self, id: i32) -> Option<([f64; 3], [f64; 3])> {
+        let item = self.drops.get(&id)?.item;
+        Some((item.position(), item.motion()))
+    }
+
     /// Where a rider's vehicle is when the client moves it itself.
     pub fn ridden_position(&self, id: i32) -> Option<[f64; 3]> {
         self.dropped_position(id).or_else(|| self.position(id))
@@ -325,12 +334,14 @@ impl Projectiles {
             .is_some_and(|tracked| tracked.projectile.is_removed())
     }
 
+    /// `ground` says which dropped items and orbs of an own world wait. On servers it is `None`, and all of them fly.
     pub fn advance(
         &mut self,
         dt: f32,
         world: &World,
         own: Option<[f64; 3]>,
         own_box: Option<HitBox>,
+        ground: Option<Ground>,
     ) {
         self.accumulator += f64::from(dt.max(0.0));
         let mut ticks = 0;
@@ -364,6 +375,11 @@ impl Projectiles {
                 list_players(&world.entities, own, &mut self.players);
             }
             for tracked in self.drops.values_mut() {
+                tracked.waits =
+                    ground.is_some_and(|ground| !ground.ticks(world, tracked.item.position()));
+                if tracked.waits {
+                    continue;
+                }
                 let pull = tracked
                     .item
                     .is_orb()
@@ -378,7 +394,11 @@ impl Projectiles {
         let t = (self.accumulator / TICK_SECONDS).clamp(0.0, 1.0) as f32;
         if let Some(tracked) = self.drops.get(&id) {
             return Some(ProjectileSample {
-                position: tracked.item.sample(t),
+                position: if tracked.waits {
+                    tracked.item.position()
+                } else {
+                    tracked.item.sample(t)
+                },
                 yaw: 0.0,
                 pitch: 0.0,
                 shake: 0.0,
@@ -454,7 +474,7 @@ mod tests {
         projectiles.sync(&entities);
         entities.set_velocity(1, [8000, 0, 0]);
         projectiles.sync(&entities);
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         assert_eq!(projectiles.get(1).unwrap().position()[0], 1.5);
         assert!((projectiles.sample(1).unwrap().position[0] - 0.5).abs() < 1e-3);
         entities.move_relative(1, [0, 0, 0], false);
@@ -482,7 +502,7 @@ mod tests {
         entities.spawn(1, object(OBJECT_FIREWORK, 0, [0.5, 80.0, 0.5], [0; 3]));
         let mut projectiles = Projectiles::default();
         projectiles.sync(&entities);
-        projectiles.advance(TICK_SECONDS as f32 * 2.5, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32 * 2.5, &world, None, None, None);
         let trail: Vec<_> = projectiles.drain_trails().collect();
         assert_eq!(trail.len(), 2);
         assert!((trail[0].0[1] - 80.09).abs() < 1e-9);
@@ -512,8 +532,8 @@ mod tests {
         single.set_velocity(1, [0, 2400, 12_000]);
         apart.sync(&single);
         for _ in 0..4 {
-            together.advance(TICK_SECONDS as f32, &world, None, None);
-            apart.advance(TICK_SECONDS as f32, &world, None, None);
+            together.advance(TICK_SECONDS as f32, &world, None, None, None);
+            apart.advance(TICK_SECONDS as f32, &world, None, None, None);
         }
         let flown = together.get(1).unwrap().position();
         assert_eq!(flown, apart.get(1).unwrap().position());
@@ -530,7 +550,7 @@ mod tests {
         );
         let mut projectiles = Projectiles::default();
         projectiles.sync(&entities);
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         assert_eq!(projectiles.get(1).unwrap().position()[2], 0.5);
     }
 
@@ -542,7 +562,7 @@ mod tests {
         let mut projectiles = Projectiles::default();
         projectiles.sync(&entities);
         for _ in 0..20 {
-            projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+            projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         }
         let flown = projectiles.get(1).unwrap().position()[0] - 0.5;
         assert!(flown > 10.0, "{flown}");
@@ -566,10 +586,10 @@ mod tests {
         projectiles.sync(&entities);
         entities.set_velocity(1, [8000, 0, 0]);
         projectiles.sync(&entities);
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         assert!(projectiles.drain_impacts().next().is_none());
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         let impacts: Vec<_> = projectiles.drain_impacts().collect();
         assert_eq!(impacts.first().map(|(kind, _)| *kind), Some(OBJECT_EGG));
         assert!(projectiles.get(1).unwrap().position()[0] > 3.0);
@@ -585,7 +605,7 @@ mod tests {
         let start = projectiles.sample(1).unwrap().position;
         let mut peak = start[1];
         for _ in 0..10 {
-            projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+            projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
             peak = peak.max(projectiles.sample(1).unwrap().position[1]);
         }
         let later = projectiles.sample(1).unwrap().position;
@@ -608,9 +628,50 @@ mod tests {
         projectiles.sync(&entities);
         let start = projectiles.sample(1).unwrap().position;
         for _ in 0..5 {
-            projectiles.advance(TICK_SECONDS as f32, &world, Some([4.5, 80.8, 0.5]), None);
+            projectiles.advance(
+                TICK_SECONDS as f32,
+                &world,
+                Some([4.5, 80.8, 0.5]),
+                None,
+                None,
+            );
         }
         assert!(projectiles.sample(1).unwrap().position[0] > start[0] + 0.1);
+    }
+
+    #[test]
+    fn only_items_and_orbs_wait_and_without_a_question_nothing_does() {
+        let world = World::default();
+        let mut entities = Entities::default();
+        let flying = [OBJECT_ARROW, OBJECT_POTION, OBJECT_SNOWBALL];
+        for (id, kind) in (1..).zip(flying) {
+            entities.spawn(id, object(kind, 1, [0.5, 80.0, 0.5], [2000, 1600, -800]));
+        }
+        let item = object(OBJECT_ITEM, 1, [0.5, 80.0, 0.5], [2000, 1600, -800]);
+        let mut alone = TrackedDrop::new(&item).item;
+        entities.spawn(8, item);
+        let orb = EntityKind::XpOrb { count: 3 };
+        let orb = Entity::new(orb, entities.get(8).unwrap().pos, 0, 0);
+        entities.spawn(9, orb);
+        let mut server = Projectiles::default();
+        let mut waiting = Projectiles::default();
+        server.sync(&entities);
+        waiting.sync(&entities);
+        let start = [8, 9].map(|id| waiting.dropped_flight(id));
+        for _ in 0..40 {
+            let dt = TICK_SECONDS as f32;
+            server.advance(dt, &world, None, None, None);
+            waiting.advance(dt, &world, None, None, Some(Ground::default()));
+            alone.tick(&world, &mut Vec::new());
+            for id in (1..).zip(flying).map(|(id, _)| id) {
+                assert_eq!(waiting.get(id), server.get(id));
+                assert_eq!(waiting.sample(id), server.sample(id));
+            }
+            assert_eq!(server.drops[&8].item, alone);
+            assert_eq!([8, 9].map(|id| waiting.dropped_flight(id)), start);
+        }
+        assert_ne!(server.position(1), Some([0.5, 80.0, 0.5]));
+        assert_ne!([8, 9].map(|id| server.dropped_flight(id)), start);
     }
 
     #[test]
@@ -622,7 +683,7 @@ mod tests {
         projectiles.sync(&entities);
         entities.set_velocity(1, [8000, 0, 0]);
         projectiles.sync(&entities);
-        projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+        projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         assert_eq!(projectiles.drops[&1].item.position()[0], 1.5);
         entities.teleport(
             1,
@@ -677,7 +738,7 @@ mod tests {
         projectiles.sync(&world.entities);
         assert!(!projectiles.hidden(1));
         for _ in 0..6 {
-            projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+            projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
         }
         assert!(projectiles.hidden(1));
     }
@@ -709,7 +770,7 @@ mod tests {
         let mut closest = f64::MAX;
         for _ in 0..100 {
             let own = own_hit_box(None, [player.x, player.y, player.z], false);
-            projectiles.advance(TICK_SECONDS as f32, &world, None, Some(own));
+            projectiles.advance(TICK_SECONDS as f32, &world, None, Some(own), None);
             mobs.tick(&mut world, &mut player, &mut survival, &mut changed);
             projectiles.sync(&world.entities);
             followed = followed.or_else(|| {

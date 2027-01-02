@@ -1,0 +1,33 @@
+{
+ "name": "buttons",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [0, 4, 2], "to": [0, 4, 2], "state": "minecraft:stone_button[face=floor,facing=north]"},
+  {"from": [1, 4, 2], "to": [1, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [-2, 4, 2], "to": [-2, 4, 2], "state": "minecraft:oak_button[face=floor,facing=north]"},
+  {"from": [-3, 4, 2], "to": [-3, 4, 2], "state": "minecraft:redstone_wire"}
+ ],
+ "block_log": {
+  "box": [-4, 3, 1, 2, 5, 3],
+  "ticks": 100,
+  "updates": true
+ },
+ "steps": [
+  {"ticks": 10, "keys": "", "yaw": 0.0, "pitch": 38.0},
+  {"ticks": 1, "keys": "V"},
+  {"ticks": 9, "keys": ""},
+  {"ticks": 5, "keys": "", "yaw": 45.0, "pitch": 28.9},
+  {"ticks": 1, "keys": "V"},
+  {"ticks": 79, "keys": ""}
+ ]
+}

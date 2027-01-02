@@ -240,6 +240,73 @@ recorded as `recv_*`. The event `{"tick": N, "server_swing": {"tag": "x", "hand"
 makes tagged mobs swing on the server. Scenarios: `crates/mako-difftest/scenarios/1.21.11-entity-state`
 (traces) and `1.21.11-entity-state-shots` (frames).
 
+## Block log
+
+`block_log` writes down what happens to the blocks of a box on the integrated server, in the order it happens,
+to `<scenario>.block-log.json`. Without the field nothing of it runs. Scenes:
+`crates/mako-difftest/scenarios/1.21.11-block-changes`; reader: `crates/mako-difftest/tests/block_log`.
+
+```json
+"block_log": {
+  "box": [-3, 3, 3, 5, 7, 6],
+  "ticks": 40,
+  "updates": true,
+  "random_tick_speed": 0,
+  "at": [
+    {"tick": 5, "commands": ["setblock -1 4 4 minecraft:air"]},
+    {"tick": 6, "random_tick": {"pos": [1, 4, 4], "times": 60, "seed": 2}}
+  ]
+}
+```
+
+- `ticks`: the log begins with the first step and lasts this many ticks of the server. The client and the server
+  tick on their own, so give the steps a few ticks more.
+- `updates`: also the neighbour and shape updates that changed nothing. Without it a long scene of water stays small.
+- `random_tick_speed`: the game rule while the log runs, 0 when it is missing, so nothing grows by chance. While the
+  scene is set up it is always 0. With a number the random ticks are in the log, but fall on other blocks in every run.
+- `at`: what happens right after a tick of the server (1 to `ticks` - 1), for a timing that is the same in every
+  run. `commands` run as the console; a mistyped one looks in the log like one that did nothing. `random_tick` gives the block at `pos` that many random ticks, with a random
+  source of its own that starts from `seed`, so they end the same in every run.
+  `events` and the player's own clicks work too, but a tick earlier or later from run to run.
+- `settle`: give the scene enough time before the log. What still waits when it begins is not in it, so its `run`
+  comes without an `ask`.
+
+The file has the fields above, `clock` (the world's age when the log began), `start` and `end` (every state in the
+box but air, with its cells as `x y z` or `x0..x1 y z`) and `log`, a list of lines. To read one:
+
+```sh
+python3 -c "import json,sys; print(*json.load(open(sys.argv[1]))['log'],sep='\n')" torch_support.block-log.json
+```
+
+`@5` says that the following lines belong to tick 5. Every other line begins with its depth: a line of depth 2
+happened inside the last line of depth 1 before it, which is how the log shows causes. Lines outside `tick` came
+after that tick, from a command or the player; `@0` is what came before the first tick. A line about a cell outside
+the box is there only as the cause of something inside. So with every line, something asked for at `@5` with a delay of 2
+runs at `@7`. Names have no `minecraft:`.
+
+| Line | Meaning |
+| --- | --- |
+| `tick`, `block_entities`, `entity pig`, `command ...` | the part of the tick, only when something in the box follows |
+| `set x y z old new flags` | a block changes; `flags` is the third argument of `Level.setBlock`; `refused` at the end: the server did not do it |
+| `same x y z state flags` | a block is set to what it is, and something follows |
+| `chunk x y z old new number` | a change that did not go through `Level.setBlock`; the number is the third argument of `LevelChunk.setBlockState` |
+| `ask x y z block delay priority`, `ask_fluid ...` | a scheduled tick is asked for; `waits` at the end: one was already waiting for this block, and that one stays |
+| `run x y z block`, `run_fluid ...` | a scheduled tick runs |
+| `random x y z block`, `random_fluid ...` | a random tick runs |
+| `ask_event x y z block a b` | a block event is asked for (pistons, note blocks) |
+| `event x y z block a b` | a block event runs; `refused` at the end: the game answered no |
+| `update x y z from` | the block there is told of a change; `from` is the block named in the call, not always one right beside it (dust) |
+| `shape x y z side [state]` | the block there looks at its neighbour on that side, and wants to become `state` |
+| `spawn x y z entity [item count]` | an entity comes into the world, for example a drop |
+| `level_event x y z type data` | a level event, for example 2001, a block that breaks |
+| `! ...` | the recorder missed something: the recording is not usable |
+
+After every tick the recorder compares the whole box with its log and writes `! missed` when they disagree, and
+at once when the server refuses a change that happened all the same. A change that goes past both `Level.setBlock`
+and the chunk and is undone in the same tick leaves no trace.
+The line of a change is written when the change is asked for, so what the change leads to comes after it.
+Not in the log: sounds, what block entities hold, and what a comparator reads.
+
 ## Block pick probe
 
 `"block_pick_probe": true` writes `block-pick-probe.json`: which face and point of a block the crosshair is on,
@@ -273,6 +340,10 @@ changes is written to `block-place-cases.json`.
   reset between scenarios.
 - `MinecraftAccessor` → `net.minecraft.client.Minecraft.rightClickDelay`,
   reset with the player's active item use between scenarios.
+- `BlockLog*Mixin` → for `block_log` only, each at the start and the return of a method: `ServerLevel.tick`,
+  `tickBlock`, `tickFluid`, `tickNonPassenger`, `blockEvent`, `doBlockEvent`, `addFreshEntity` and `levelEvent`,
+  `Level.setBlock` and `tickBlockEntities`, `LevelChunk.setBlockState`, `LevelTicks.schedule`,
+  `BlockStateBase.randomTick`, `handleNeighborChanged` and `updateShape`, `FluidState.randomTick`.
 
 ## Likely first-build fixes
 

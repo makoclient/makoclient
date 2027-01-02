@@ -1,0 +1,31 @@
+{
+ "name": "sand_support",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [0, 6, 4], "to": [0, 6, 4], "state": "minecraft:stone"},
+  {"from": [0, 7, 4], "to": [0, 7, 4], "state": "minecraft:sand"},
+  {"from": [0, 8, 4], "to": [0, 8, 4], "state": "minecraft:sand"}
+ ],
+ "block_log": {
+  "box": [-2, 3, 3, 2, 9, 6],
+  "ticks": 60,
+  "updates": true,
+  "at": [
+   {"tick": 5, "commands": ["setblock 0 6 4 minecraft:air"]}
+  ]
+ },
+ "cleanup": ["kill @e[type=!minecraft:player]"],
+ "steps": [
+  {"ticks": 65, "keys": ""}
+ ]
+}

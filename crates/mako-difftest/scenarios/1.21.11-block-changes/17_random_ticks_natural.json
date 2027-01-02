@@ -1,0 +1,26 @@
+{
+ "name": "random_ticks_natural",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-3, 3, 3], "to": [3, 3, 9], "state": "minecraft:dirt"},
+  {"from": [0, 3, 6], "to": [0, 3, 6], "state": "minecraft:grass_block"}
+ ],
+ "block_log": {
+  "box": [-3, 3, 3, 3, 5, 9],
+  "ticks": 40,
+  "random_tick_speed": 3000
+ },
+ "steps": [
+  {"ticks": 45, "keys": ""}
+ ]
+}

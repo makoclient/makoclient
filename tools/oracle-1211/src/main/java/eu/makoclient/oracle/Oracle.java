@@ -486,6 +486,7 @@ public final class Oracle {
 					Capture.recordSounds(true);
 					ModelRecorder.start(scenario.recordModel);
 					DrawRecorder.start(scenario.recordDraws, scenario.recordDrawFrames);
+					BlockLog.start(mc.getSingleplayerServer(), serverPlayer(mc).level(), scenario.blockLog);
 					phase = Phase.RUN;
 				}
 				break;
@@ -945,6 +946,9 @@ public final class Oracle {
 			leave(mc);
 			return;
 		}
+		if (scenario.blockLog != null) {
+			writeExtra(scenario.name + ".block-log.json", BlockLog.take());
+		}
 		if (look != null) {
 			look.stop(mc);
 			look = null;
@@ -984,6 +988,9 @@ public final class Oracle {
 		}
 		if (scenario.blockReport.length > 0) {
 			writeExtra("blocks.json", blockReport(scenario.blockReport));
+		}
+		if (scenario.collisionProbe) {
+			writeExtra("collision-probe.json", CollisionProbe.run());
 		}
 		if (scenario.pistonProbe) {
 			writeExtra("piston-probe.json", PistonProbe.run(mc));
@@ -1340,7 +1347,7 @@ public final class Oracle {
 		state.put("clock", mc.level.getGameTime());
 	}
 
-	private static String stateId(BlockState state) {
+	static String stateId(BlockState state) {
 		StringBuilder out = new StringBuilder(blockId(state.getBlock()));
 		List<String> props = new ArrayList<>();
 		for (Map.Entry<Property<?>, Comparable<?>> entry : state.getValues().entrySet()) {
@@ -1554,6 +1561,7 @@ public final class Oracle {
 		}
 		server.execute(() -> {
 			ServerLevel world = server.getLevel(wanted);
+			BlockLog.prepare(server, target.blockLog);
 			if (clear != null) {
 				ServerLevel before = server.getLevel(dimensionOf(clear));
 				for (Scenario.Box box : clear.blocks) {

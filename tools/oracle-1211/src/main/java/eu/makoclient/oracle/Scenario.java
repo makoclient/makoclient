@@ -263,9 +263,15 @@ final class Scenario {
 	 */
 	@SerializedName("piston_box")
 	int[] pistonBox;
+	/** Logs every change of the server's blocks in a box, in order, to `<name>.block-log.json` (BlockLog). */
+	@SerializedName("block_log")
+	BlockLog.Spec blockLog;
 	/** Asks the client what a piston does with every state of every block (PistonProbe). */
 	@SerializedName("piston_probe")
 	boolean pistonProbe;
+	/** Asks the client for the collision boxes of every block state (CollisionProbe). */
+	@SerializedName("collision_probe")
+	boolean collisionProbe;
 	/** Writes every state of these blocks with its number to `blocks.json`. */
 	@SerializedName("block_report")
 	String[] blockReport = new String[0];
@@ -827,6 +833,9 @@ final class Scenario {
 		}
 		if (rejoin && !displayInput) {
 			throw new IllegalStateException(file + ": rejoin needs display_input");
+		}
+		if (blockLog != null) {
+			blockLog.validate(file);
 		}
 		for (Box box : blocks) {
 			if (box.from == null || box.to == null || box.from.length != 3 || box.to.length != 3) {

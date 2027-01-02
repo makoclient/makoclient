@@ -23,9 +23,12 @@ const PLAYER_FILE: &str = "player.json";
 const TILES_FILE: &str = "tiles.json";
 pub(crate) const LOCK_FILE: &str = "session.lock";
 const MAX_META_BYTES: u64 = 64 * 1024;
-const MAX_PLAYER_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_TILES_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_CHUNK_COUNT: usize = 70_000;
+const MAX_PLAYER_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_TILES_BYTES: u64 = 128 * 1024 * 1024;
+const CHUNK_HEAD_BYTES: usize = 9;
+const SECTION_BYTES: usize = 1 + 2 * SECTION_BLOCKS;
+/// So many chunks may be stored without a section. Every other one pays with its own data.
+const MAX_EMPTY_CHUNKS: u64 = 70_000;
 const MAX_WORLDS: usize = 256;
 const MAX_COORD: f64 = 3.0e7;
 const MAX_FOLDER_CHARS: usize = 32;
@@ -575,13 +578,19 @@ impl ChunkStore {
         self.chunks.is_empty()
     }
 
+    fn unpacked_size(&self) -> u64 {
+        let sections: u64 = self.chunks.values().map(|c| c.sections.len() as u64).sum();
+        4 + self.chunks.len() as u64 * CHUNK_HEAD_BYTES as u64 + sections * SECTION_BYTES as u64
+    }
+
+    /// The size in the file has 32 bits. Above that it would be wrong and the world lost.
+    fn fits_the_file(&self) -> bool {
+        let size = self.unpacked_size();
+        u32::try_from(size).is_ok() && self.chunks.len() as u64 <= most_chunks(size)
+    }
+
     pub fn encode(&self) -> Vec<u8> {
-        let size: usize = self
-            .chunks
-            .values()
-            .map(|chunk| 9 + chunk.sections.len() * (1 + 2 * SECTION_BLOCKS))
-            .sum();
-        let mut raw = Vec::with_capacity(4 + size);
+        let mut raw = Vec::with_capacity(self.unpacked_size() as usize);
         raw.extend_from_slice(&(self.chunks.len() as u32).to_le_bytes());
         let mut states = [BlockState::AIR; SECTION_BLOCKS];
         for ((cx, cz), chunk) in &self.chunks {
@@ -629,8 +638,7 @@ impl ChunkStore {
         let packed = &bytes[6..];
         let claimed = u32::from_le_bytes([packed[0], packed[1], packed[2], packed[3]]) as u64;
         let limit = (packed.len() as u64).saturating_mul(255).saturating_add(64);
-        let most = 4 + MAX_CHUNK_COUNT as u64 * (9 + 16 * (1 + 2 * SECTION_BLOCKS as u64));
-        if claimed > limit || claimed > most {
+        if claimed > limit {
             return Err(SaveError::damaged(WHAT, "the size is not possible"));
         }
         let raw = lz4_flex::block::decompress_size_prepended(packed)
@@ -641,8 +649,8 @@ impl ChunkStore {
     fn parse(raw: &[u8]) -> Result<Self, SaveError> {
         const WHAT: &str = "chunk file";
         let mut cursor = Cursor { bytes: raw, at: 0 };
-        let count = cursor.u32()? as usize;
-        if count > MAX_CHUNK_COUNT {
+        let count = cursor.u32()?;
+        if u64::from(count) > most_chunks(raw.len() as u64) {
             return Err(SaveError::damaged(WHAT, "too many chunks"));
         }
         let mut store = Self::default();
@@ -680,6 +688,11 @@ impl ChunkStore {
         }
         Ok(store)
     }
+}
+
+/// How many chunks a file of this size, unpacked, may have.
+fn most_chunks(unpacked: u64) -> u64 {
+    MAX_EMPTY_CHUNKS + unpacked / (CHUNK_HEAD_BYTES + SECTION_BYTES) as u64
 }
 
 struct Cursor<'a> {
@@ -988,6 +1001,7 @@ pub fn read_meta(dir: &Path) -> Result<WorldMeta, SaveError> {
 }
 
 pub fn write_meta(dir: &Path, meta: &WorldMeta) -> Result<(), SaveError> {
+    meta.validate()?;
     let text = serde_json::to_vec_pretty(meta)
         .map_err(|_| SaveError::damaged("world file", "it cannot be written"))?;
     write_atomic(&dir.join(META_FILE), &text, "world file")
@@ -1011,9 +1025,29 @@ pub fn read_player(dir: &Path) -> Result<PlayerData, SaveError> {
 }
 
 pub fn write_player(dir: &Path, player: &PlayerData) -> Result<(), SaveError> {
-    let bytes = serde_json::to_vec(player)
-        .map_err(|_| SaveError::damaged("player file", "it cannot be written"))?;
-    write_atomic(&dir.join(PLAYER_FILE), &bytes, "player file")
+    PlayerBytes::new(player)?.write(dir)
+}
+
+/// A player file that can be read again, ready to be written.
+pub struct PlayerBytes(Vec<u8>);
+
+impl PlayerBytes {
+    pub fn new(player: &PlayerData) -> Result<Self, SaveError> {
+        json_bytes(player, MAX_PLAYER_BYTES, "player file").map(Self)
+    }
+
+    pub fn write(&self, dir: &Path) -> Result<(), SaveError> {
+        write_atomic(&dir.join(PLAYER_FILE), &self.0, "player file")
+    }
+}
+
+fn json_bytes(value: &impl Serialize, most: u64, what: &'static str) -> Result<Vec<u8>, SaveError> {
+    let bytes =
+        serde_json::to_vec(value).map_err(|_| SaveError::damaged(what, "it cannot be written"))?;
+    if bytes.len() as u64 > most {
+        return Err(SaveError::damaged(what, "it would be too large"));
+    }
+    Ok(bytes)
 }
 
 pub fn read_tiles(dir: &Path) -> Result<SavedTiles, SaveError> {
@@ -1034,18 +1068,34 @@ pub fn read_tiles(dir: &Path) -> Result<SavedTiles, SaveError> {
 }
 
 pub fn write_tiles(dir: &Path, tiles: &SavedTiles) -> Result<(), SaveError> {
-    let path = dir.join(TILES_FILE);
-    if *tiles == SavedTiles::default() {
-        return match fs::remove_file(&path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                Err(SaveError::io("tile file")(error))
-            }
-            _ => Ok(()),
-        };
+    TileBytes::new(tiles)?.write(dir)
+}
+
+/// A tile file that can be read again, ready to be written. `None` when there is nothing to keep.
+pub struct TileBytes(Option<Vec<u8>>);
+
+impl TileBytes {
+    pub fn new(tiles: &SavedTiles) -> Result<Self, SaveError> {
+        if *tiles == SavedTiles::default() {
+            return Ok(Self(None));
+        }
+        json_bytes(tiles, MAX_TILES_BYTES, "tile file").map(|bytes| Self(Some(bytes)))
     }
-    let bytes = serde_json::to_vec(tiles)
-        .map_err(|_| SaveError::damaged("tile file", "it cannot be written"))?;
-    write_atomic(&path, &bytes, "tile file")
+
+    pub fn write(&self, dir: &Path) -> Result<(), SaveError> {
+        let path = dir.join(TILES_FILE);
+        match &self.0 {
+            Some(bytes) => write_atomic(&path, bytes, "tile file"),
+            None => remove_if_there(&path, "tile file"),
+        }
+    }
+}
+
+fn remove_if_there(path: &Path, what: &'static str) -> Result<(), SaveError> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(SaveError::io(what)(error)),
+        _ => Ok(()),
+    }
 }
 
 pub fn read_chunks(dir: &Path) -> Result<ChunkStore, SaveError> {
@@ -1060,12 +1110,10 @@ pub fn read_chunks(dir: &Path) -> Result<ChunkStore, SaveError> {
 pub fn write_chunks(dir: &Path, store: &ChunkStore) -> Result<(), SaveError> {
     let path = dir.join(CHUNK_FILE);
     if store.is_empty() {
-        return match fs::remove_file(&path) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                Err(SaveError::io("chunk file")(error))
-            }
-            _ => Ok(()),
-        };
+        return remove_if_there(&path, "chunk file");
+    }
+    if !store.fits_the_file() {
+        return Err(SaveError::damaged("chunk file", "it would be too large"));
     }
     write_atomic(&path, &store.encode(), "chunk file")
 }
@@ -1808,5 +1856,167 @@ mod tests {
             normal.terrain(),
             Terrain::with_generator(3, GENERATOR_VERSION)
         );
+    }
+
+    fn flat_chunk(sections: u8) -> SavedChunk {
+        let stone = Section::pack(&[BlockState(16); SECTION_BLOCKS]);
+        SavedChunk {
+            sections: (0..sections).map(|y| (y, stone.clone())).collect(),
+        }
+    }
+
+    fn world_of(chunks: i32, sections: u8) -> ChunkStore {
+        let mut store = ChunkStore::default();
+        for at in 0..chunks {
+            store.insert(at % 300, at / 300, flat_chunk(sections));
+        }
+        store
+    }
+
+    fn chest_of_books(x: i32) -> SavedContainer {
+        let tag = "A".repeat(40_000);
+        let book = |slot| SavedSlot {
+            slot,
+            stack: SavedStack {
+                item: 387,
+                count: 1,
+                tag: Some(tag.clone()),
+                ..SavedStack::default()
+            },
+        };
+        SavedContainer {
+            position: [x, 64, 0],
+            slots: (0..27).map(book).collect(),
+        }
+    }
+
+    fn tiles_with(chests: i32) -> SavedTiles {
+        SavedTiles {
+            chests: (0..chests).map(chest_of_books).collect(),
+            ..SavedTiles::default()
+        }
+    }
+
+    fn player_with(chests: i32) -> PlayerData {
+        PlayerData {
+            inventory: (0..chests).flat_map(|x| chest_of_books(x).slots).collect(),
+            ..PlayerData::default()
+        }
+    }
+
+    /// Whatever was written must open again. What cannot be opened must be refused, and then the
+    /// file from before stays.
+    fn opens_or_keeps_the_old<T: PartialEq>(
+        old: &T,
+        new: &T,
+        write: impl Fn(&T) -> Result<(), SaveError>,
+        read: impl Fn() -> Result<T, SaveError>,
+    ) {
+        write(old).expect("a small file");
+        let expected = if write(new).is_ok() { new } else { old };
+        let found = read().unwrap_or_else(|error| panic!("the file is lost: {error}"));
+        assert!(found == *expected, "something else was read");
+    }
+
+    #[test]
+    fn a_world_with_more_than_seventy_thousand_changed_chunks_opens_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let store = world_of(70_001, 1);
+        write_chunks(dir.path(), &store).expect("write");
+        let loaded = read_chunks(dir.path())
+            .unwrap_or_else(|error| panic!("the world does not open: {error}"));
+        assert!(loaded == store, "other chunks were read");
+    }
+
+    #[test]
+    fn a_chunk_file_cannot_claim_more_chunks_than_it_has_data_for() {
+        let mut claims = u32::MAX.to_le_bytes().to_vec();
+        claims.extend_from_slice(&[0; 100]);
+        assert!(ChunkStore::parse(&claims).is_err());
+        let count = 1_000_000u32;
+        let mut empty = count.to_le_bytes().to_vec();
+        for cx in 0..count {
+            empty.extend_from_slice(&cx.to_le_bytes());
+            empty.extend_from_slice(&[0; 5]);
+        }
+        assert!(
+            ChunkStore::parse(&empty).is_err(),
+            "nine bytes in the file must not become a stored chunk a million times"
+        );
+    }
+
+    #[test]
+    fn more_sections_than_the_chunk_file_can_hold_never_replace_the_good_file() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        // The size in the file has 32 bits, and this is 800 KB more than they can say.
+        let store = world_of(32_768, 16);
+        opens_or_keeps_the_old(
+            &world_of(1, 1),
+            &store,
+            |store| write_chunks(dir.path(), store),
+            || read_chunks(dir.path()),
+        );
+    }
+
+    #[test]
+    fn a_tile_file_with_many_written_books_opens_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let tiles = tiles_with(16);
+        write_tiles(dir.path(), &tiles).expect("write");
+        let loaded =
+            read_tiles(dir.path()).unwrap_or_else(|error| panic!("the chests are lost: {error}"));
+        assert!(loaded == tiles, "other chests were read");
+    }
+
+    #[test]
+    fn a_player_file_with_many_written_books_opens_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let player = player_with(16);
+        write_player(dir.path(), &player).expect("write");
+        let loaded =
+            read_player(dir.path()).unwrap_or_else(|error| panic!("the player is lost: {error}"));
+        assert!(loaded == player, "another player was read");
+    }
+
+    #[test]
+    fn a_tile_or_player_file_too_large_to_read_never_replaces_the_good_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        opens_or_keeps_the_old(
+            &tiles_with(1),
+            &tiles_with(130),
+            |tiles| write_tiles(dir.path(), tiles),
+            || read_tiles(dir.path()),
+        );
+        opens_or_keeps_the_old(
+            &player_with(1),
+            &player_with(130),
+            |player| write_player(dir.path(), player),
+            || read_player(dir.path()),
+        );
+    }
+
+    #[test]
+    fn a_world_file_that_could_not_be_opened_never_replaces_the_good_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let good = WorldMeta::new("Far", 1, GameMode::Survival, 5).expect("meta");
+        for x in [f64::NAN, f64::INFINITY, 2.0 * MAX_COORD] {
+            let player = Some(PlayerState {
+                x,
+                y: 64.0,
+                z: 0.0,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+            let far = WorldMeta {
+                player,
+                ..good.clone()
+            };
+            opens_or_keeps_the_old(
+                &good,
+                &far,
+                |meta| write_meta(dir.path(), meta),
+                || read_meta(dir.path()),
+            );
+        }
     }
 }

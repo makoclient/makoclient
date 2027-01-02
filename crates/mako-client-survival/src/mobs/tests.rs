@@ -1127,3 +1127,87 @@ fn land_explored_long_ago_gets_no_second_wave_of_animals() {
     later.restore_region(&broken);
     assert_eq!(later.populated, mobs.populated);
 }
+
+fn orb_places(world: &World) -> Vec<(i32, [f64; 3])> {
+    let orbs = world
+        .entities
+        .iter()
+        .filter(|(_, entity)| matches!(entity.kind, EntityKind::XpOrb { .. }));
+    orbs.map(|(id, entity)| {
+        let (x, y, z) = entity.pos.to_blocks();
+        (*id, [x, y, z])
+    })
+    .collect()
+}
+
+#[test]
+fn an_orb_does_not_take_the_place_of_an_animal() {
+    let mut rig = Rig::new(stone_ground(), NOON);
+    rig.mobs.set_spawning(false);
+    let cow = rig.add(Species::Cow, 4.5, 64.0, 4.5);
+    rig.run(1);
+    rig.survival
+        .award_experience(&mut rig.world, [12.5, 64.0, 12.5], 1);
+    let orbs = orb_places(&rig.world);
+    assert_eq!(orbs.len(), 1);
+    rig.run(20);
+    let kind = rig.world.entities.get(cow).map(|entity| entity.kind);
+    assert_eq!(
+        kind,
+        Some(EntityKind::Mob {
+            kind: Species::Cow.entity_kind()
+        })
+    );
+    assert_eq!(orb_places(&rig.world), orbs, "the orb went to the cow");
+}
+
+/// The real 1.8.9 server made these in turn, and every one of them got a number of its own.
+const NUMBERS: &str =
+    include_str!("../../../mako-difftest/traces/1.8.9-server-items/entity_numbers.json");
+
+#[test]
+fn everything_an_own_world_makes_has_a_number_of_its_own() {
+    let real: serde_json::Value = serde_json::from_str(NUMBERS).unwrap();
+    let real = real["spawned"].as_array().unwrap();
+    let ids: std::collections::HashSet<_> = real.iter().map(|made| made["id"].as_i64()).collect();
+    assert_eq!(ids.len(), real.len());
+
+    let mut rig = Rig::new(stone_ground(), NOON);
+    rig.mobs.set_spawning(false);
+    let mut made = 0;
+    for (index, spawned) in real.iter().enumerate() {
+        let x = index as i32;
+        let at = [f64::from(x) + 0.5, 64.0, 2.5];
+        match (spawned["packet"].as_str(), spawned["kind"].as_u64()) {
+            (Some("mob"), _) => {
+                rig.add(Species::Cow, at[0], at[1], at[2]);
+            }
+            (Some("orb"), _) => rig.survival.award_experience(&mut rig.world, at, 1),
+            (_, Some(2)) => {
+                let sword = ItemStack::new(267, 1, 0);
+                rig.survival.drop_stack(&mut rig.world, sword, at);
+            }
+            (_, Some(50)) => rig.mobs.light_tnt(&mut rig.world, [x, 64, 2]),
+            _ => continue,
+        }
+        made += 1;
+    }
+    rig.run(1);
+    assert_eq!(made, 12);
+    assert_eq!(rig.world.entities.len(), made);
+}
+
+#[test]
+fn an_orb_does_not_take_the_place_of_a_thrown_potion_or_a_hook() {
+    let mut rig = Rig::new(stone_ground(), NOON);
+    rig.mobs.set_spawning(false);
+    rig.survival
+        .award_experience(&mut rig.world, [12.5, 64.0, 12.5], 1);
+    let potion = ItemStack::new(373, 1, 16_453);
+    rig.survival
+        .throw_potion(&mut rig.world, &rig.player, &potion);
+    let rod = ItemStack::new(346, 1, 0);
+    rig.survival.use_rod(&mut rig.world, &rig.player, &rod);
+    assert_eq!(orb_places(&rig.world).len(), 1);
+    assert_eq!(rig.world.entities.len(), 3);
+}

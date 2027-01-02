@@ -1,0 +1,32 @@
+{
+ "name": "pressure_plates",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-3, 4, 4], "to": [-3, 4, 4], "state": "minecraft:oak_pressure_plate"},
+  {"from": [-3, 4, 5], "to": [-3, 4, 5], "state": "minecraft:redstone_wire"},
+  {"from": [3, 4, 4], "to": [3, 4, 4], "state": "minecraft:stone_pressure_plate"},
+  {"from": [3, 4, 5], "to": [3, 4, 5], "state": "minecraft:redstone_wire"}
+ ],
+ "block_log": {
+  "box": [-5, 3, 3, 5, 6, 6],
+  "ticks": 110,
+  "at": [
+   {"tick": 5, "commands": ["summon minecraft:item -2.5 4.3 4.5 {Item:{id:\"minecraft:stone\",count:1},PickupDelay:32767}", "summon minecraft:armor_stand 3.5 4.3 4.5"]},
+   {"tick": 50, "commands": ["kill @e[type=minecraft:item]", "kill @e[type=minecraft:armor_stand]"]}
+  ]
+ },
+ "cleanup": ["kill @e[type=!minecraft:player]"],
+ "steps": [
+  {"ticks": 115, "keys": ""}
+ ]
+}

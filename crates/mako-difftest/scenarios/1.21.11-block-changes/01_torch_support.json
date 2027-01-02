@@ -1,0 +1,33 @@
+{
+ "name": "torch_support",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-1, 4, 4], "to": [-1, 4, 4], "state": "minecraft:stone"},
+  {"from": [-1, 5, 4], "to": [-1, 5, 4], "state": "minecraft:torch"},
+  {"from": [2, 4, 4], "to": [2, 4, 4], "state": "minecraft:stone"},
+  {"from": [3, 4, 4], "to": [3, 4, 4], "state": "minecraft:wall_torch[facing=east]"}
+ ],
+ "block_log": {
+  "box": [-3, 3, 3, 5, 7, 6],
+  "ticks": 40,
+  "updates": true,
+  "at": [
+   {"tick": 5, "commands": ["setblock -1 4 4 minecraft:air"]},
+   {"tick": 15, "commands": ["setblock 2 4 4 minecraft:air"]}
+  ]
+ },
+ "cleanup": ["kill @e[type=!minecraft:player]"],
+ "steps": [
+  {"ticks": 45, "keys": ""}
+ ]
+}
