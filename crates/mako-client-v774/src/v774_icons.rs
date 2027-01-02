@@ -14,6 +14,7 @@ use mako_assets::{
     Image, MISSING_MODEL, decode_png, is_model_texture, look_parts, missing_texture,
     turn_element_point,
 };
+use mako_render::first_person::{SLOT_LAMPS, SLOT_WHITE};
 use mako_render::ui::{ICON_SIZE, ICON_SLOTS};
 use mako_render::v774::block_entities::{
     DOWN, DRAGON_TEXTURE, EAST, NORTH, SOUTH, ShapeQuad, UP, WEST, banner_item_quads, shape_of,
@@ -439,16 +440,13 @@ fn default_uv(name: &str, from: Vec3, to: Vec3) -> [f32; 4] {
     }
 }
 
-/// The brightest white the real client shows in a slot: 252 of 255.
-const SLOT_WHITE: f32 = 252.0 / 255.0;
-
 /// How bright a face is in a slot: a base and two lamps. Measured on 154 faces of white cubes in 36
 /// turns, for both values of a model's `gui_light` (`1.21.11-item-shade`, oracle run 52183692552).
 fn slot_shade(normal: Vec3, front_light: bool) -> f32 {
     let lamps = if front_light {
         [[-0.2184, 0.1662, 0.9616], [-0.2203, 0.9711, 0.0918]]
     } else {
-        [[-0.9331, 0.2597, -0.2487], [-0.1081, 0.9766, 0.1862]]
+        SLOT_LAMPS
     };
     let lit = |lamp: Vec3| {
         let facing: f32 = lamp.iter().zip(normal).map(|(a, b)| a * b).sum();

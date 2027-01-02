@@ -8,7 +8,8 @@ use glam::{Mat3, Mat4};
 use mako_assets::{Displays, HELD_ATLAS, HeldSprite, ItemDisplay};
 use mako_protocol::v774::slot::{DataComponent, RegistryHolder, Slot};
 use mako_render::first_person::{
-    BRUSH_STROKE_TICKS, Bobbing, FLIGHT_TICKS, HandPose, HandUse, flying_item,
+    BRUSH_STROKE_TICKS, Bobbing, FLIGHT_TICKS, HandPose, HandUse, SLOT_WHITE, flight_light,
+    flying_item,
 };
 use mako_render::player_model::{ArmPose, PartKind};
 use mako_render::v774::hand::{COLOURED_PART, arm_part_quads, display_matrix, held_quads};
@@ -711,11 +712,9 @@ impl Hand {
         uploads
     }
 
-    /// Adds the item that flies up to what [`Self::fill`] left in `mesh`. `light` turns its sides
-    /// into the world.
+    /// Adds the item that flies up to what [`Self::fill`] left in `mesh`.
     pub(crate) fn fill_flying(
         &mut self,
-        light: Mat3,
         aspect: f32,
         pool: &mut SheetPool,
         mut bake: impl FnMut(&str) -> Option<HeldSprite>,
@@ -746,13 +745,14 @@ impl Hand {
         let [right, up] = flying.drift;
         let age = flying.age as f32 + self.partial;
         let at = flying_item(age, [right * DRIFT * aspect, up * DRIFT]);
+        let light = flight_light();
         self.quads.clear();
         for (displays, quads) in sprite.parts() {
             let matrix = at * display_matrix(&displays.fixed);
             held_quads(matrix, quads, HELD_ATLAS as f32, light, &mut self.quads);
         }
         mesh.set_light_tint(None);
-        push_item(&self.quads, sprite, colour, pool.first(), 1.0, mesh);
+        push_item(&self.quads, sprite, colour, pool.first(), SLOT_WHITE, mesh);
         if flying.glint {
             mesh.push_item_glint(
                 &self.quads,
@@ -1388,13 +1388,7 @@ mod tests {
         let mut pool = pool();
         let mut drawn = |hand: &mut Hand| {
             let mut mesh = EntityMeshV774::default();
-            let uploads = hand.fill_flying(
-                Mat3::IDENTITY,
-                1.0,
-                &mut pool,
-                |_| Some(sprite()),
-                &mut mesh,
-            );
+            let uploads = hand.fill_flying(1.0, &mut pool, |_| Some(sprite()), &mut mesh);
             (mesh.quad_count(), uploads.len())
         };
         let blow = Blow {

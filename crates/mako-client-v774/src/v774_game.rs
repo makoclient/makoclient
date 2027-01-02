@@ -7514,13 +7514,7 @@ impl Game {
             if flying_shown {
                 let files = &self.assets.files;
                 let (width, height) = gfx.renderer.size();
-                let light = mako_render::first_person::HandPose {
-                    pitch: self.local.pitch(),
-                    ..Default::default()
-                }
-                .light(self.local.yaw());
                 let uploads = self.hand.fill_flying(
-                    light,
                     width as f32 / height.max(1) as f32,
                     self.entities.hand_sheet(),
                     |name| files.packed(|jar| v774_hand::bake(jar, name)),
