@@ -4,8 +4,6 @@
 
 mod own_player;
 
-use std::time::Duration;
-
 use mako_integrated_server::v774::{LocalServer, SavedItemV774, read_item_entities};
 use mako_protocol::v774::entities::clientbound::RemoveEntities;
 use mako_protocol::v774::nbt::Nbt;
@@ -20,7 +18,9 @@ const STATES: [&str; 2] = [
     "crafting_table",
 ];
 /// A stack on the ground can be taken after ten ticks.
-const LIES: Duration = Duration::from_millis(750);
+const LIES: i32 = 15;
+/// For how long the player stands on it.
+const STANDS: i32 = 4;
 
 fn scene(name: &str) -> Value {
     recorded(ANSWERS)[name].clone()
@@ -77,13 +77,12 @@ fn lay_down(helper: &Player, item: &Slot) {
     helper.close();
     assert_eq!(ground(&helper.break_block(AT)), std::slice::from_ref(item));
     helper.run("tp 6.5 -60 6.5");
-    std::thread::sleep(LIES);
+    helper.wait_ticks(LIES);
 }
 
 fn walk_over(player: &Player) -> Came {
     let mut came = player.run("tp 0.5 -60 2.5");
-    std::thread::sleep(Duration::from_millis(200));
-    came.extend(player.rest());
+    came.extend(player.wait_ticks(STANDS));
     came.extend(player.run(HOME));
     came
 }
@@ -240,7 +239,7 @@ fn nothing_is_lost_or_doubled() {
     helper.close();
     assert_eq!(ground(&helper.break_block(AT)), stacks);
     helper.run("tp 6.5 -60 6.5");
-    std::thread::sleep(LIES);
+    helper.wait_ticks(LIES);
     walk_over(&player);
 
     assert_eq!(player.own(20), named);
