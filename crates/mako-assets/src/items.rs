@@ -111,6 +111,31 @@ impl ItemModels {
         self.held.get(name)
     }
 
+    /// The held model of a flat item with another picture on its first layer, cut to the outline
+    /// of that picture: it can be finer than the item's own, and of another shape.
+    pub fn held_with_icon(
+        &self,
+        name: &str,
+        icon: [f32; 3],
+        atlas: &[u8],
+        atlas_size: u32,
+    ) -> Option<HeldModel> {
+        let ItemModel::Flat(layers) = self.get(name)? else {
+            return None;
+        };
+        let mut layers = layers.clone();
+        layers.first_mut()?.icon = icon;
+        let held = self.held(name)?;
+        Some(HeldModel {
+            quads: extrude_layers(&layers, atlas, atlas_size),
+            block: held.block,
+            frame_turned: held.frame_turned,
+            third_person: held.third_person,
+            first_person: held.first_person,
+            head: held.head,
+        })
+    }
+
     pub fn len(&self) -> usize {
         self.models.len()
     }
@@ -636,19 +661,8 @@ impl VersionJar {
             if layers.is_empty() {
                 return Ok(None);
             }
-            let mut quads = Vec::new();
-            for layer in &layers {
-                let extrude = if layer.icon[2] > 2.0 * ICON as f32 {
-                    extrude_outline
-                } else {
-                    extrude_icon
-                };
-                extrude(atlas, atlas_size, layer.icon, layer.tint, &mut quads);
-            }
-            // The models stay for the whole run.
-            quads.shrink_to_fit();
             let held = HeldModel {
-                quads,
+                quads: extrude_layers(&layers, atlas, atlas_size),
                 block: false,
                 frame_turned: false,
                 third_person,
@@ -691,6 +705,21 @@ impl VersionJar {
         };
         Ok(Some((ItemModel::Block(quads), held)))
     }
+}
+
+fn extrude_layers(layers: &[Layer], atlas: &[u8], atlas_size: u32) -> Vec<HeldQuad> {
+    let mut quads = Vec::new();
+    for layer in layers {
+        let extrude = if layer.icon[2] > 2.0 * ICON as f32 {
+            extrude_outline
+        } else {
+            extrude_icon
+        };
+        extrude(atlas, atlas_size, layer.icon, layer.tint, &mut quads);
+    }
+    // The models stay for the whole run.
+    quads.shrink_to_fit();
+    quads
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

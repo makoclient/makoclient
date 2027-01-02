@@ -89,6 +89,17 @@ pub struct CitIconRule {
     pub icon: [f32; 3],
 }
 
+impl CitIconRule {
+    #[inline]
+    pub fn matches(&self, damage: i16) -> bool {
+        let value = match self.mask {
+            Some(mask) => damage & mask,
+            None => damage,
+        };
+        self.ranges.is_empty() || self.ranges.iter().any(|r| r.contains(value))
+    }
+}
+
 /// Precompiled CIT item icon rules from active resource packs, keyed by 1.8.9 item ID.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CitIcons {
@@ -109,16 +120,28 @@ impl CitIcons {
             return None;
         }
         let rules = self.rules.get(&item)?;
-        for rule in rules {
-            let value = match rule.mask {
-                Some(mask) => damage & mask,
-                None => damage,
-            };
-            if rule.ranges.is_empty() || rule.ranges.iter().any(|r| r.contains(value)) {
-                return Some(rule.icon);
-            }
+        rules
+            .iter()
+            .find(|rule| rule.matches(damage))
+            .map(|rule| rule.icon)
+    }
+
+    /// Every rule with the 1.8.9 item ID it is for.
+    pub fn rules(&self) -> impl Iterator<Item = (u16, &CitIconRule)> {
+        self.rules
+            .iter()
+            .flat_map(|(&item, rules)| rules.iter().map(move |rule| (item, rule)))
+    }
+}
+
+/// The first matching rule of an item wins, so they come in order of priority.
+impl FromIterator<(u16, CitIconRule)> for CitIcons {
+    fn from_iter<I: IntoIterator<Item = (u16, CitIconRule)>>(rules: I) -> Self {
+        let mut by_item: FxHashMap<u16, Vec<CitIconRule>> = FxHashMap::default();
+        for (item, rule) in rules {
+            by_item.entry(item).or_default().push(rule);
         }
-        None
+        Self { rules: by_item }
     }
 }
 
@@ -130,20 +153,13 @@ pub(crate) struct PendingCitIcons {
 
 impl PendingCitIcons {
     pub(crate) fn finish(self, placed: &HashMap<String, [f32; 3]>) -> CitIcons {
-        if self.rules.is_empty() {
-            return CitIcons::default();
-        }
-        let mut by_item: FxHashMap<u16, Vec<CitIconRule>> = FxHashMap::default();
-        for (item, mask, ranges, key) in self.rules {
-            let Some(&icon) = placed.get(&key) else {
-                continue;
-            };
-            by_item
-                .entry(item)
-                .or_default()
-                .push(CitIconRule { mask, ranges, icon });
-        }
-        CitIcons { rules: by_item }
+        self.rules
+            .into_iter()
+            .filter_map(|(item, mask, ranges, key)| {
+                let icon = *placed.get(&key)?;
+                Some((item, CitIconRule { mask, ranges, icon }))
+            })
+            .collect()
     }
 }
 
