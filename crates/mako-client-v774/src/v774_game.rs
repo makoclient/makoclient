@@ -14668,7 +14668,6 @@ mod saving_item_tests {
             count: 1,
             added,
             removed,
-            ..Slot::empty()
         };
         let saves = |stack: &Slot| saves_a_life(stack, &lookups);
         let given = || vec![DataComponent::DeathProtection(Vec::new())];
