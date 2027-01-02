@@ -409,3 +409,7 @@ does not draw titles yet.
 A folder `datapack/<name>` next to the scenario files is copied into the world's `datapacks` folder after the world opens, found with `/reload` and turned on with `/datapack enable "file/<name>"` (the run waits about 10 s for both). Used by `1.21.11-shots-ui3` to give the real server its own advancement trees (the pack replaces the vanilla roots with display-less ones). The server lays the tree out itself and orders siblings by hash, so use chains.
 
 A folder `worldpack/<name>` is there before the world is created, so it can hold what `/reload` does not read again, such as dialogs.
+
+## Packs and files with mistakes
+
+`1.21.11-packs-read` and `1.8.9-packs-read` (with `tools/oracle-189`) have the real client read the resource packs and JSON files that `tools/pack-probe-cases.py` makes up, and write `pack-probe.json`: which packs the resource pack screen lists and with what text, and what the client reads from each animation, model, block state and language file. A new case goes into that script; the tests in `crates/mako-assets` take it from the recording.
