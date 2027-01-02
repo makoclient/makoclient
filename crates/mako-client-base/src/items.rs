@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -7,11 +8,13 @@ use mako_assets::{
 };
 use mako_render::tile_mesh::dye_color;
 use mako_render::{Color, HeldItem, Ui, rgb, skull_gui_uv_shift};
-use mako_world::item_data::{durability, item_model};
+use mako_world::item_data::{ITEM_BOW, durability, item_model, max_damage};
 use mako_world::{BlockState, ItemStack, Worn};
+use rustc_hash::FxHashMap;
 
 use crate::banner_tex::{BannerSlots, BannerSpec};
 use crate::font::BitmapFont;
+use crate::hand;
 use crate::needles;
 use crate::skins::Skins;
 
@@ -94,9 +97,51 @@ pub struct ItemIcons {
     banners: Arc<Mutex<BannerSlots>>,
     skins: Arc<Skins>,
     icons: std::collections::HashMap<String, [f32; 3]>,
+    cit: mako_assets::CitIcons,
+    cit_models: CitModels,
     block_models: OnceLock<std::collections::HashMap<u16, HeldModel>>,
 }
 
+/// The held models with a CIT picture, by model name and the corner of the picture in the atlas.
+type CitModels = FxHashMap<&'static str, FxHashMap<[u32; 2], HeldModel>>;
+
+fn icon_corner(icon: [f32; 3]) -> [u32; 2] {
+    [icon[0] as u32, icon[1] as u32]
+}
+
+fn cit_models(models: &ItemModels, atlas: &GuiAtlas) -> CitModels {
+    let mut made = CitModels::default();
+    for (item, rule) in atlas.cit_icons.rules() {
+        let mut names: Vec<&'static str> = if max_damage(item) > 0 {
+            item_model(item, 0).into_iter().collect()
+        } else {
+            // The damage picks the model: the kinds of an item, and a splash potion.
+            (0..16)
+                .flat_map(|kind| [kind, kind | SPLASH_POTION])
+                .chain(rule.ranges.iter().map(|range| range.min))
+                .filter(|&damage| rule.matches(damage))
+                .filter_map(|damage| item_model(item, damage))
+                .collect()
+        };
+        match item {
+            ITEM_BOW => names.extend(hand::BOW_PULLING_MODELS),
+            hand::ITEM_FISHING_ROD => names.push(hand::ROD_CAST_MODEL),
+            _ => {}
+        }
+        for name in names {
+            let of_name = made.entry(name).or_default();
+            if let Entry::Vacant(free) = of_name.entry(icon_corner(rule.icon))
+                && let Some(model) =
+                    models.held_with_icon(name, rule.icon, &atlas.image.rgba, atlas.image.width)
+            {
+                free.insert(model);
+            }
+        }
+    }
+    made
+}
+
+const SPLASH_POTION: i16 = 0x4000;
 const ITEM_BANNER: u16 = 425;
 const ITEM_COMPASS: u16 = 345;
 const ITEM_CLOCK: u16 = 347;
@@ -153,6 +198,7 @@ impl ItemIcons {
     }
 
     pub fn new(models: ItemModels, atlas: &GuiAtlas) -> Self {
+        let cit_models = cit_models(&models, atlas);
         Self {
             models,
             grass: atlas.grass,
@@ -163,6 +209,8 @@ impl ItemIcons {
             banners: Arc::default(),
             skins: Arc::default(),
             icons: atlas.icons.clone(),
+            cit: atlas.cit_icons.clone(),
+            cit_models,
             block_models: OnceLock::new(),
         }
     }
@@ -232,7 +280,14 @@ impl ItemIcons {
     }
 
     pub fn held_named(&self, name: &str, worn: &Worn) -> Option<HeldItem<'_>> {
-        let model = self.models.held(name)?;
+        let cit_model = self
+            .cit
+            .icon(worn.item, worn.damage)
+            .and_then(|icon| self.cit_models.get(name)?.get(&icon_corner(icon)));
+        let model = match cit_model {
+            Some(model) => model,
+            None => self.models.held(name)?,
+        };
         let banner_shift = self.worn_banner_shift(worn);
         let mut tints = [[1.0; 4]; 5];
         for (layer, tint) in tints.iter_mut().enumerate() {
@@ -244,6 +299,7 @@ impl ItemIcons {
             *tint = shaded(color, 1.0);
         }
         let uv_shift = banner_shift.unwrap_or_else(|| match self.models.get(name) {
+            _ if cit_model.is_some() => [0.0; 2],
             Some(ItemModel::Flat(layers)) => layers.first().map_or([0.0; 2], |layer| {
                 let icon = self.needle_icon(worn.item, layer.icon);
                 [icon[0] - layer.icon[0], icon[1] - layer.icon[1]]
@@ -336,19 +392,27 @@ impl ItemIcons {
         let glint = stack.glints() || self.shiny(stack.item);
         match model {
             ItemModel::Flat(layers) => {
-                let src = |layer: &Layer| {
-                    let icon = self.needle_icon(stack.item, layer.icon);
+                let cit_icon = self.cit.icon(stack.item, stack.damage);
+                let src = |index: usize, layer: &Layer| {
+                    let icon = if index == 0 {
+                        cit_icon.unwrap_or_else(|| self.needle_icon(stack.item, layer.icon))
+                    } else {
+                        self.needle_icon(stack.item, layer.icon)
+                    };
                     [icon[0], icon[1], icon[2], icon[2]]
                 };
-                for layer in layers {
+                for (index, layer) in layers.iter().enumerate() {
                     let color = shaded(self.tint(stack, layer.tint), 1.0);
-                    ui.sprite(x, y, ICON as f32, ICON as f32, src(layer), color);
+                    ui.sprite(x, y, ICON as f32, ICON as f32, src(index, layer), color);
                 }
                 // The client shines every layer over the whole item: a potion twice.
                 if glint && let Some(first) = layers.first() {
-                    let masks = [src(first), src(layers.get(1).unwrap_or(first))];
-                    for layer in layers {
-                        ui.glint_sprite(x, y, ICON as f32, ICON as f32, masks, src(layer));
+                    let second = layers
+                        .get(1)
+                        .map_or_else(|| src(0, first), |layer| src(1, layer));
+                    let masks = [src(0, first), second];
+                    for (index, layer) in layers.iter().enumerate() {
+                        ui.glint_sprite(x, y, ICON as f32, ICON as f32, masks, src(index, layer));
                     }
                 }
             }
@@ -575,5 +639,72 @@ mod tests {
             assert!(matches!(models.get(name), Some(ItemModel::Flat(l)) if !l.is_empty()));
         }
         println!("{} icons, {} models", atlas.icons.len(), models.len());
+    }
+
+    #[test]
+    fn a_dropped_item_takes_a_cit_picture_of_any_size() {
+        const EDGE: u32 = 256;
+        let base = [1.0, 1.0, 16.0];
+        let worn_out = [100.0, 100.0, 128.0];
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("versions/test");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(folder.join("test.jar")).unwrap());
+        for name in ["diamond_helmet", "bow", "bow_pulling_0"] {
+            let path = format!("assets/minecraft/models/item/{name}.json");
+            zip.start_file(path, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            let json = r#"{"parent":"builtin/generated","textures":{"layer0":"items/base"}}"#;
+            std::io::Write::write_all(&mut zip, json.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let mut jar = mako_assets::MinecraftDir::at(dir.path())
+            .version("test")
+            .unwrap();
+        let rule = |ranges| mako_assets::CitIconRule {
+            mask: None,
+            ranges,
+            icon: worn_out,
+        };
+        let atlas = GuiAtlas {
+            image: mako_assets::Image {
+                width: EDGE,
+                height: EDGE,
+                rgba: vec![255; (EDGE * EDGE * 4) as usize],
+            },
+            icons: [("items/base".to_string(), base)].into(),
+            cit_icons: [
+                (
+                    310,
+                    rule(vec![mako_assets::DamageRange { min: 73, max: 185 }]),
+                ),
+                (ITEM_BOW, rule(Vec::new())),
+            ]
+            .into_iter()
+            .collect(),
+            grass: 0,
+            foliage: 0,
+        };
+        let models = jar.item_models(&atlas.icons, &atlas.image.rgba, EDGE);
+        let icons = ItemIcons::new(models, &atlas);
+        let shows = |held: HeldItem<'_>, [x, y, side]: [f32; 3]| {
+            assert!(!held.model.quads.is_empty());
+            held.model.quads.iter().flat_map(|quad| quad.uv).all(|uv| {
+                let (u, v) = (uv[0] + held.uv_shift[0], uv[1] + held.uv_shift[1]);
+                (x..=x + side).contains(&u) && (y..=y + side).contains(&v)
+            })
+        };
+        let helmet = |damage| Worn {
+            damage,
+            ..Worn::plain(310)
+        };
+        assert!(shows(icons.held(&helmet(0)).unwrap(), base));
+        assert!(shows(icons.held(&helmet(100)).unwrap(), worn_out));
+        assert!(shows(icons.held(&helmet(300)).unwrap(), base));
+        let bow = Worn::plain(ITEM_BOW);
+        assert!(shows(
+            icons.held_named("bow_pulling_0", &bow).unwrap(),
+            worn_out
+        ));
     }
 }

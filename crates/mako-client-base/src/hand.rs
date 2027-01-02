@@ -10,8 +10,10 @@ const CONTINUOUS_USE_LIMIT: i32 = 1000;
 const BOW_PULL_SMALL: f32 = 13.0;
 const BOW_PULL_LARGE: f32 = 18.0;
 const SWAY_CHASE: f32 = 0.5;
-const ITEM_FISHING_ROD: u16 = 346;
+pub(crate) const ITEM_FISHING_ROD: u16 = 346;
 pub const ROD_CAST_MODEL: &str = "fishing_rod_cast";
+pub(crate) const BOW_PULLING_MODELS: [&str; 3] =
+    ["bow_pulling_0", "bow_pulling_1", "bow_pulling_2"];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Carried {
@@ -132,11 +134,11 @@ impl HandState {
 
 pub fn bow_model(drawn: f32) -> &'static str {
     if drawn >= BOW_PULL_LARGE {
-        "bow_pulling_2"
+        BOW_PULLING_MODELS[2]
     } else if drawn > BOW_PULL_SMALL {
-        "bow_pulling_1"
+        BOW_PULLING_MODELS[1]
     } else if drawn > 0.0 {
-        "bow_pulling_0"
+        BOW_PULLING_MODELS[0]
     } else {
         "bow"
     }

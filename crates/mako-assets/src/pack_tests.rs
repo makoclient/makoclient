@@ -439,3 +439,70 @@ fn item_models_of_a_newer_pack_draw_its_pictures() {
     };
     assert!(!quads.is_empty());
 }
+
+#[test]
+fn cit_durability_rules_load_deduplicated_armour_layers_and_item_icons() {
+    const VANILLA: [u8; 3] = [60, 180, 220];
+    const GREEN: [u8; 3] = [40, 210, 60];
+    const RED: [u8; 3] = [220, 40, 40];
+    let temp = crate::tests::TempDir::new();
+    let own = [
+        (
+            "assets/minecraft/textures/models/armor/diamond_layer_1.png",
+            picture(64, 32, VANILLA),
+        ),
+        (
+            "assets/minecraft/textures/models/armor/diamond_layer_2.png",
+            picture(64, 32, VANILLA),
+        ),
+        (
+            "assets/minecraft/textures/items/diamond_helmet.png",
+            picture(16, 16, VANILLA),
+        ),
+    ];
+    let pack = [
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/armor_layer1.png",
+            picture(128, 64, GREEN),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/helmet.properties",
+            b"type=armor\nitems=310\ntexture.diamond_layer_1=armor_layer1\ndamage=20%-50%\n"
+                .to_vec(),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/green/boots.properties",
+            b"type=armor\nitems=313\ntexture.diamond_layer_1=armor_layer1\ndamage=20%-50%\n"
+                .to_vec(),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/critical/diamond_helmet.png",
+            picture(16, 16, RED),
+        ),
+        (
+            "assets/minecraft/mcpatcher/cit/durability/critical/helmet_icon.properties",
+            b"type=item\nitems=310\ntexture=diamond_helmet\ndamage=85%-100%\n".to_vec(),
+        ),
+    ];
+    let mut jar = game_and_pack(&temp, &own, &pack);
+
+    // Armour CIT: helmet and boots share the same deduplicated texture slot (12), downscaled to 64x32.
+    let (textures, cit_armour) = jar.armour_textures_with_cit();
+    assert_eq!(textures.len(), ARMOUR_TEXTURES + 1);
+    let slot = cit_armour.slot(310, 0, 100).unwrap();
+    assert_eq!(slot as usize, ARMOUR_TEXTURES);
+    assert_eq!(cit_armour.slot(313, 0, 150), Some(slot));
+    assert_eq!(cit_armour.slot(310, 0, 0), None);
+    assert_eq!(cit_armour.slot(310, 1, 100), None);
+    let extra = textures[ARMOUR_TEXTURES].as_ref().unwrap();
+    assert_eq!((extra.width, extra.height), (ARMOUR_WIDTH, ARMOUR_HEIGHT));
+    assert_eq!(&extra.rgba[0..3], &GREEN);
+
+    // Item icon CIT: packed into the GUI atlas and matched only in the 85%-100% damage range.
+    let gui = jar.gui_atlas().unwrap();
+    assert!(gui.cit_icons.icon(310, 0).is_none());
+    assert!(gui.cit_icons.icon(310, 100).is_none());
+    let [x, y, side] = gui.cit_icons.icon(310, 340).unwrap();
+    assert_eq!(side, 16.0);
+    assert_eq!(gui_colour(&gui, x as u32, y as u32), RED);
+}

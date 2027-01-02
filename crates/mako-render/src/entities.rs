@@ -5,8 +5,8 @@ use glam::{IVec3, Mat3, Mat4, Vec3};
 use mako_assets::{
     ARMOUR_HEIGHT, ARMOUR_TEXTURES, ARMOUR_WIDTH, GLINT_SIZE, GUI_ATLAS_HEIGHT, GUI_ATLAS_SIZE,
     GUI_FONT, GUI_GALACTIC, GUI_ICONS_EXTRA_HEIGHT, GUI_ICONS_EXTRA_TOP, GUI_SKULL_TOP,
-    GUI_WINDOWS_TOP, HeldModel, HeldQuad, Image, MOB_AREA_HEIGHT, MOB_AREA_WIDTH, MOB_ORIGINS,
-    MOB_TEXTURE_COUNT, MOB_TEXTURES, SKULL_TEXTURE_AT, TINT_NONE,
+    GUI_WINDOWS_TOP, HeldModel, HeldQuad, Image, MAX_ARMOUR_TEXTURES, MOB_AREA_HEIGHT,
+    MOB_AREA_WIDTH, MOB_ORIGINS, MOB_TEXTURE_COUNT, MOB_TEXTURES, SKULL_TEXTURE_AT, TINT_NONE,
 };
 use mako_world::SkinModel;
 use wgpu::util::DeviceExt;
@@ -43,6 +43,10 @@ pub const SHEET_WIDTH: u32 = 2048;
 const SKIN_AREA_HEIGHT: u32 = 768;
 const ARMOUR_TOP: u32 = SKIN_AREA_HEIGHT;
 const ARMOUR_AREA_HEIGHT: u32 = 64;
+const ARMOUR_COLUMNS: u32 = SHEET_WIDTH / ARMOUR_WIDTH;
+const _: () = assert!(
+    (MAX_ARMOUR_TEXTURES as u32).div_ceil(ARMOUR_COLUMNS) * ARMOUR_HEIGHT <= ARMOUR_AREA_HEIGHT
+);
 pub(crate) const GUI_TOP: u32 = ARMOUR_TOP + ARMOUR_AREA_HEIGHT;
 pub(crate) const MOB_TOP: u32 = GUI_TOP + GUI_ATLAS_SIZE;
 pub(crate) const SIDE_LEFT: u32 = GUI_ATLAS_SIZE;
@@ -478,6 +482,7 @@ pub struct Armour {
     pub material: u8,
     pub dye: Option<u32>,
     pub enchanted: bool,
+    pub texture: Option<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -573,7 +578,11 @@ fn fit_square(image: &Image, size: u32) -> Option<Vec<u8>> {
 }
 
 fn armour_origin(index: usize) -> (u32, u32) {
-    (index as u32 * ARMOUR_WIDTH, ARMOUR_TOP)
+    let i = index as u32;
+    (
+        (i % ARMOUR_COLUMNS) * ARMOUR_WIDTH,
+        ARMOUR_TOP + (i / ARMOUR_COLUMNS) * ARMOUR_HEIGHT,
+    )
 }
 
 fn unpack(color: u32) -> Color {
@@ -1733,7 +1742,10 @@ impl EntityMesh {
                 self.glint_on = false;
                 continue;
             }
-            let main = armour_origin(usize::from(piece.material) * 2 + layer);
+            let main = match piece.texture.map(usize::from) {
+                Some(slot) if slot < MAX_ARMOUR_TEXTURES => armour_origin(slot),
+                _ => armour_origin(usize::from(piece.material) * 2 + layer),
+            };
             let color = if leather {
                 unpack(piece.dye.unwrap_or(LEATHER_DEFAULT))
             } else {
@@ -4006,7 +4018,7 @@ impl EntityRenderer {
     }
 
     pub fn set_armour(&self, queue: &GatedQueue, textures: &[Option<Image>]) {
-        for (index, image) in textures.iter().take(ARMOUR_TEXTURES).enumerate() {
+        for (index, image) in textures.iter().take(MAX_ARMOUR_TEXTURES).enumerate() {
             let Some(image) = image else { continue };
             let fits = image.width == ARMOUR_WIDTH
                 && image.height == ARMOUR_HEIGHT
@@ -4362,6 +4374,7 @@ mod tests {
             material,
             dye,
             enchanted: false,
+            texture: None,
         }); ARMOUR_SLOTS]
     }
 
@@ -4433,6 +4446,7 @@ mod tests {
                 material: 3,
                 dye: None,
                 enchanted: false,
+                texture: None,
             });
             mesh.player(&PlayerInstance {
                 armour,
@@ -4455,6 +4469,7 @@ mod tests {
             material: 2,
             dye: None,
             enchanted: false,
+            texture: None,
         });
         mesh.player(&PlayerInstance {
             armour,
