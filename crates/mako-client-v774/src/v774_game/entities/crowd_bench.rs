@@ -45,6 +45,7 @@ const STAND: i32 = 0;
 const TEXT: i32 = 1;
 const PLAYER: i32 = 2;
 const FRAMES: u32 = 300;
+const REST: Duration = Duration::from_micros(500);
 
 #[derive(Clone, Copy)]
 struct Crowd {
@@ -237,40 +238,59 @@ fn fingerprint(mesh: &EntityMeshV774) -> u64 {
     hash.finish()
 }
 
-fn measure(label: &str, crowd: Crowd) {
-    if std::env::var("MAKO_CROWD").is_ok_and(|only| !label.starts_with(&only)) {
-        return;
-    }
-    let world = world_of(crowd);
-    let blocks = BlockRegistry::from_blocks_report(BLOCKS).expect("valid report");
-    let physics = BlockPhysicsTable::new(&blocks);
-    let collider = WorldCollider::new(&world, &blocks).with_table(&physics);
-    let sheet = Image {
-        width: 128,
-        height: 128,
-        rgba: vec![255; 128 * 128 * 4],
-    };
-    let camera = Camera::new(Vec3::new(0.0, 66.0, 0.0), -std::f32::consts::FRAC_PI_2, 0.0);
-    let center = [0.0, 66.0, 0.0];
-    let mut entities = EntitiesV774Client::default();
-    let mut mesh = EntityMeshV774::default();
-    let mut tags = NameTags::default();
-    tags.set_font(&sheet);
-    let mut displays = Displays::default();
-    displays.set_font(&sheet);
-    let mut letters = WorldLetters::default();
-    let mut labels = EntityMesh::with_box_instances();
-    let lang = Default::default();
-    let draw_range = DrawRange::new(12, 1.0);
-    entities.set_view_options(true, draw_range);
-    let mut spent = [Duration::ZERO; 4];
-    for frame in 0..FRAMES + 20 {
-        if frame == 20 {
-            spent = [Duration::ZERO; 4];
+struct Rig {
+    world: World,
+    blocks: BlockRegistry,
+    physics: BlockPhysicsTable,
+    camera: Camera,
+    entities: EntitiesV774Client,
+    mesh: EntityMeshV774,
+    tags: NameTags,
+    displays: Displays,
+    letters: WorldLetters,
+    labels: EntityMesh,
+    label_frame: alongside::LabelFrame,
+}
+
+impl Rig {
+    fn new(crowd: Crowd, labels: EntityMesh) -> Self {
+        let blocks = BlockRegistry::from_blocks_report(BLOCKS).expect("valid report");
+        let physics = BlockPhysicsTable::new(&blocks);
+        let sheet = Image {
+            width: 128,
+            height: 128,
+            rgba: vec![255; 128 * 128 * 4],
+        };
+        let mut tags = NameTags::default();
+        tags.set_font(&sheet);
+        let mut displays = Displays::default();
+        displays.set_font(&sheet);
+        let mut entities = EntitiesV774Client::default();
+        entities.set_view_options(true, DrawRange::new(12, 1.0));
+        Self {
+            world: world_of(crowd),
+            blocks,
+            physics,
+            camera: Camera::new(Vec3::new(0.0, 66.0, 0.0), -std::f32::consts::FRAC_PI_2, 0.0),
+            entities,
+            mesh: EntityMeshV774::default(),
+            tags,
+            displays,
+            letters: WorldLetters::default(),
+            labels,
+            label_frame: Default::default(),
         }
+    }
+
+    /// One frame as the game builds it, the models and the labels on two cores when `split`.
+    fn frame(&mut self, split: bool) -> [Duration; 4] {
+        let collider = WorldCollider::new(&self.world, &self.blocks).with_table(&self.physics);
+        let center = [0.0, 66.0, 0.0];
+        let lang = Default::default();
+        let draw_range = DrawRange::new(12, 1.0);
         let scene = EntityScene {
-            world: &world,
-            camera: &camera,
+            world: &self.world,
+            camera: &self.camera,
             aspect: 16.0 / 9.0,
             dt: 0.001,
             local_id: -1,
@@ -278,69 +298,141 @@ fn measure(label: &str, crowd: Crowd) {
             render_distance: 12,
             water: Some(collider),
         };
-        let started = Instant::now();
-        entities.prepare_items(&world, center, 208.0, &mut |name| {
-            Bake::done(name.starts_with("state:").then(cube))
-        });
-        entities.prepare_trims(&world, center, 208.0, &mut |_| None);
-        entities.prepare_hanging(&world, center, 208.0, &mut |_| None);
-        entities.prepare_passive(&world, center, 208.0, &mut |_| None);
+        self.entities
+            .prepare_items(&self.world, center, 208.0, &mut |name| {
+                Bake::done(name.starts_with("state:").then(cube))
+            });
+        self.entities
+            .prepare_trims(&self.world, center, 208.0, &mut |_| None);
+        self.entities
+            .prepare_hanging(&self.world, center, 208.0, &mut |_| None);
+        self.entities
+            .prepare_passive(&self.world, center, 208.0, &mut |_| None);
         let prepared = Instant::now();
-        entities.fill(&scene, &mut mesh);
-        let filled = Instant::now();
-        letters.begin_frame();
-        tags.fill(
-            &TagScene {
-                world: &world,
-                motions: &entities.motions,
-                camera: &camera,
-                fov_y: camera.fov_y,
-                aspect: 16.0 / 9.0,
-                local_id: -1,
-                local_name: "viewer",
-                lang: &lang,
-                style: LabelStyle::default(),
-                scale_attribute: None,
-                reach: &|entity, name| entities.draw_reach(&world, entity, name),
-                lighting: mako_render::Lighting::FULL,
-                badge: &|_| Badge::None,
-                own: None,
-                player_health: None,
-                mob_health: None,
+        self.entities.advance(&scene);
+        self.letters.begin_frame();
+        let view = self
+            .entities
+            .label_view(&self.world, &mut self.label_frame, false);
+        let (entities, mesh) = (&mut self.entities, &mut self.mesh);
+        let mut filled = Duration::ZERO;
+        let (tags, displays) = alongside::run(
+            split,
+            || {
+                let started = Instant::now();
+                entities.draw(&scene, mesh);
+                filled = started.elapsed();
             },
-            &mut letters,
-            &mut labels,
-        );
-        let tagged = Instant::now();
-        displays.fill(
-            &DisplayScene {
-                world: &world,
-                motions: &entities.motions,
-                camera: &camera,
-                aspect: 16.0 / 9.0,
-                lang: &lang,
-                dt: 0.001,
-                draw_range,
-                light: &|_, _| [1.0; 3],
+            || {
+                let started = Instant::now();
+                self.tags.fill(
+                    &TagScene {
+                        world: &self.world,
+                        motions: &view.motions,
+                        camera: &self.camera,
+                        fov_y: self.camera.fov_y,
+                        aspect: 16.0 / 9.0,
+                        local_id: -1,
+                        local_name: "viewer",
+                        lang: &lang,
+                        style: LabelStyle::default(),
+                        scale_attribute: None,
+                        reach: &|entity, name| view.draw_reach(&self.world, entity, name),
+                        lighting: mako_render::Lighting::FULL,
+                        badge: &|_| Badge::None,
+                        own: None,
+                        player_health: None,
+                        mob_health: None,
+                    },
+                    &mut self.letters,
+                    &mut self.labels,
+                );
+                let tagged = Instant::now();
+                self.displays.fill(
+                    &DisplayScene {
+                        world: &self.world,
+                        motions: &view.motions,
+                        camera: &self.camera,
+                        aspect: 16.0 / 9.0,
+                        lang: &lang,
+                        dt: 0.001,
+                        draw_range,
+                        light: &|_, _| [1.0; 3],
+                    },
+                    &mut self.letters,
+                    &mut self.labels,
+                );
+                (tagged - started, tagged.elapsed())
             },
-            &mut letters,
-            &mut labels,
         );
-        let displayed = Instant::now();
-        letters.take_fresh();
-        spent[0] += prepared - started;
-        spent[1] += filled - prepared;
-        spent[2] += tagged - filled;
-        spent[3] += displayed - tagged;
+        let done = prepared.elapsed();
+        self.letters.take_fresh();
+        [filled, tags, displays, done]
     }
-    let [prepare, fill, tags, displays] =
-        spent.map(|spent| spent.as_secs_f64() * 1e6 / f64::from(FRAMES));
-    println!(
-        "crowd {label}: prepare {prepare:.0} us, models {fill:.0} us, name tags {tags:.0} us, \
-         text displays {displays:.0} us, {} quads a frame, mesh {:016x}",
-        mesh.quad_count(),
-        fingerprint(&mesh)
-    );
+}
+
+fn measure(label: &str, crowd: Crowd) {
+    if std::env::var("MAKO_CROWD").is_ok_and(|only| !label.starts_with(&only)) {
+        return;
+    }
+    for split in [false, true] {
+        let mut rig = Rig::new(crowd, EntityMesh::with_box_instances());
+        let mut spent = [Duration::ZERO; 4];
+        let mut labels_took = Duration::ZERO;
+        let mut split_frames = 0;
+        for frame in 0..FRAMES + 20 {
+            if frame == 20 {
+                spent = [Duration::ZERO; 4];
+            }
+            // The rest of a frame, long enough for the other core to fall asleep.
+            let rest = Instant::now();
+            while rest.elapsed() < REST {
+                std::hint::spin_loop();
+            }
+            let entities = rig.world.entities.len();
+            let beside = split && alongside::worth_splitting(entities, labels_took);
+            split_frames += u32::from(beside);
+            let took = rig.frame(beside);
+            labels_took = took[1] + took[2];
+            for (spent, took) in spent.iter_mut().zip(took) {
+                *spent += took;
+            }
+        }
+        let [fill, tags, displays, both] =
+            spent.map(|spent| spent.as_secs_f64() * 1e6 / f64::from(FRAMES));
+        let cores = if split { "two cores" } else { "one core" };
+        println!(
+            "crowd {label}, {cores}: models {fill:.0} us, name tags {tags:.0} us, \
+             text displays {displays:.0} us, together {both:.0} us, {} quads a frame, \
+             {split_frames} frames split, mesh {:016x}",
+            rig.mesh.quad_count(),
+            fingerprint(&rig.mesh)
+        );
+    }
+}
+
+#[test]
+fn a_crowd_built_on_two_cores_is_the_same() {
+    let crowd = Crowd {
+        holograms: 13,
+        stands: 4,
+        texts: 30,
+        players: 20,
+        armoured: 9,
+        animals: 8,
+        monsters: 8,
+        displays: 120,
+    };
+    let mut one = Rig::new(crowd, EntityMesh::default());
+    let mut two = Rig::new(crowd, EntityMesh::default());
+    assert!(one.world.entities.len() >= 128);
+    for _ in 0..3 {
+        one.frame(false);
+        two.frame(true);
+        assert!(one.mesh.quad_count() > 0 && !one.labels.is_empty());
+        assert_eq!(fingerprint(&one.mesh), fingerprint(&two.mesh));
+        assert_eq!(format!("{:?}", one.labels), format!("{:?}", two.labels));
+    }
 }
 
 #[test]

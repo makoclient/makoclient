@@ -44,6 +44,16 @@ pub struct Cosmetics {
     hd: fn(CapeChoice) -> Hd,
 }
 
+pub(super) fn badge_of(allowed: bool, mako: bool, uuid: u128) -> Badge {
+    if !allowed || !mako {
+        Badge::None
+    } else if crate::owner_badge::is_owner(uuid) {
+        Badge::Owner
+    } else {
+        Badge::Mako
+    }
+}
+
 impl Default for Cosmetics {
     fn default() -> Self {
         Self {
@@ -116,13 +126,11 @@ impl Cosmetics {
 
     pub fn badge(&self, uuid: u128, own: bool) -> Badge {
         let mako = own || self.sync.as_ref().is_some_and(|sync| sync.is_mako(uuid));
-        if !self.allowed || !mako {
-            Badge::None
-        } else if crate::owner_badge::is_owner(uuid) {
-            Badge::Owner
-        } else {
-            Badge::Mako
-        }
+        badge_of(self.allowed, mako, uuid)
+    }
+
+    pub(super) fn mako_players(&self) -> impl Iterator<Item = u128> + '_ {
+        self.sync.iter().flat_map(|sync| sync.mako_players(None))
     }
 
     /// The Mako cape of a player, which hides the cape of their Minecraft account.

@@ -4714,6 +4714,7 @@ dependencies = [
  "mako-world",
  "mako-world-v774",
  "pollster",
+ "rayon",
  "rustc-hash 2.1.3",
  "serde_json",
  "tempfile",
