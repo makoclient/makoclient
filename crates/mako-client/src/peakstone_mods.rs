@@ -1713,6 +1713,49 @@ mod tests {
     }
 
     #[test]
+    fn the_offline_accounts_mod_is_accepted_and_runs() {
+        use std::io::Write;
+        let wasm =
+            wat::parse_str(include_str!("../../../mods/offline-accounts/mod.wat")).expect("wat");
+        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for (name, data) in [
+            (
+                "manifest.json",
+                include_bytes!("../../../mods/offline-accounts/manifest.json").to_vec(),
+            ),
+            ("mod.wasm", wasm),
+            (
+                "icon.png",
+                include_bytes!("../../../mods/offline-accounts/icon.png").to_vec(),
+            ),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .expect("zip entry");
+            zip.write_all(&data).expect("zip data");
+        }
+        let mpk = zip.finish().expect("zip").into_inner();
+        let verified = mako_peakstone::package::verify_local(mpk.clone()).expect("package");
+        assert_eq!(verified.manifest.id, "offline-accounts");
+
+        let tmp = tempfile::tempdir().expect("tmp");
+        let folders = Folders::at(tmp.path());
+        fs::create_dir_all(&folders.drop).expect("drop folder");
+        fs::write(folders.drop.join("offline-accounts.mpk"), mpk).expect("write");
+        let mut mods = PeakstoneMods::new(Some(tmp.path().to_path_buf()));
+        mods.reload(&BitmapFont::from_atlas(&[]));
+        assert_eq!(
+            mods.take_messages(),
+            vec!["Added Offline Accounts.".to_owned()]
+        );
+        mods.tick(1, &mut World::new(), &|_| true);
+        assert!(mods.take_messages().is_empty());
+        let status = &mods.statuses()[0];
+        assert_eq!(status.id, "offline-accounts");
+        assert_eq!(status.problem, None);
+        assert!(mods.slots[0].running());
+    }
+
+    #[test]
     fn a_dropped_mod_loads_draws_saves_settings_and_can_be_turned_off() {
         let tmp = tempfile::tempdir().expect("tmp");
         let wasm = wat::parse_str(DRAWING_MOD).expect("wat");

@@ -90,6 +90,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets
       # The shot harness only builds with `dev`; without this a broken harness passes CI.
       - run: cargo clippy -p mako-client-v774 --features dev --all-targets
+      - run: cargo clippy -p mako-client --features dev --all-targets
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny,cargo-machete
@@ -162,6 +163,9 @@ jobs:
           curl -fsSL "$url" -o "$dir/1.8.9.jar"
           echo "$sha  $dir/1.8.9.jar" | sha1sum -c -
       - run: cargo nextest run ${{ steps.scope.outputs.packages }} --no-tests=pass --no-fail-fast
+      - name: Dev-only tests
+        if: steps.scope.outputs.scope == 'workspace'
+        run: cargo nextest run -p mako-client -p mako-client-v774 --features mako-client/dev,mako-client-v774/dev --no-tests=pass --no-fail-fast offline
       - run: cargo test ${{ steps.scope.outputs.packages }} --doc
 
   # The required check. It passes only when both halves passed.

@@ -30,6 +30,8 @@ use crate::lan::{self, Discovery};
 use crate::menu_theme::Palette;
 use crate::mod_menu::{Glyph, glyph_icon};
 use crate::net::Target;
+#[cfg(feature = "dev")]
+use crate::offline_names::{self, OfflineNames};
 use crate::profile_chip::{self, Profile};
 use crate::scoreboard_ui::ping_icon;
 use crate::server_sprites::{self, Sprite};
@@ -92,6 +94,18 @@ const ACCOUNT_ROWS_Y: f32 = 48.0;
 const ACCOUNT_ROW_STEP: f32 = BUTTON_H + 4.0;
 const ACCOUNT_FOOTER: f32 = 28.0;
 const ACCOUNT_STATUS_LINES: usize = 3;
+#[cfg(feature = "dev")]
+const OFFLINE_ROWS_Y: f32 = 22.0;
+#[cfg(feature = "dev")]
+const OFFLINE_ROW_STEP: f32 = BUTTON_H + 2.0;
+#[cfg(feature = "dev")]
+const OFFLINE_SLOT_W: f32 = 150.0;
+#[cfg(feature = "dev")]
+const OFFLINE_GAP: f32 = 4.0;
+#[cfg(feature = "dev")]
+const OFFLINE_W: f32 = OFFLINE_SLOT_W * 2.0 + OFFLINE_GAP;
+#[cfg(feature = "dev")]
+const OFFLINE_FIELD_Y: f32 = 104.0;
 /// So many lines of a kick reason fit between the title and the buttons before either moves.
 const REASON_LINES: usize = 5;
 /// What stays free above the title and below the buttons of a long reason.
@@ -321,6 +335,10 @@ pub enum Page {
         status: AccountStatus,
         page: usize,
     },
+    #[cfg(feature = "dev")]
+    OfflineNames {
+        name: Field,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -454,6 +472,10 @@ pub struct Menu {
     notice_card: Option<(NoticeCard, Instant)>,
     notice: Option<&'static [&'static str]>,
     accounts_available: bool,
+    #[cfg(feature = "dev")]
+    pub offline: OfflineNames,
+    #[cfg(feature = "dev")]
+    pub offline_enabled: bool,
     button_style: ButtonStyle,
     /// The launcher's theme, when it shows (`launcher_look.rs`), with the text colours worked out for one size.
     look: Option<Arc<crate::launcher_look::Shown>>,
@@ -794,6 +816,16 @@ enum Action {
     KeepAccount,
     Versions,
     PickVersion(usize),
+    #[cfg(feature = "dev")]
+    OfflineNames,
+    #[cfg(feature = "dev")]
+    UseName(usize),
+    #[cfg(feature = "dev")]
+    RemoveName(usize),
+    #[cfg(feature = "dev")]
+    AddName,
+    #[cfg(feature = "dev")]
+    UseAccount,
 }
 
 const PING_WORKERS: usize = 4;
@@ -941,6 +973,10 @@ impl Menu {
             notice_card: None,
             notice: None,
             accounts_available: false,
+            #[cfg(feature = "dev")]
+            offline: OfflineNames::default(),
+            #[cfg(feature = "dev")]
+            offline_enabled: false,
             button_style: ButtonStyle::default(),
             look: None,
             logo_accent: mako_mods::BRAND_BLUE,
@@ -1092,7 +1128,7 @@ impl Menu {
     /// The version switcher, left of the account chip.
     fn version_chip(&self, w: f32) -> Rect {
         let top = self.profile_top();
-        let right = if self.accounts_available {
+        let right = if self.chip_shown() {
             profile_chip::rect(w, top, self.username_w).x - CHIP_GAP
         } else {
             w - profile_chip::MARGIN
@@ -1646,10 +1682,14 @@ impl Menu {
                         id,
                     });
                 }
-                if self.accounts_available {
+                if self.chip_shown() {
+                    #[cfg(not(feature = "dev"))]
+                    let name = &self.username;
+                    #[cfg(feature = "dev")]
+                    let name = self.chip_name(w);
                     items.push(Item {
                         rect: profile_chip::rect(w, self.profile_top(), self.username_w),
-                        label: Cow::Owned(format!("Account: {}", self.username)),
+                        label: Cow::Owned(format!("Account: {name}")),
                         enabled: true,
                         id: Action::Accounts,
                     });
@@ -1869,7 +1909,10 @@ impl Menu {
                 }
                 let slots = ((Self::account_status_y(h) - ACCOUNT_ROWS_Y) / ACCOUNT_ROW_STEP)
                     .floor() as usize;
-                let rows = slots.saturating_sub(1).max(1);
+                let reserved = 1;
+                #[cfg(feature = "dev")]
+                let reserved = reserved + usize::from(self.offline_enabled);
+                let rows = slots.saturating_sub(reserved).max(1);
                 let pages = accounts.len().div_ceil(rows).max(1);
                 let page = (*page).min(pages - 1);
                 let width = (w - 8.0).clamp(0.0, 200.0);
@@ -1920,6 +1963,39 @@ impl Menu {
                     status,
                     AccountStatus::Switching(_) | AccountStatus::Removing(_)
                 );
+                #[cfg(feature = "dev")]
+                if self.offline_enabled {
+                    let y = add_y + ACCOUNT_ROW_STEP;
+                    if self.offline_name().is_some() {
+                        let wide = (w - 8.0).clamp(0.0, OFFLINE_W);
+                        let half = (wide - OFFLINE_GAP) / 2.0;
+                        items.push(item(
+                            cx - wide / 2.0,
+                            y,
+                            half,
+                            "Offline names",
+                            can_go_back,
+                            Action::OfflineNames,
+                        ));
+                        items.push(item(
+                            cx + OFFLINE_GAP / 2.0,
+                            y,
+                            half,
+                            "Use Microsoft account",
+                            can_go_back,
+                            Action::UseAccount,
+                        ));
+                    } else {
+                        items.push(item(
+                            left,
+                            y,
+                            width,
+                            "Offline names",
+                            can_go_back,
+                            Action::OfflineNames,
+                        ));
+                    }
+                }
                 let mut back_width = width;
                 if rows > 0 && pages > 1 {
                     back_width = (width - 8.0).max(0.0) / 3.0;
@@ -1985,6 +2061,61 @@ impl Menu {
                 ));
                 buttons
             }
+            #[cfg(feature = "dev")]
+            Page::OfflineNames { name } => {
+                let active = self.offline.active();
+                let mut items = Vec::new();
+                for (i, saved) in self.offline.names().iter().enumerate() {
+                    let x = cx - OFFLINE_W / 2.0 + (i % 2) as f32 * (OFFLINE_SLOT_W + OFFLINE_GAP);
+                    let y = OFFLINE_ROWS_Y + (i / 2) as f32 * OFFLINE_ROW_STEP;
+                    items.push(Item {
+                        rect: Rect::new(x, y, OFFLINE_SLOT_W - ACCOUNT_REMOVE_W - 2.0, BUTTON_H),
+                        label: if active == Some(saved.as_str()) {
+                            Cow::Owned(format!("> {saved} <"))
+                        } else {
+                            Cow::Owned(saved.clone())
+                        },
+                        enabled: true,
+                        id: Action::UseName(i),
+                    });
+                    items.push(Item {
+                        rect: Rect::new(
+                            x + OFFLINE_SLOT_W - ACCOUNT_REMOVE_W,
+                            y,
+                            ACCOUNT_REMOVE_W,
+                            BUTTON_H,
+                        ),
+                        label: Cow::Borrowed(""),
+                        enabled: true,
+                        id: Action::RemoveName(i),
+                    });
+                }
+                items.push(item(
+                    cx - 100.0,
+                    OFFLINE_FIELD_Y + FIELD_H + 4.0,
+                    200.0,
+                    "Add and use",
+                    offline_names::is_valid(name.text().trim()),
+                    Action::AddName,
+                ));
+                items.push(item(
+                    cx - 155.0,
+                    h - ACCOUNT_FOOTER,
+                    150.0,
+                    "Use Microsoft account",
+                    active.is_some(),
+                    Action::UseAccount,
+                ));
+                items.push(item(
+                    cx + 5.0,
+                    h - ACCOUNT_FOOTER,
+                    150.0,
+                    "Back",
+                    true,
+                    Action::Back,
+                ));
+                items
+            }
         }
     }
 
@@ -2031,7 +2162,7 @@ impl Menu {
     }
 
     fn title_layout(&self, (w, h): (f32, f32)) -> TitleLayout {
-        let top = if self.accounts_available || self.versions_shown() {
+        let top = if self.chip_shown() || self.versions_shown() {
             self.profile_top() + profile_chip::HEIGHT + 4.0
         } else {
             self.profile_top()
@@ -2056,6 +2187,63 @@ impl Menu {
             buttons_top: (start + logo).floor(),
             bar_top: bar_top.floor(),
         }
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn open_offline_names(&mut self) {
+        self.page = Page::OfflineNames {
+            name: Field::new("", offline_names::MAX_NAME_CHARS),
+        };
+    }
+
+    #[cfg(feature = "dev")]
+    pub fn offline_name(&self) -> Option<&str> {
+        self.offline.active().filter(|_| self.offline_enabled)
+    }
+
+    fn chip_shown(&self) -> bool {
+        #[cfg(feature = "dev")]
+        if self.offline_enabled {
+            return true;
+        }
+        self.accounts_available
+    }
+
+    #[cfg(feature = "dev")]
+    fn chip_name(&self, w: f32) -> String {
+        let Some(name) = self.offline_name() else {
+            return self.username.clone();
+        };
+        let marked = format!("{name} (offline)");
+        if profile_chip::rect(w, 0.0, profile_chip::guess(&marked)).w <= w / 2.0 {
+            marked
+        } else {
+            name.to_owned()
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    fn guess_chip(&mut self) {
+        self.username_w = profile_chip::guess(&self.chip_name(self.last_size.0));
+    }
+
+    #[cfg(feature = "dev")]
+    fn draw_account_chip(&self, ui: &mut Ui, rect: Rect, cursor: (f32, f32), w: f32) {
+        if !self.offline_enabled {
+            profile_chip::draw(ui, rect, &self.profile, cursor);
+            return;
+        }
+        let own = self.offline_name().is_none();
+        let profile = Profile {
+            name: self.chip_name(w),
+            face: self.profile.face.filter(|_| own),
+            model: if own {
+                self.profile.model
+            } else {
+                SkinModel::Classic
+            },
+        };
+        profile_chip::draw(ui, rect, &profile, cursor);
     }
 
     pub fn open_accounts(&mut self) {
@@ -2148,6 +2336,10 @@ impl Menu {
                 Rect::new(w / 2.0 - 100.0, 106.0, 200.0, FIELD_H),
             ],
             Page::Direct { .. } => vec![Rect::new(w / 2.0 - 100.0, 116.0, 200.0, FIELD_H)],
+            #[cfg(feature = "dev")]
+            Page::OfflineNames { .. } => {
+                vec![Rect::new(w / 2.0 - 100.0, OFFLINE_FIELD_Y, 200.0, FIELD_H)]
+            }
             _ => Vec::new(),
         }
     }
@@ -2192,6 +2384,36 @@ impl Menu {
                 self.open_accounts();
                 return Some(MenuEvent::Accounts);
             }
+            #[cfg(feature = "dev")]
+            (Action::Accounts | Action::OfflineNames, _) if self.offline_enabled => {
+                self.open_offline_names();
+            }
+            #[cfg(feature = "dev")]
+            (Action::UseName(i), Page::OfflineNames { .. }) => {
+                if self.offline.select(i) {
+                    self.page = Page::Title;
+                    self.guess_chip();
+                }
+            }
+            #[cfg(feature = "dev")]
+            (Action::RemoveName(i), Page::OfflineNames { .. }) => {
+                self.offline.remove(i);
+                self.guess_chip();
+            }
+            #[cfg(feature = "dev")]
+            (Action::AddName, Page::OfflineNames { name }) => {
+                if self.offline.add(&name.text()) {
+                    self.page = Page::Title;
+                    self.guess_chip();
+                }
+            }
+            #[cfg(feature = "dev")]
+            (Action::UseAccount, _) => {
+                self.offline.use_account();
+                self.guess_chip();
+            }
+            #[cfg(feature = "dev")]
+            (Action::Back, Page::OfflineNames { .. }) => self.page = Page::Title,
             (Action::AccountPage(next), Page::Accounts { .. }) => {
                 if let Page::Accounts { page, .. } = &mut self.page {
                     *page = next;
@@ -2209,6 +2431,8 @@ impl Menu {
                 if let Page::Accounts { status, .. } = &mut self.page {
                     *status = AccountStatus::Switching(account.name.clone());
                 }
+                #[cfg(feature = "dev")]
+                self.offline.use_account();
                 return Some(MenuEvent::SwitchAccount(account));
             }
             (
@@ -2572,6 +2796,8 @@ impl Menu {
             KeyCode::Enter | KeyCode::NumpadEnter => match &self.page {
                 Page::Edit { .. } | Page::Direct { .. } => return self.act(Action::Done, lang),
                 Page::Servers { selected: Some(_) } => return self.act(Action::Join, lang),
+                #[cfg(feature = "dev")]
+                Page::OfflineNames { .. } => return self.act(Action::AddName, lang),
                 _ => {}
             },
             KeyCode::ShiftRight if matches!(self.page, Page::Title) => {
@@ -2640,6 +2866,8 @@ impl Menu {
                 ..
             } => Some(if *focus == 0 { name } else { address }),
             Page::Direct { address } => Some(address),
+            #[cfg(feature = "dev")]
+            Page::OfflineNames { name } => Some(name),
             _ => None,
         }
     }
@@ -2681,8 +2909,12 @@ impl Menu {
                 .map(|choice| profile_chip::text_width(ui, choice.version.game_version()))
                 .fold(0.0, f32::max);
         }
-        if title && self.accounts_available {
-            self.username_w = profile_chip::text_width(ui, &self.username);
+        if title && self.chip_shown() {
+            #[cfg(not(feature = "dev"))]
+            let name = &self.username;
+            #[cfg(feature = "dev")]
+            let name = &self.chip_name(w);
+            self.username_w = profile_chip::text_width(ui, name);
         }
         // The renderer draws the panorama behind the UI on these pages.
         let panorama = self.panorama && matches!(self.page, Page::Title | Page::Servers { .. });
@@ -2974,6 +3206,19 @@ impl Menu {
                 );
                 address.draw(ui, font, fields[0], true, blink);
             }
+            #[cfg(feature = "dev")]
+            Page::OfflineNames { name } => {
+                font.draw_centered(ui, w / 2.0, 8.0, "Offline Names", rgb(WHITE));
+                let fields = Self::fields(size, &self.page);
+                font.draw(
+                    ui,
+                    fields[0].x,
+                    fields[0].y - 12.0,
+                    "Player Name",
+                    rgb(GRAY),
+                );
+                name.draw(ui, font, fields[0], true, blink);
+            }
             Page::ConfirmDelete { index } => {
                 let question = self
                     .lang
@@ -3147,7 +3392,10 @@ impl Menu {
         for item in self.items(size) {
             let hover = item.rect.contains(cursor);
             if title && item.id == Action::Accounts {
+                #[cfg(not(feature = "dev"))]
                 profile_chip::draw(ui, item.rect, &self.profile, cursor);
+                #[cfg(feature = "dev")]
+                self.draw_account_chip(ui, item.rect, cursor, w);
             } else if title && item.id == Action::Versions {
                 version_chip::draw(ui, item.rect, self.version, hover);
             } else if title
@@ -3183,6 +3431,10 @@ impl Menu {
                 match item.id {
                     Action::PickAccount(i) => self.draw_account_head(ui, i, item.rect),
                     Action::AskRemove(_) => {
+                        Self::draw_cross(ui, item.rect, item.enabled, self.cursor)
+                    }
+                    #[cfg(feature = "dev")]
+                    Action::RemoveName(_) => {
                         Self::draw_cross(ui, item.rect, item.enabled, self.cursor)
                     }
                     _ => {}
@@ -5325,5 +5577,173 @@ mod tests {
         click_label(&mut m, size, "Delete");
         click_label(&mut m, size, "Delete");
         assert_eq!(names(&m), ["B"]);
+    }
+
+    #[cfg(not(feature = "dev"))]
+    #[test]
+    fn the_title_and_accounts_pages_have_no_name_switcher() {
+        let size = (427.0, 240.0);
+        let mut title = menu();
+        title.set_accounts_available(true);
+        for m in [menu(), title, account_page()] {
+            assert!(!has_label(&m, size, "Offline names"));
+            assert!(!has_label(&m, size, "Use Microsoft account"));
+        }
+    }
+
+    #[cfg(feature = "dev")]
+    mod offline {
+        use super::*;
+
+        fn offline_menu() -> Menu {
+            let mut m = menu();
+            m.offline_enabled = true;
+            m
+        }
+
+        fn rects(m: &Menu, size: (f32, f32)) -> Vec<(String, bool, Rect)> {
+            m.items(size)
+                .into_iter()
+                .map(|i| (i.label.into_owned(), i.enabled, i.rect))
+                .collect()
+        }
+
+        fn type_name(m: &mut Menu, name: &str) {
+            m.key(
+                KeyCode::KeyA,
+                Some(name),
+                false,
+                &Arc::new(Translations::default()),
+            );
+        }
+
+        fn assert_apart(m: &Menu, size: (f32, f32)) {
+            let mut all: Vec<Rect> = m.items(size).iter().map(|i| i.rect).collect();
+            all.extend(Menu::fields(size, &m.page));
+            for (i, a) in all.iter().enumerate() {
+                assert!(a.x >= 0.0 && a.y >= 0.0, "{a:?}");
+                assert!(a.x + a.w <= size.0 && a.y + a.h <= size.1, "{a:?}");
+                for b in &all[i + 1..] {
+                    let across = a.x + a.w <= b.x || b.x + b.w <= a.x;
+                    let down = a.y + a.h <= b.y || b.y + b.h <= a.y;
+                    assert!(across || down, "{a:?} {b:?}");
+                }
+            }
+        }
+
+        #[test]
+        fn offline_names_without_the_mod_change_nothing() {
+            let size = (427.0, 240.0);
+            let mut unused = menu();
+            assert!(unused.offline.add("Steve"));
+            assert_eq!(unused.offline_name(), None);
+            assert_eq!(rects(&unused, size), rects(&menu(), size));
+            unused.set_accounts_available(true);
+            unused.open_accounts();
+            unused.show_accounts(accounts());
+            assert_eq!(rects(&unused, size), rects(&account_page(), size));
+            assert!(!has_label(&unused, size, "Offline names"));
+            assert!(!has_label(&unused, size, "Use Microsoft account"));
+        }
+
+        #[test]
+        fn the_account_button_opens_the_offline_page_without_a_launcher() {
+            let size = (427.0, 240.0);
+            let mut m = offline_menu();
+            assert_eq!(click_label(&mut m, size, "Account: Tester"), None);
+            assert!(matches!(m.page, Page::OfflineNames { .. }));
+            let lang = Arc::new(Translations::default());
+            assert_eq!(m.key(KeyCode::Escape, None, false, &lang), None);
+            assert_eq!(m.page, Page::Title);
+        }
+
+        #[test]
+        fn the_accounts_page_leads_to_the_offline_names() {
+            let size = (427.0, 240.0);
+            let mut m = account_page();
+            m.offline_enabled = true;
+            assert!(!has_label(&m, size, "Use Microsoft account"));
+            assert_apart(&m, size);
+            assert!(m.offline.add("Alex"));
+            assert_apart(&m, size);
+            assert_eq!(click_label(&mut m, size, "Use Microsoft account"), None);
+            assert_eq!(m.offline_name(), None);
+            assert_eq!(click_label(&mut m, size, "Offline names"), None);
+            assert!(matches!(m.page, Page::OfflineNames { .. }));
+        }
+
+        #[test]
+        fn picking_an_account_leaves_the_offline_name() {
+            let size = (427.0, 240.0);
+            let mut m = account_page();
+            m.offline_enabled = true;
+            assert!(m.offline.add("Alex"));
+            assert!(matches!(
+                click_label(&mut m, size, "jeb_"),
+                Some(MenuEvent::SwitchAccount(_))
+            ));
+            assert_eq!(m.offline_name(), None);
+        }
+
+        #[test]
+        fn a_typed_offline_name_is_added_used_and_removed() {
+            let size = (427.0, 240.0);
+            let lang = Arc::new(Translations::default());
+            let mut m = offline_menu();
+            m.open_offline_names();
+            assert!(!enabled(&m, size, Action::AddName));
+            assert!(!enabled(&m, size, Action::UseAccount));
+            type_name(&mut m, "Al");
+            assert!(!enabled(&m, size, Action::AddName));
+            type_name(&mut m, "ex");
+            assert_eq!(click_label(&mut m, size, "Add and use"), None);
+            assert_eq!(m.page, Page::Title);
+            assert_eq!(m.offline_name(), Some("Alex"));
+            assert!(has_label(&m, size, "Account: Alex (offline)"));
+
+            m.open_offline_names();
+            type_name(&mut m, "Steve");
+            m.key(KeyCode::Enter, None, false, &lang);
+            assert_eq!(m.offline_name(), Some("Steve"));
+
+            m.open_offline_names();
+            click_id(&mut m, size, Action::UseName(0));
+            assert_eq!(m.page, Page::Title);
+            assert_eq!(m.offline_name(), Some("Alex"));
+
+            m.open_offline_names();
+            click_id(&mut m, size, Action::RemoveName(0));
+            assert_eq!(m.offline.names(), ["Steve".to_string()]);
+            assert_eq!(m.offline_name(), None);
+
+            click_id(&mut m, size, Action::UseName(0));
+            m.open_offline_names();
+            assert_eq!(click_label(&mut m, size, "Use Microsoft account"), None);
+            assert_eq!(m.offline_name(), None);
+            assert!(matches!(m.page, Page::OfflineNames { .. }));
+            click_label(&mut m, size, "Back");
+            assert!(has_label(&m, size, "Account: Tester"));
+        }
+
+        #[test]
+        fn a_full_offline_page_fits_a_small_screen() {
+            let size = (427.0, 240.0);
+            let mut m = offline_menu();
+            for i in 0..offline_names::MAX_SAVED {
+                assert!(m.offline.add(&format!("Sixteen_Letter_{i}")));
+            }
+            m.open_offline_names();
+            assert_apart(&m, size);
+            let mut ui = Ui::new();
+            ui.begin(854, 480, 2.0);
+            m.draw(
+                &mut ui,
+                &BitmapFont::from_atlas(&[]),
+                Instant::now(),
+                mako_mods::DEFAULT_ACCENT,
+                &Arc::new(Translations::default()),
+            );
+            assert!(ui.typing().is_some());
+        }
     }
 }
