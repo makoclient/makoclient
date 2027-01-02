@@ -1,0 +1,28 @@
+{
+ "name": "lava_flat",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-5, 3, 5], "to": [5, 3, 15], "state": "minecraft:stone"}
+ ],
+ "block_log": {
+  "box": [-5, 3, 5, 5, 5, 15],
+  "ticks": 700,
+  "at": [
+   {"tick": 5, "commands": ["setblock 0 4 10 minecraft:lava"]},
+   {"tick": 160, "commands": ["setblock 0 4 10 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 705, "keys": ""}
+ ]
+}

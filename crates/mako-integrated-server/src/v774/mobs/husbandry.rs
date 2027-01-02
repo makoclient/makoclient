@@ -288,7 +288,7 @@ impl Mob {
         let seed = (self.rng.unit() * 9.0e15) as i64;
         out.broadcast.extend(super::sound_payload(
             snd::CHICKEN_EGG,
-            super::SOURCE_NEUTRAL,
+            super::sounds::SOURCE_NEUTRAL,
             self.position,
             1.0,
             pitch,

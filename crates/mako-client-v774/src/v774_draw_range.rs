@@ -1,6 +1,7 @@
 //! From which distance on an entity is no longer drawn. The real client was asked for every type
-//! at seven pairs of Render Distance and Entity Distance (`EntityRangeProbe`, run 52131342865):
-//! 64 blocks times the mean edge of the hitbox, times the two options, with the exceptions below.
+//! at seven pairs of Render Distance and Entity Distance (`EntityRangeProbe`, run 52131342865, and
+//! 53176649695 for another player): 64 blocks times the mean edge of the hitbox, times the two
+//! options, with the exceptions below.
 
 const BLOCKS_PER_EDGE: f64 = 64.0;
 
@@ -32,7 +33,7 @@ impl DrawRange {
             "phantom" => f64::INFINITY,
             "marker" => 0.0,
             "item_frame" | "glow_item_frame" => 1024.0 * self.0,
-            "arrow" | "spectral_arrow" | "trident" => plain * 10.0 * self.0,
+            "arrow" | "spectral_arrow" | "trident" | "player" => plain * 10.0 * self.0,
             "leash_knot" => 32.0,
             "shulker_bullet" => 128.0,
             "armor_stand" | "breeze_wind_charge" | "dragon_fireball" | "egg" | "ender_pearl"
@@ -54,6 +55,8 @@ mod tests {
         assert_eq!(near, DrawRange::new(8, 1.0));
         assert_eq!(near.of("minecraft:item", 0.25), 16.0);
         assert_eq!(near.of("minecraft:lightning_bolt", 0.0), 64.0);
+        assert_eq!(DrawRange::new(8, 0.5).of("minecraft:player", 1.0), 320.0);
+        assert_eq!(DrawRange::new(8, 0.5).of("minecraft:mannequin", 1.0), 32.0);
         let far = DrawRange::new(32, 2.0);
         assert_eq!(far.of("minecraft:item", 0.25), 80.0);
         assert_eq!(far.of("minecraft:snowball", 0.25), 64.0);

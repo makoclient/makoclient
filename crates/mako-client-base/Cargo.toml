@@ -50,6 +50,7 @@ dev = []
 workspace = true
 
 [dev-dependencies]
+pollster.workspace = true
 tempfile = "3"
 wat = "1"
 zip.workspace = true

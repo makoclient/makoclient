@@ -3,6 +3,8 @@ use crate::MinecraftDir;
 pub const GAME_VERSION: &str = "1.8.9";
 pub const ASSET_INDEX: &str = "1.8";
 pub const MISSING_FILES_EXIT_CODE: i32 = 78;
+/// The game exits with this when no graphics API would start. It has told the player already.
+pub const GRAPHICS_FAILED_EXIT_CODE: i32 = 79;
 const PROBE_TEXTURE: &str = "assets/minecraft/textures/blocks/stone.png";
 
 impl MinecraftDir {

@@ -1,0 +1,29 @@
+{
+ "name": "water_edge",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-10, 3, 4], "to": [10, 3, 24], "state": "minecraft:stone"},
+  {"from": [-2, 6, 12], "to": [2, 6, 16], "state": "minecraft:stone"}
+ ],
+ "block_log": {
+  "box": [-10, 3, 4, 10, 8, 24],
+  "ticks": 320,
+  "at": [
+   {"tick": 5, "commands": ["setblock 0 7 14 minecraft:water"]},
+   {"tick": 140, "commands": ["setblock 0 7 14 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 325, "keys": ""}
+ ]
+}

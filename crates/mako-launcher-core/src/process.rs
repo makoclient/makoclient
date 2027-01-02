@@ -385,18 +385,27 @@ impl ClientProcess {
     pub fn stop(&mut self) -> Result<Session> {
         self.status()?;
         if let Some(child) = &mut self.child {
+            // It was asked to quit and is still there: it hangs.
+            let hung = self.stopping;
             child.kill().context("Could not stop the client.")?;
             child
                 .wait()
                 .context("Could not collect the client exit status.")?;
             self.stopped();
+            // Counted like a crash, so a game that hangs at every start reaches safe mode too.
+            if hung {
+                self.ended = Some(Session {
+                    failed: true,
+                    ..Session::default()
+                });
+            }
         }
         self.crash_report = None;
         self.session = Session::default();
         Ok(self.session.clone())
     }
 
-    /// The player ended this run from the launcher, so however it ended is no crash.
+    /// The player ended this run from the launcher, so how it exited says nothing.
     fn stopped(&mut self) {
         self.child = None;
         self.stopping = false;
@@ -524,6 +533,27 @@ mod tests {
         client.start(&mut fixture("sleep")?, None, None)?;
         client.stop()?;
         assert_eq!(note(), "exit=stopped\n");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_game_that_does_not_answer_the_request_to_quit_counts_as_failed() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ready = dir.path().join("ready");
+        let mut client = ClientProcess::default();
+        let mut game = Command::new("/bin/sh");
+        game.arg("-c")
+            .arg("trap '' TERM; : > \"$0\"; while :; do sleep 0.01; done")
+            .arg(&ready);
+        client.start(&mut game, None, None)?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !ready.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(client.ask_to_quit()?);
+        assert!(!client.stop()?.failed, "the page says stopped");
+        assert!(client.take_ended()?.is_some_and(|session| session.failed));
         Ok(())
     }
 

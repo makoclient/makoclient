@@ -10,7 +10,7 @@ use mako_client_base::{
     stats_data, text, text_field, titles, tooltip, ui_style, unicode_font, v774_settings, visual,
     vitals, wheel, widgets,
 };
-use mako_client_base::{environment, health_tag, tnt_timer, waypoints};
+use mako_client_base::{environment, gpu_start, health_tag, tnt_timer, waypoints};
 #[allow(unused_imports)]
 use mako_client_cosmetics::{
     cape_cloth, coin_toast, coins, cosmetics, cosmetics_sync, model_cosmetics, store, unlocks,
@@ -150,6 +150,10 @@ pub fn run() -> Result<()> {
             Some(text) => telemetry::startup_failed(&text),
             None => telemetry::deliberate_exit(),
         }
+        if error.is::<gpu_start::Failure>() {
+            log::error!("{error:#}");
+            std::process::exit(mako_assets::GRAPHICS_FAILED_EXIT_CODE);
+        }
     }
     result
 }
@@ -271,6 +275,23 @@ fn run_client() -> Result<()> {
         )),
         (None, None) => gpu_recovery::order(mako_render::backend_candidates()),
     };
+    let interactive = !has("--smoke")
+        && benchmark.is_none()
+        && ["MAKO_FRAME_STATS", "MAKO_SHOT_SCENARIO"]
+            .iter()
+            .all(|name| std::env::var_os(name).is_none());
+    let forced = value("--backend").is_some() || wgpu::Backends::from_env().is_some();
+    gpu_start::configure(gpu_start::Choice {
+        candidates: backends.clone(),
+        chosen: value("--prefer-backend")
+            .map(wgpu::Backends::from_comma_list)
+            // Not where a lost device already put another one first.
+            .filter(|chosen| !forced && backends.first() == Some(chosen)),
+        forced,
+        dir: menu::config_dir().filter(|_| interactive && !forced),
+        version: env!("MAKO_RELEASE_VERSION"),
+        interactive,
+    });
     if session.is_none() && OFFLINE_ALLOWED && benchmark.is_none() {
         log::warn!(
             "No Minecraft account: this development build plays offline as {}. Online servers will refuse to let you in; start the client from Mako Launcher (cargo build --release -p mako-client -p mako-launcher, then ./target/release/mako-launcher) and sign in to play on them.",

@@ -115,6 +115,8 @@ const CULL_HALF: f32 = 1.5;
 const CULL_BELOW: f32 = 1.0;
 const CULL_ABOVE: f32 = 3.0;
 const DISTANCE_MARGIN: f32 = 16.0;
+/// The far plane for players: their own range and chunks decide, however high or low they are.
+const PLAYER_FAR: f32 = 4096.0;
 const MAX_LOADED_SKINS: usize = 256;
 const MAX_PARSED_SKINS: usize = 1024;
 
@@ -1796,6 +1798,8 @@ pub struct EntitiesV774Client {
     window_eye: Option<Vec3>,
     shadows_off: bool,
     draw_range: DrawRange,
+    /// The render distance the player chose, within what the server sends.
+    chosen_distance: u32,
     lighting: LightingState,
     sky_lost: u8,
     /// The ticks the server counts for its world.
@@ -2069,10 +2073,14 @@ impl EntityScene<'_> {
     /// What the camera sees, and how far entities are drawn.
     fn view(&self) -> (Frustum, f32) {
         let max_distance = self.reach();
-        let view_proj =
-            self.camera
-                .relative_view_proj_reaching(self.aspect, Mat4::IDENTITY, max_distance);
-        (Frustum::from_view_proj(&view_proj), max_distance)
+        (self.frustum_reaching(max_distance), max_distance)
+    }
+
+    fn frustum_reaching(&self, far: f32) -> Frustum {
+        let view_proj = self
+            .camera
+            .relative_view_proj_reaching(self.aspect, Mat4::IDENTITY, far);
+        Frustum::from_view_proj(&view_proj)
     }
 }
 
@@ -3247,6 +3255,19 @@ impl EntitiesV774Client {
         }
     }
 
+    /// The chunks players show in, whatever the automatic quality mode lowers the rest to.
+    pub fn set_chosen_distance(&mut self, chunks: u32) {
+        self.chosen_distance = chunks;
+    }
+
+    /// Whether a player this far from the eye is in a chunk in view: a square, as in the real
+    /// client, at any height.
+    fn in_chosen_distance(&self, scene: &EntityScene<'_>, from_eye: Vec3) -> bool {
+        let chunks = self.chosen_distance.max(scene.render_distance);
+        let reach = chunks as f32 * 16.0 + DISTANCE_MARGIN;
+        from_eye.x.abs() <= reach && from_eye.z.abs() <= reach
+    }
+
     /// The own body while it is drawn (third person).
     pub fn own_shown(&self) -> Option<(&mako_world_v774::Entity, Stance)> {
         let shown = self.own.active && self.own.shown;
@@ -3328,8 +3349,12 @@ impl EntitiesV774Client {
             Some(_) => self.motions.server_place(entity),
             None => scene.world.place_of(entity),
         };
-        away(told) < self.draw_reach(scene.world, entity, name)
-            && away(feet) <= f64::from(scene.reach())
+        let near = if mako_physics_v774::pose::is_posed_player(name) {
+            self.in_chosen_distance(scene, (DVec3::from_array(feet) - eye).as_vec3())
+        } else {
+            away(feet) <= f64::from(scene.reach())
+        };
+        near && away(told) < self.draw_reach(scene.world, entity, name)
     }
 
     /// How far away the real client still draws this entity.
@@ -3650,6 +3675,7 @@ impl EntitiesV774Client {
             return;
         }
         let (frustum, max_distance) = scene.view();
+        let player_frustum = scene.frustum_reaching(PLAYER_FAR);
         let origin = camera.render_origin().as_dvec3();
         let viewpoint = origin + eye.as_dvec3();
         let billboards = Billboards::new(camera.forward());
@@ -3907,7 +3933,16 @@ impl EntitiesV774Client {
             }
             let absolute = DVec3::new(pose.position[0], pose.position[1], pose.position[2]);
             let position = (absolute - origin).as_vec3();
-            if position.distance_squared(eye) > max_distance * max_distance {
+            let Some(name) = type_name() else {
+                continue;
+            };
+            let player = mako_physics_v774::pose::is_posed_player(name);
+            let near = if player {
+                self.in_chosen_distance(scene, position - eye)
+            } else {
+                position.distance_squared(eye) <= max_distance * max_distance
+            };
+            if !near {
                 continue;
             }
             // The beam that heals a dragon shows even when the dragon is out of view.
@@ -3917,11 +3952,9 @@ impl EntitiesV774Client {
             {
                 self.draw_healing(scene, entity.id, absolute, pose.age, mesh);
             }
-            let Some(name) = type_name() else {
-                continue;
-            };
             let grown = (grown_factor(name, entity) * self.attribute_scale(entity)).max(1.0);
-            if !extent.in_view(position, grown, &frustum) {
+            let seen = if player { &player_frustum } else { &frustum };
+            if !extent.in_view(position, grown, seen) {
                 continue;
             }
             // A spectator is not drawn for players of other game modes (spectators do not burn).
@@ -6824,6 +6857,48 @@ mod tests {
         assert!(near > 0 && near < full, "{near} of {full}");
         assert!(quads(5.0) > full);
         assert_eq!(quads(1.0), full);
+    }
+
+    #[test]
+    fn another_player_shows_wherever_the_real_client_shows_them() {
+        let player = MOB_MODELS
+            .iter()
+            .position(|m| m.name == "minecraft:player")
+            .unwrap() as i32;
+        // The camera looks at `aim`, a player stands there if `there`; Entity Distance is 50 %.
+        let quads = |aim: [f64; 2], there: bool, drawn: u32| {
+            let [x, y] = aim;
+            let mut world = world_with_entities();
+            if there {
+                world.entities.spawn(&spawn(20, 20, player, x, y, 0.0));
+            }
+            let pitch = ((y - 64.0) / x).atan() as f32;
+            let eye = Vec3::new(0.0, 64.0, 0.0);
+            let camera = Camera::new(eye, -std::f32::consts::FRAC_PI_2, pitch);
+            let mut client = EntitiesV774Client::default();
+            client.set_view_options(true, DrawRange::new(drawn, 0.5));
+            client.set_chosen_distance(8);
+            let scene = EntityScene {
+                world: &world,
+                camera: &camera,
+                aspect: 16.0 / 9.0,
+                dt: 0.05,
+                local_id: 99,
+                viewer: Viewer::default(),
+                render_distance: drawn,
+                water: None,
+            };
+            let mut mesh = EntityMeshV774::default();
+            client.fill(&scene, &mut mesh);
+            mesh.quad_count()
+        };
+        let shows = |aim, drawn| quads(aim, true, drawn) > quads(aim, false, drawn);
+        assert!(shows([100.0, 64.0], 8));
+        // Lowered to 4 chunks by the automatic quality mode.
+        assert!(shows([100.0, 64.0], 4));
+        assert!(!shows([200.0, 64.0], 8));
+        // High above, farther than the render distance as the crow flies.
+        assert!(shows([100.0, 264.0], 8));
     }
 
     /// Every type gets the range and the box that its name alone would give it each frame.

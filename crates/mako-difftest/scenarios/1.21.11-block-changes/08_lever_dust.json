@@ -1,0 +1,49 @@
+{
+ "name": "lever_dust",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-2, 3, 1], "to": [18, 3, 3], "state": "minecraft:stone"},
+  {"from": [-1, 4, 2], "to": [-1, 4, 2], "state": "minecraft:lever[face=floor,facing=north]"},
+  {"from": [0, 4, 2], "to": [0, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [1, 4, 2], "to": [1, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [2, 4, 2], "to": [2, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [3, 4, 2], "to": [3, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [4, 4, 2], "to": [4, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [5, 4, 2], "to": [5, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [6, 4, 2], "to": [6, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [7, 4, 2], "to": [7, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [8, 4, 2], "to": [8, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [9, 4, 2], "to": [9, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [10, 4, 2], "to": [10, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [11, 4, 2], "to": [11, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [12, 4, 2], "to": [12, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [13, 4, 2], "to": [13, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [14, 4, 2], "to": [14, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [15, 4, 2], "to": [15, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [16, 4, 2], "to": [16, 4, 2], "state": "minecraft:redstone_wire"},
+  {"from": [14, 3, 2], "to": [14, 3, 2], "state": "minecraft:redstone_lamp"},
+  {"from": [15, 3, 2], "to": [15, 3, 2], "state": "minecraft:redstone_lamp"}
+ ],
+ "block_log": {
+  "box": [-2, 3, 1, 18, 5, 3],
+  "ticks": 80,
+  "updates": true
+ },
+ "steps": [
+  {"ticks": 10, "keys": "", "yaw": 26.57, "pitch": 32.4},
+  {"ticks": 1, "keys": "V"},
+  {"ticks": 29, "keys": ""},
+  {"ticks": 1, "keys": "V"},
+  {"ticks": 44, "keys": ""}
+ ]
+}

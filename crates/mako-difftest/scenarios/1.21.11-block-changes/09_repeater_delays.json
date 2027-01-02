@@ -1,0 +1,42 @@
+{
+ "name": "repeater_delays",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-4, 4, 5], "to": [-4, 4, 5], "state": "minecraft:repeater[facing=north,delay=1]"},
+  {"from": [-4, 4, 6], "to": [-4, 4, 6], "state": "minecraft:redstone_wire"},
+  {"from": [-2, 4, 5], "to": [-2, 4, 5], "state": "minecraft:repeater[facing=north,delay=2]"},
+  {"from": [-2, 4, 6], "to": [-2, 4, 6], "state": "minecraft:redstone_wire"},
+  {"from": [0, 4, 5], "to": [0, 4, 5], "state": "minecraft:repeater[facing=north,delay=3]"},
+  {"from": [0, 4, 6], "to": [0, 4, 6], "state": "minecraft:redstone_wire"},
+  {"from": [2, 4, 5], "to": [2, 4, 5], "state": "minecraft:repeater[facing=north,delay=4]"},
+  {"from": [2, 4, 6], "to": [2, 4, 6], "state": "minecraft:redstone_wire"},
+  {"from": [4, 4, 5], "to": [4, 4, 5], "state": "minecraft:repeater[facing=south,delay=1]"},
+  {"from": [4, 4, 6], "to": [4, 4, 6], "state": "minecraft:redstone_wire"}
+ ],
+ "block_log": {
+  "box": [-5, 3, 3, 5, 5, 7],
+  "ticks": 120,
+  "updates": true,
+  "at": [
+   {"tick": 5, "commands": ["setblock -4 4 4 minecraft:redstone_block", "setblock -2 4 4 minecraft:redstone_block", "setblock 0 4 4 minecraft:redstone_block", "setblock 2 4 4 minecraft:redstone_block", "setblock 4 4 4 minecraft:redstone_block"]},
+   {"tick": 30, "commands": ["setblock -4 4 4 minecraft:air", "setblock -2 4 4 minecraft:air", "setblock 0 4 4 minecraft:air", "setblock 2 4 4 minecraft:air", "setblock 4 4 4 minecraft:air"]},
+   {"tick": 60, "commands": ["setblock -4 4 4 minecraft:redstone_block", "setblock -2 4 4 minecraft:redstone_block", "setblock 0 4 4 minecraft:redstone_block", "setblock 2 4 4 minecraft:redstone_block", "setblock 4 4 4 minecraft:redstone_block"]},
+   {"tick": 61, "commands": ["setblock -4 4 4 minecraft:air", "setblock -2 4 4 minecraft:air", "setblock 0 4 4 minecraft:air", "setblock 2 4 4 minecraft:air", "setblock 4 4 4 minecraft:air"]},
+   {"tick": 90, "commands": ["setblock -4 4 4 minecraft:redstone_block", "setblock -2 4 4 minecraft:redstone_block", "setblock 0 4 4 minecraft:redstone_block", "setblock 2 4 4 minecraft:redstone_block", "setblock 4 4 4 minecraft:redstone_block"]},
+   {"tick": 93, "commands": ["setblock -4 4 4 minecraft:air", "setblock -2 4 4 minecraft:air", "setblock 0 4 4 minecraft:air", "setblock 2 4 4 minecraft:air", "setblock 4 4 4 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 125, "keys": ""}
+ ]
+}

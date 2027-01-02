@@ -10,6 +10,7 @@ use glam::{DVec3, IVec3, Mat4, Vec3};
 use mako_assets::{BlockAtlas, Image, MinecraftDir, ResourcePack, VersionJar};
 use mako_audio::{MusicContext, Volumes};
 use mako_client_base::auto_quality::Quality;
+use mako_client_base::gpu_start::{self, GraphicsStart, WindowOpening};
 use mako_client_base::hardware::{FirstStart, Machine};
 use mako_client_base::quality_control::{GameFrame, QualityControl};
 use mako_integrated_server::{
@@ -41,9 +42,9 @@ use mako_render::shadows::{
 };
 use mako_render::{
     ARMOUR_SLOTS, Boxes, CAPE_SEGMENTS, Camera, Cape, CapeSwing, CartTilt, CloudSettings, DayClock,
-    Dimension, EarlyGpu, EntityMesh, FrameContent, HandArm, HeadItem, INVENTORY_MODEL_SCALE,
-    LabelStyle, Lighting, MapCard, MapCardIcon, MeshQueue, Mesher, MobBeam, MobCrowd, MobDraw,
-    MobInstance, MobKind, MobLook, OriginFrustum, PlayerDraw, PlayerInstance, PlayerPose, Renderer,
+    Dimension, EntityMesh, FrameContent, HandArm, HeadItem, INVENTORY_MODEL_SCALE, LabelStyle,
+    Lighting, MapCard, MapCardIcon, MeshQueue, Mesher, MobBeam, MobCrowd, MobDraw, MobInstance,
+    MobKind, MobLook, OpenedGpu, OriginFrustum, PlayerDraw, PlayerInstance, PlayerPose, Renderer,
     Shadows, SkyState, StandInstance, TerrainSettings, WeatherState, checker_atlas, mob_kind,
     name_tag_anchor, rgb, rgba,
 };
@@ -410,6 +411,8 @@ pub struct App {
     own_death: f32,
     animator: Animator,
     projectiles: Projectiles,
+    /// Where the items of an own world tick, as of the last tick of the game.
+    ground: survival::Ground,
     skins_loaded: bool,
     mobs_loaded: bool,
     glint_clock: f32,
@@ -539,7 +542,9 @@ pub struct App {
     hd_capes: Option<Receiver<crate::cosmetics::DecodedHd>>,
     /// The tile tables were made before the block models were baked.
     block_models_pending: bool,
-    early_gpu: Option<EarlyGpu>,
+    early_graphics: Option<GraphicsStart>,
+    /// The window whose graphics are still opening.
+    opening: Option<Box<WindowOpening>>,
     first_start: Option<FirstStart>,
     quality: QualityControl,
 }
@@ -2018,6 +2023,7 @@ impl App {
             own_death: 0.0,
             animator: Animator::default(),
             projectiles: Projectiles::default(),
+            ground: survival::Ground::default(),
             skins_loaded: false,
             mobs_loaded: false,
             glint_clock: 0.0,
@@ -2145,7 +2151,8 @@ impl App {
             assets,
             hd_capes,
             block_models_pending: false,
-            early_gpu: None,
+            early_graphics: None,
+            opening: None,
             first_start,
             quality: QualityControl::new(measured),
         }
@@ -2153,8 +2160,7 @@ impl App {
 
     /// Call this once the event loop is there: creating it sets how Windows scales this process.
     pub fn open_graphics_early(&mut self) {
-        let first = self.options.backends.first().copied();
-        self.early_gpu = first.and_then(EarlyGpu::start);
+        self.early_graphics = Some(GraphicsStart::early(&self.options.backends));
     }
 
     /// Notes once that the game ended on purpose. On macOS quitting from the menu, the Dock or with Command + Q
@@ -2219,7 +2225,7 @@ impl App {
         self.wallpaper.ask(wallpaper);
     }
 
-    fn create_gfx(&mut self, event_loop: &ActiveEventLoop) -> Result<Gfx> {
+    fn open_game_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
         crate::startup::mark("graphics setup begins");
         let window = Arc::new(
             event_loop
@@ -2242,82 +2248,21 @@ impl App {
         if !display.is_empty() {
             crate::telemetry::set_display_server(display);
         }
-        let size = window.inner_size();
-        let mut failure = None;
-        let mut opened = None;
-        let mut early_error = None;
-        if let Some(early) = self.early_gpu.take() {
-            match early.attach(
-                window.clone(),
-                (size.width, size.height),
-                self.options.vsync && self.game_options.vsync,
-                self.game_options.low_latency,
-                refresh_millihertz(&window),
-            ) {
-                Ok(gpu) => opened = Some(gpu),
-                Err(error) => {
-                    log::warn!("the early graphics device cannot be used: {error}");
-                    early_error = Some(error);
-                }
-            }
-        }
-        let candidates = if opened.is_some() {
-            Vec::new()
-        } else {
-            self.options.backends.clone()
-        };
-        for (attempt, &backends) in candidates.iter().enumerate() {
-            if !EarlyGpu::worth_retrying(backends, early_error.as_ref()) {
-                continue;
-            }
-            let instance = wgpu::Instance::new(
-                wgpu::InstanceDescriptor {
-                    backends,
-                    flags: mako_render::instance_flags(),
-                    ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
-                }
-                .with_env(),
-            );
-            let surface = match instance.create_surface(window.clone()) {
-                Ok(surface) => surface,
-                Err(error) => {
-                    log::warn!("cannot create a {backends:?} surface: {error}");
-                    failure = Some(anyhow::Error::new(error));
-                    continue;
-                }
-            };
-            crate::startup::mark("graphics instance and surface created");
-            match pollster::block_on(Renderer::connect(
-                &instance,
-                surface,
-                (size.width, size.height),
-                self.options.vsync && self.game_options.vsync,
-                self.game_options.low_latency,
-                refresh_millihertz(&window),
-            )) {
-                Ok(gpu) => {
-                    if attempt > 0 {
-                        log::warn!(
-                            "graphics fell back to {:?} because {:?} did not start",
-                            gpu.adapter_info().backend,
-                            candidates[0]
-                        );
-                    }
-                    opened = Some(gpu);
-                    break;
-                }
-                Err(error) => {
-                    log::warn!("cannot start the {backends:?} renderer: {error}");
-                    failure = Some(error.into());
-                }
-            }
-        }
-        let failure = failure.or_else(|| early_error.map(anyhow::Error::new));
-        let gpu = match (opened, failure) {
-            (Some(gpu), _) => gpu,
-            (None, Some(error)) => return Err(error),
-            (None, None) => bail!("no graphics backend is available"),
-        };
+        let start = self
+            .early_graphics
+            .take()
+            .unwrap_or_else(|| GraphicsStart::new(&self.options.backends));
+        self.opening = Some(Box::new(WindowOpening::new(
+            window,
+            TITLE.into(),
+            start,
+            self.options.vsync && self.game_options.vsync,
+            self.game_options.low_latency,
+        )));
+        Ok(())
+    }
+
+    fn create_gfx(&mut self, window: Arc<Window>, gpu: OpenedGpu) -> Result<Gfx> {
         crate::startup::mark("graphics device opened");
         crate::telemetry::set_gpu(gpu.adapter_info());
         crate::telemetry::reached(crate::telemetry::Phase::Device);
@@ -3073,6 +3018,56 @@ impl App {
         }
     }
 
+    fn poll_opening(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(mut opening) = self.opening.take() else {
+            return;
+        };
+        let Some(opened) = opening.poll() else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(WindowOpening::next_poll()));
+            self.opening = Some(opening);
+            return;
+        };
+        let gpu_start::Opened {
+            window,
+            held,
+            notice,
+        } = opening.into_window();
+        let window_id = window.id();
+        event_loop.set_control_flow(ControlFlow::Poll);
+        match opened
+            .map_err(anyhow::Error::new)
+            .and_then(|gpu| self.create_gfx(window, gpu))
+        {
+            Ok(gfx) => {
+                self.gfx = Some(gfx);
+                if let Some(notice) = notice {
+                    self.menu.show_notice(notice);
+                }
+                self.last_frame = Instant::now();
+                self.last_logic = self.last_frame;
+                self.fps_since = self.last_frame;
+                if self.options.singleplayer {
+                    self.enter_default_world();
+                }
+                for event in held {
+                    self.window_event(event_loop, window_id, event);
+                }
+            }
+            Err(error) => self.fail_start(event_loop, error),
+        }
+    }
+
+    fn fail_start(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
+        // Whatever stopped the start after the graphics opened is not theirs.
+        gpu_start::clean_exit();
+        if self.options.benchmark.is_some() {
+            self.fail_benchmark(event_loop, error);
+        } else {
+            self.error = Some(error);
+            event_loop.exit();
+        }
+    }
+
     fn fail_benchmark(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         log::error!("benchmark failed: {error:#}");
         let result = self
@@ -3281,7 +3276,9 @@ impl App {
             .survival
             .as_ref()
             .map_or_else(PlayerData::default, |survival| {
-                survival.snapshot(&self.world, sample.position)
+                survival.snapshot(&self.world, sample.position, |id| {
+                    self.projectiles.dropped_flight(id)
+                })
             });
         data.mobs = Some(self.mobs.saved(sample.position));
         let tiles = self
@@ -3422,6 +3419,7 @@ impl App {
         self.custom_labels.clear();
         self.animator.clear();
         self.projectiles.clear();
+        self.ground = survival::Ground::default();
         self.sounds.reset();
         self.particles.clear();
         self.self_model.clear();
@@ -4515,6 +4513,11 @@ impl App {
         let adventure_mode = self.gamemode == 2;
         let block_ticks = &mut self.block_ticks;
         let local = self.sandbox.is_some();
+        let view = self.game_options.singleplayer_view();
+        let ground = &mut self.ground;
+        if !self.sim.ready(&self.world) {
+            *ground = survival::Ground::default();
+        }
         let held = self.attack_held && !camera_captured;
         let vehicle = self.vehicle;
         board(
@@ -4669,6 +4672,9 @@ impl App {
                         }
                     }
                     if let Some(survival) = survival {
+                        *ground = survival::Ground::around([player.x, player.z], view);
+                        survival
+                            .settle_ground(world, ground, |id| projectiles.dropped_position(id));
                         let picked = survival.tick(world, player, |id| {
                             projectiles.sample(id).map(|sample| sample.position)
                         });
@@ -10345,7 +10351,9 @@ impl App {
             let p = &self.sim.player;
             crate::projectiles::own_hit_box(self.own_id(), [p.x, p.y, p.z], self.gamemode == 1)
         });
-        self.projectiles.advance(dt, &self.world, own_pull, own_box);
+        let ground = self.sandbox.is_some().then_some(self.ground);
+        self.projectiles
+            .advance(dt, &self.world, own_pull, own_box, ground);
         self.flights.advance(dt);
     }
 
@@ -11432,6 +11440,7 @@ impl App {
         self.frames += 1;
         if self.frames == 1 {
             crate::startup::mark("first frame drawn");
+            gpu_start::first_frame();
             crate::telemetry::reached(crate::telemetry::Phase::FirstFrame);
             if let Some(shell) = &mut self.modern {
                 shell.load();
@@ -11549,6 +11558,10 @@ impl ApplicationHandler for App {
             let (gfx, _) = game.detach();
             self.gfx = gfx.map(|(window, renderer)| Gfx { window, renderer });
         }
+        match self.opening.take() {
+            Some(opening) => opening.quit(),
+            None => gpu_start::clean_exit(),
+        }
         self.close_world_save();
         self.wait_for_saves();
         mako_mods::settle_all();
@@ -11557,26 +11570,11 @@ impl ApplicationHandler for App {
     }
 
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.gfx.is_some() || self.hosted.is_some() {
+        if self.gfx.is_some() || self.hosted.is_some() || self.opening.is_some() {
             return;
         }
-        match self.create_gfx(event_loop) {
-            Ok(gfx) => {
-                self.gfx = Some(gfx);
-                self.last_frame = Instant::now();
-                self.last_logic = self.last_frame;
-                self.fps_since = self.last_frame;
-                if self.options.singleplayer {
-                    self.enter_default_world();
-                }
-            }
-            Err(error) if self.options.benchmark.is_some() => {
-                self.fail_benchmark(event_loop, error);
-            }
-            Err(error) => {
-                self.error = Some(error);
-                event_loop.exit();
-            }
+        if let Err(error) = self.open_game_window(event_loop) {
+            self.fail_start(event_loop, error);
         }
     }
 
@@ -11586,6 +11584,12 @@ impl ApplicationHandler for App {
         window_id: WindowId,
         event: WindowEvent,
     ) {
+        if let Some(opening) = &mut self.opening {
+            if opening.hold(event) {
+                event_loop.exit();
+            }
+            return;
+        }
         if let Some(perf) = &mut self.perf {
             perf.window_event(&event);
         }
@@ -12052,6 +12056,10 @@ impl ApplicationHandler for App {
             event_loop.exit();
             return;
         }
+        if self.opening.is_some() {
+            self.poll_opening(event_loop);
+            return;
+        }
         if self.hosted.is_some() {
             let started = self.perf.is_some().then(Instant::now);
             if let Some(game) = &mut self.hosted {
@@ -12508,6 +12516,8 @@ mod tests {
     use mako_render::first_person::hand_projection;
     use mako_world::Entities;
 
+    mod ground_items;
+
     #[test]
     fn what_a_game_without_the_app_wears_is_saved_beside_the_other_settings() {
         let dir = std::env::temp_dir().join(format!("mako-worn-{}", std::process::id()));
@@ -12723,7 +12733,7 @@ mod tests {
                 },
             )
             .unwrap();
-            projectiles.advance(TICK_SECONDS as f32, &world, None, None);
+            projectiles.advance(TICK_SECONDS as f32, &world, None, None, None);
             let ours = [sim.player.x, sim.player.y, sim.player.z];
             let java = ["x", "y", "z"].map(|key| {
                 f64::from_bits(u64::from_str_radix(state[key].as_str().unwrap(), 16).unwrap())
@@ -12805,7 +12815,7 @@ mod tests {
         let mut projectiles = Projectiles::default();
         let tick = |sim: &mut Sim, world: &mut mako_world::World, projectiles: &mut Projectiles| {
             projectiles.sync(&world.entities);
-            projectiles.advance(TICK_SECONDS as f32, world, None, None);
+            projectiles.advance(TICK_SECONDS as f32, world, None, None, None);
             sim.ride_anchor = projectiles.dropped_position(ASTRAL_ITEM);
             let mut packet = None;
             sim.advance(world, TICK_SECONDS as f32, &Input::default(), |phase| {

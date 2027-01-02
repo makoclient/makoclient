@@ -1,0 +1,29 @@
+{
+ "name": "lava_edge",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-6, 3, 5], "to": [6, 3, 17], "state": "minecraft:stone"},
+  {"from": [-1, 5, 10], "to": [1, 5, 12], "state": "minecraft:stone"}
+ ],
+ "block_log": {
+  "box": [-6, 3, 5, 6, 7, 17],
+  "ticks": 900,
+  "at": [
+   {"tick": 5, "commands": ["setblock 0 6 11 minecraft:lava"]},
+   {"tick": 240, "commands": ["setblock 0 6 11 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 905, "keys": ""}
+ ]
+}

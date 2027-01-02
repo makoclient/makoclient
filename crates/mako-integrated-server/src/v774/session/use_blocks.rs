@@ -1,13 +1,17 @@
-//! A use click on a door, trapdoor, fence gate, button or lever.
+//! A use click on a work station, door, trapdoor, fence gate, button or lever.
 
+use mako_physics_v774::Direction;
+use mako_protocol::v774::entities::serverbound::UseItemOn;
 use mako_protocol::v774::play::BlockPos;
 use mako_world_v774::block_sounds::use_event;
 
 use super::{Output, Session, SessionError};
 use crate::v774::mob_sounds::SOUND_CATEGORY_BLOCKS;
 use crate::v774::mobs::named_sound_payload;
+use crate::v774::stations::station;
 use crate::v774::world::ServerWorld;
 
+const CRAFTING_TABLE: &str = "crafting_table";
 const STONE_BUTTON_TICKS: u64 = 20;
 const WOODEN_BUTTON_TICKS: u64 = 30;
 const HINGE_PITCH: f32 = 0.9;
@@ -25,12 +29,12 @@ struct Click {
     pressed: Option<u64>,
 }
 
-fn looks_to(yaw: f32) -> &'static str {
+pub(super) fn looks_to(yaw: f32) -> &'static str {
     let quarter = (f64::from(yaw) / 90.0 + 0.5).floor() as i64;
     FACINGS[quarter.rem_euclid(4) as usize]
 }
 
-fn opposite(facing: &str) -> &'static str {
+pub(super) fn opposite(facing: &str) -> &'static str {
     match facing {
         "south" => "north",
         "west" => "east",
@@ -55,6 +59,12 @@ impl Session {
         world: &mut ServerWorld,
         out: &mut Output,
     ) -> Result<bool, SessionError> {
+        let name = self.config.blocks.short_name(state).unwrap_or_default();
+        let station = station(name);
+        if station.is_some() || name == CRAFTING_TABLE {
+            self.open_table(pos, station, out)?;
+            return Ok(true);
+        }
         let pitch = HINGE_PITCH + 0.1 * self.rng.unit() as f32;
         let Some(click) = self.clicked_block(pos, state, world, pitch) else {
             return Ok(false);
@@ -68,25 +78,47 @@ impl Session {
         for (at, state) in click.changes {
             self.change_block(at, state, world, out)?;
         }
-        let seed = (self.rng.unit() * f64::from(u32::MAX)) as i64;
-        let sound = named_sound_payload(
-            &click.event,
-            SOUND_CATEGORY_BLOCKS,
-            [
-                f64::from(pos.x) + 0.5,
-                f64::from(pos.y) + 0.5,
-                f64::from(pos.z) + 0.5,
-            ],
-            click.volume,
-            click.pitch,
-            seed,
-        );
+        let sound = self.block_sound(&click.event, pos, click.volume, click.pitch);
         if click.client_plays_it {
             out.others.extend(sound);
         } else {
             out.broadcast.extend(sound);
         }
         Ok(true)
+    }
+
+    /// What the real server tells who clicked after every click, whatever it did.
+    pub(super) fn tell_clicked(
+        &self,
+        action: &UseItemOn,
+        world: &mut ServerWorld,
+        out: &mut Output,
+    ) -> Result<(), SessionError> {
+        let pos = action.location;
+        self.resend_block(pos, world, out)?;
+        let Some(face) = Direction::from_id(action.direction) else {
+            return Ok(());
+        };
+        let (dx, dy, dz) = face.offset();
+        let beside = BlockPos {
+            x: pos.x + dx,
+            y: pos.y + dy,
+            z: pos.z + dz,
+        };
+        self.resend_block(beside, world, out)
+    }
+
+    /// A sound in the middle of the block at `pos`.
+    pub(super) fn block_sound(
+        &mut self,
+        event: &str,
+        pos: BlockPos,
+        volume: f32,
+        pitch: f32,
+    ) -> Option<Vec<u8>> {
+        let middle = [pos.x, pos.y, pos.z].map(|v| f64::from(v) + 0.5);
+        let seed = self.rng.seed();
+        named_sound_payload(event, SOUND_CATEGORY_BLOCKS, middle, volume, pitch, seed)
     }
 
     fn clicked_block(

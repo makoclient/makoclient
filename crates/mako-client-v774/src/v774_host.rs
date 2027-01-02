@@ -5,8 +5,9 @@ use anyhow::{Context, Result};
 use mako_assets::MinecraftDir;
 use mako_auth::Endpoints;
 use mako_integrated_server::v774::{
-    Distances, FlatBlocks, Guests, HostConfig, LanDoor, LocalServer, OpenWorld, Pause, PlayerMode,
-    RecipeBook, SavesV774, ServerConfig, SpawnLists, TcpHost, VanillaFiles, item_blocks,
+    Advancements, Distances, FlatBlocks, Guests, HostConfig, LanDoor, LocalServer, OpenWorld,
+    Pause, PlayerMode, RecipeBook, SavesV774, ServerConfig, SpawnLists, TcpHost, VanillaFiles,
+    item_blocks,
 };
 use mako_protocol::v774::address::offline_uuid;
 use mako_world_v774::{BlockRegistry, ItemRegistry};
@@ -14,7 +15,16 @@ use mako_world_v774::{BlockRegistry, ItemRegistry};
 const VERSION_ID: &str = "1.21.11";
 const ITEM_TAG_DIR: &str = "data/minecraft/tags/item/";
 const RECIPE_DIR: &str = "data/minecraft/recipe/";
-const ADVANCEMENT_DIR: &str = "data/minecraft/advancement/recipes/";
+const ADVANCEMENT_DIR: &str = "data/minecraft/advancement/";
+const UNLOCK_DIR: &str = "data/minecraft/advancement/recipes/";
+/// The tabs of the screen, from the first to the last.
+const TABS: [&str; 5] = [
+    "minecraft:story/root",
+    "minecraft:nether/root",
+    "minecraft:end/root",
+    "minecraft:adventure/root",
+    "minecraft:husbandry/root",
+];
 const BIOME_DIR: &str = "data/minecraft/worldgen/biome/";
 
 pub struct Hosted {
@@ -170,7 +180,7 @@ pub(crate) fn read_recipes(items: &ItemRegistry) -> RecipeBook {
         })
         .collect();
     // When each recipe unlocks: the recipe advancements of the same jar.
-    let paths = jar.names_with(ADVANCEMENT_DIR, ".json");
+    let paths = jar.names_with(UNLOCK_DIR, ".json");
     let advancements: Vec<Vec<u8>> = jar.read_all(&paths).into_iter().flatten().collect();
     let book = RecipeBook::load_with_unlocks(items, &files, &advancements, &mut |tag| {
         let path = tag.strip_prefix("minecraft:")?;
@@ -179,6 +189,40 @@ pub(crate) fn read_recipes(items: &ItemRegistry) -> RecipeBook {
     });
     log::info!("1.21.11 crafting: {} recipes", book.len());
     book
+}
+
+/// The advancements of the player's own 1.21.11 jar without those that only unlock recipes, which
+/// `read_recipes` reads.
+pub(crate) fn read_advancements(items: &ItemRegistry) -> Advancements {
+    let Some(mut jar) = MinecraftDir::locate()
+        .ok()
+        .and_then(|dir| dir.version(VERSION_ID).ok())
+    else {
+        log::warn!("the 1.21.11 jar is missing; there are no advancements");
+        return Advancements::default();
+    };
+    let mut paths = jar.names_with(ADVANCEMENT_DIR, ".json");
+    paths.retain(|path| !path.starts_with(UNLOCK_DIR));
+    let mut files: Vec<(String, Vec<u8>)> = paths
+        .iter()
+        .zip(jar.read_all(&paths))
+        .filter_map(|(path, bytes)| {
+            let name = path.strip_prefix(ADVANCEMENT_DIR)?.strip_suffix(".json")?;
+            Some((format!("minecraft:{name}"), bytes.ok()?))
+        })
+        .collect();
+    files.sort_by_key(|(name, _)| {
+        TABS.iter()
+            .position(|tab| tab == name)
+            .unwrap_or(TABS.len())
+    });
+    let all = Advancements::read(&files, items, &mut |tag| {
+        let path = tag.strip_prefix("minecraft:")?;
+        jar.read(&format!("data/minecraft/tags/item/{path}.json"))
+            .ok()
+    });
+    log::info!("1.21.11 advancements: {}", all.len());
+    all
 }
 
 /// What appears in which biome, from the player's own 1.21.11 jar.
@@ -223,6 +267,7 @@ pub fn open_world(
     let items = Arc::new(items.clone());
     let config_with_recipes = ServerConfig {
         recipes: Arc::new(read_recipes(&items)),
+        advancements: Arc::new(read_advancements(&items)),
         spawns: Arc::new(read_spawn_lists()),
         data: crate::v774_host_data::read_game_data(),
         distances: Some(distances.clone()),
@@ -270,6 +315,7 @@ pub fn start(config: HostConfig) -> Result<Hosted> {
                     .map(|items| item_blocks(items, &blocks))
                     .unwrap_or_default(),
                 recipes: Arc::new(items.as_ref().map_or_else(RecipeBook::empty, read_recipes)),
+                advancements: Arc::new(items.as_ref().map(read_advancements).unwrap_or_default()),
                 spawns: Arc::new(read_spawn_lists()),
                 data: crate::v774_host_data::read_game_data(),
                 ..ServerConfig::default()

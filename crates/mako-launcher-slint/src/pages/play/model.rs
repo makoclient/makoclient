@@ -15,6 +15,7 @@ use super::files;
 
 /// The exit code the client uses when the Minecraft files are missing.
 const MISSING_FILES_EXIT_CODE: i32 = 78;
+const GRAPHICS_FAILED_EXIT_CODE: i32 = 79;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pending {
@@ -114,6 +115,9 @@ fn exit_message(snapshot: &Snapshot) -> Option<String> {
     }
     if session.failed && session.exit_code == Some(MISSING_FILES_EXIT_CODE) {
         return Some("The Minecraft files are missing. Press Play to download them.".to_owned());
+    }
+    if session.failed && session.exit_code == Some(GRAPHICS_FAILED_EXIT_CODE) {
+        return Some("The graphics would not start. Open Client Log for details.".to_owned());
     }
     if session.failed {
         return Some(match session.exit_code {

@@ -1897,7 +1897,7 @@ impl Player {
         let [x, y, z] = footing::block_under(self.main_support, self.position, 0.2, world);
         let spring = match world.block_physics(x, y, z).kind {
             BlockKind::Slime => 1.0,
-            BlockKind::Bed => BED_BOUNCE,
+            BlockKind::Bed(_) => BED_BOUNCE,
             _ => return,
         };
         self.velocity[1] = if speed < 0.0 { -speed * spring } else { speed };

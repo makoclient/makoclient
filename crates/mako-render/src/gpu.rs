@@ -154,6 +154,10 @@ pub enum RenderError {
     UnsupportedSurface,
     #[error("invalid block atlas image")]
     InvalidAtlas,
+    #[error("cannot create a surface: {0}")]
+    Surface(#[from] wgpu::CreateSurfaceError),
+    #[error("the graphics driver stopped while opening")]
+    Stopped,
     #[error("cannot read the rendered image back")]
     Readback,
 }
@@ -835,16 +839,22 @@ struct FoundGpu {
 async fn find_gpu(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'static>>,
+    power: wgpu::PowerPreference,
 ) -> Result<FoundGpu, RenderError> {
     let begun = Instant::now();
+    log::info!("asking for a graphics adapter ({power:?})");
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
+            power_preference: power,
             compatible_surface: surface,
             ..Default::default()
         })
         .await?;
     let adapter_time = begun.elapsed();
+    log::info!(
+        "opening the graphics device of {}",
+        describe_adapter(&adapter.get_info())
+    );
     let (device, queue) = open_device(&adapter).await?;
     let gpu = Gpu {
         device,
@@ -861,6 +871,20 @@ async fn find_gpu(
 }
 
 impl FoundGpu {
+    fn attach_with(
+        self,
+        surface: wgpu::Surface<'static>,
+        settings: SurfaceSettings,
+    ) -> Result<OpenedGpu, RenderError> {
+        self.attach(
+            surface,
+            settings.size,
+            settings.vsync,
+            settings.low_latency,
+            settings.refresh_millihertz,
+        )
+    }
+
     fn attach(
         self,
         surface: wgpu::Surface<'static>,
@@ -895,6 +919,10 @@ impl FoundGpu {
             capabilities.present_modes
         );
         config.usage = metal::surface_usage(gpu.adapter_info.backend, capabilities.usages);
+        log::info!(
+            "configuring the surface on {}",
+            describe_adapter(&gpu.adapter_info)
+        );
         surface.configure(&gpu.device, &config);
         let pacing = create_pacing(&config, vsync, refresh_millihertz, false, low_latency);
         Ok(OpenedGpu {
@@ -913,57 +941,171 @@ impl FoundGpu {
     }
 }
 
-/// A graphics device that opens on its own thread while the window is created.
-pub struct EarlyGpu(thread::JoinHandle<Result<(wgpu::Instance, FoundGpu), RenderError>>);
+fn describe_adapter(info: &wgpu::AdapterInfo) -> String {
+    format!(
+        "{} ({:?}, {:?}, driver {} {})",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info
+    )
+}
 
-impl EarlyGpu {
-    /// Only DirectX 12 and Metal can start without a window: the other backends choose the adapter
-    /// by surface.
-    pub fn start(backends: wgpu::Backends) -> Option<Self> {
-        let metal = metal::opens_without_window(backends, cfg!(target_os = "macos"));
-        if backends != wgpu::Backends::DX12 && !metal {
+/// What the surface of a window is set up with.
+#[derive(Debug, Clone, Copy)]
+pub struct SurfaceSettings {
+    pub size: (u32, u32),
+    pub vsync: bool,
+    pub low_latency: bool,
+    pub refresh_millihertz: Option<u32>,
+}
+
+enum Reached {
+    Opened(Box<OpenedGpu>),
+    /// macOS sets up the surface on the main thread.
+    Found(Box<FoundGpu>, Box<wgpu::Surface<'static>>, SurfaceSettings),
+}
+
+type Surfaced = (wgpu::Surface<'static>, SurfaceSettings);
+
+/// A graphics device opening on a thread of its own, so a driver that never answers holds up no window.
+/// Dropping it gives the attempt up: the thread ends as soon as the driver lets it.
+pub struct PendingGpu {
+    instance: mpsc::Receiver<wgpu::Instance>,
+    surface: Option<mpsc::Sender<Surfaced>>,
+    reached: mpsc::Receiver<Result<Reached, RenderError>>,
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Drop for PendingGpu {
+    fn drop(&mut self) {
+        self.abandoned.store(true, Ordering::Relaxed);
+    }
+}
+
+struct Opening {
+    descriptor: wgpu::InstanceDescriptor,
+    power: wgpu::PowerPreference,
+    list_adapters: bool,
+    instance: mpsc::Sender<wgpu::Instance>,
+    surface: mpsc::Receiver<Surfaced>,
+    abandoned: Arc<AtomicBool>,
+}
+
+impl Opening {
+    fn run(self) -> Option<Result<Reached, RenderError>> {
+        let backends = self.descriptor.backends;
+        let surfaceless = self.descriptor.display.is_none();
+        log::info!("starting graphics: {backends:?}");
+        let instance = wgpu::Instance::new(self.descriptor);
+        self.instance.send(instance.clone()).ok()?;
+        if self.list_adapters {
+            log::info!("listing the {backends:?} adapters");
+            for adapter in pollster::block_on(instance.enumerate_adapters(backends)) {
+                log::info!("found {}", describe_adapter(&adapter.get_info()));
+            }
+        }
+        let early = surfaceless
+            .then(|| pollster::block_on(find_gpu(&instance, None, self.power)))
+            .transpose();
+        let early = match early {
+            Ok(early) => early,
+            Err(error) => return Some(Err(error)),
+        };
+        let (surface, settings) = self.surface.recv().ok()?;
+        let found = match early {
+            Some(found) => found,
+            None => match pollster::block_on(find_gpu(&instance, Some(&surface), self.power)) {
+                Ok(found) => found,
+                Err(error) => return Some(Err(error)),
+            },
+        };
+        if self.abandoned.load(Ordering::Relaxed) {
             return None;
         }
+        if cfg!(target_os = "macos") {
+            return Some(Ok(Reached::Found(
+                Box::new(found),
+                Box::new(surface),
+                settings,
+            )));
+        }
+        Some(
+            found
+                .attach_with(surface, settings)
+                .map(|opened| Reached::Opened(Box::new(opened))),
+        )
+    }
+}
+
+impl PendingGpu {
+    /// A `descriptor` without a display handle looks for the adapter before there is a window, which
+    /// only DirectX 12 and Metal can do: the other backends choose the adapter by surface.
+    pub fn start(
+        descriptor: wgpu::InstanceDescriptor,
+        power: wgpu::PowerPreference,
+        list_adapters: bool,
+    ) -> std::io::Result<Self> {
+        let (instance_out, instance) = mpsc::channel();
+        let (surface, surface_in) = mpsc::channel();
+        let (reached_out, reached) = mpsc::channel();
+        let abandoned = Arc::new(AtomicBool::new(false));
+        let opening = Opening {
+            descriptor,
+            power,
+            list_adapters,
+            instance: instance_out,
+            surface: surface_in,
+            abandoned: abandoned.clone(),
+        };
         thread::Builder::new()
             .name("mako-gpu-open".into())
             .spawn(move || {
-                let instance = wgpu::Instance::new(
-                    wgpu::InstanceDescriptor {
-                        backends,
-                        flags: instance_flags(),
-                        ..wgpu::InstanceDescriptor::new_without_display_handle()
-                    }
-                    .with_env(),
-                );
-                let found = pollster::block_on(find_gpu(&instance, None))?;
-                Ok((instance, found))
-            })
-            .map_err(|error| log::warn!("cannot open the graphics device early: {error}"))
-            .ok()
-            .map(Self)
+                if let Some(result) = opening.run() {
+                    drop(reached_out.send(result));
+                }
+            })?;
+        Ok(Self {
+            instance,
+            surface: Some(surface),
+            reached,
+            abandoned,
+        })
     }
 
-    /// Whether `backends` can still open after the early attempt ended with `error`.
-    pub fn worth_retrying(backends: wgpu::Backends, error: Option<&RenderError>) -> bool {
-        backends != wgpu::Backends::DX12 || !matches!(error, Some(RenderError::Adapter(_)))
+    pub fn opens_without_window(backends: wgpu::Backends) -> bool {
+        backends == wgpu::Backends::DX12
+            || metal::opens_without_window(backends, cfg!(target_os = "macos"))
     }
 
-    pub fn attach(
-        self,
+    /// Whether the window has its surface, the last step before the device of most backends.
+    pub fn has_surface(&self) -> bool {
+        self.surface.is_none()
+    }
+
+    /// Takes the opening as far as it goes without waiting. Call it on the thread that owns the window.
+    pub fn poll(
+        &mut self,
         window: impl Into<wgpu::SurfaceTarget<'static>>,
-        size: (u32, u32),
-        vsync: bool,
-        low_latency: bool,
-        refresh_millihertz: Option<u32>,
-    ) -> Result<OpenedGpu, RenderError> {
-        let (instance, found) = self
-            .0
-            .join()
-            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-        let surface = instance
-            .create_surface(window)
-            .map_err(|_| RenderError::UnsupportedSurface)?;
-        found.attach(surface, size, vsync, low_latency, refresh_millihertz)
+        settings: SurfaceSettings,
+    ) -> Option<Result<OpenedGpu, RenderError>> {
+        if self.surface.is_some()
+            && let Ok(instance) = self.instance.try_recv()
+            && let Some(send) = self.surface.take()
+        {
+            log::info!("creating the surface");
+            match instance.create_surface(window) {
+                // A thread that already gave up says why on the other channel.
+                Ok(surface) => drop(send.send((surface, settings))),
+                Err(error) => return Some(Err(error.into())),
+            }
+        }
+        match self.reached.try_recv() {
+            Ok(Ok(Reached::Opened(opened))) => Some(Ok(*opened)),
+            Ok(Ok(Reached::Found(found, surface, settings))) => {
+                Some(found.attach_with(*surface, settings))
+            }
+            Ok(Err(error)) => Some(Err(error)),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err(RenderError::Stopped)),
+        }
     }
 }
 
@@ -1010,13 +1152,13 @@ impl Renderer {
         low_latency: bool,
         refresh_millihertz: Option<u32>,
     ) -> Result<OpenedGpu, RenderError> {
-        find_gpu(instance, Some(&surface)).await?.attach(
-            surface,
-            size,
-            vsync,
-            low_latency,
-            refresh_millihertz,
+        find_gpu(
+            instance,
+            Some(&surface),
+            wgpu::PowerPreference::HighPerformance,
         )
+        .await?
+        .attach(surface, size, vsync, low_latency, refresh_millihertz)
     }
 
     pub fn from_opened(opened: OpenedGpu, atlas: &BlockAtlas) -> Result<Self, RenderError> {
@@ -1035,6 +1177,10 @@ impl Renderer {
             device_time,
         } = opened;
         let built = Instant::now();
+        log::info!(
+            "building the pipelines on {}",
+            describe_adapter(&gpu.adapter_info)
+        );
         let mut renderer = Self::build(Some(surface), gpu, config, atlas, size, pacing);
         log::info!(
             "renderer: adapter {:.1} ms, device {:.1} ms, pipelines and buffers {:.1} ms",
@@ -4556,25 +4702,6 @@ mod tests {
             preferred_backends(Some(Backends::VULKAN), true),
             [Backends::VULKAN]
         );
-    }
-
-    #[test]
-    fn directx_12_is_not_tried_again_after_finding_no_adapter() {
-        use wgpu::Backends;
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: Backends::empty(),
-            ..wgpu::InstanceDescriptor::new_without_display_handle()
-        });
-        let missing = pollster::block_on(instance.request_adapter(&Default::default()))
-            .map(drop)
-            .map_err(RenderError::Adapter)
-            .expect_err("an instance without backends has no adapter");
-        assert!(!EarlyGpu::worth_retrying(Backends::DX12, Some(&missing)));
-        assert!(EarlyGpu::worth_retrying(Backends::all(), Some(&missing)));
-        let surface = RenderError::UnsupportedSurface;
-        assert!(EarlyGpu::worth_retrying(Backends::DX12, Some(&surface)));
-        assert!(EarlyGpu::worth_retrying(Backends::DX12, None));
     }
 
     #[test]

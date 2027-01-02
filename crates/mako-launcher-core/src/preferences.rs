@@ -68,11 +68,19 @@ pub struct Recovery {
     pub api_dropped: bool,
     /// Safe mode crashed too: the next start uses this graphics API.
     pub next_api: Option<GraphicsApi>,
+    /// No graphics API started.
+    pub graphics_failed: bool,
 }
 
 impl Recovery {
     /// What the launcher tells the player.
     pub fn warning(self) -> Option<String> {
+        if self.graphics_failed {
+            return Some(
+                "The game could not start the graphics. Restart the computer, update your graphics driver, close screen recorders and overlays, or choose another Graphics API."
+                    .into(),
+            );
+        }
         if let Some(api) = self.next_api {
             return Some(format!(
                 "The game crashed in safe mode too, so the next start uses {}. If it works, press Turn them back on: Mako keeps {} for you. Updating your graphics driver may help as well.",
@@ -220,6 +228,13 @@ impl Preferences {
         if exit_code == Some(mako_assets::MISSING_FILES_EXIT_CODE) {
             return Recovery::default();
         }
+        // The game tried every graphics API itself, and safe mode changes nothing about that.
+        if exit_code == Some(mako_assets::GRAPHICS_FAILED_EXIT_CODE) {
+            return Recovery {
+                graphics_failed: true,
+                ..Recovery::default()
+            };
+        }
         self.record_session(failed)
     }
 
@@ -249,7 +264,7 @@ impl Preferences {
         Recovery {
             safe_mode: true,
             api_dropped: self.graphics_api.take().is_some(),
-            next_api: None,
+            ..Recovery::default()
         }
     }
 
@@ -499,7 +514,7 @@ mod tests {
             Recovery {
                 safe_mode: true,
                 api_dropped: true,
-                next_api: None
+                ..Recovery::default()
             }
         );
         assert!(preferences.safe_mode);
@@ -522,8 +537,7 @@ mod tests {
             preferences.record_session(true),
             Recovery {
                 safe_mode: true,
-                api_dropped: false,
-                next_api: None
+                ..Recovery::default()
             }
         );
         assert_eq!(preferences.enabled_mods, mods);
@@ -566,6 +580,21 @@ mod tests {
         assert_eq!(preferences.record_exit(true, missing), Recovery::default());
         assert!(!preferences.safe_mode);
         assert!(preferences.record_exit(true, Some(101)).safe_mode);
+    }
+
+    #[test]
+    fn graphics_that_would_not_start_warn_and_do_not_count_as_a_crash() {
+        let mut preferences = Preferences::default();
+        for _ in 0..3 {
+            let recovery =
+                preferences.record_exit(true, Some(mako_assets::GRAPHICS_FAILED_EXIT_CODE));
+            assert!(
+                recovery
+                    .warning()
+                    .is_some_and(|text| text.contains("driver"))
+            );
+        }
+        assert_eq!(preferences, Preferences::default());
     }
 
     #[test]

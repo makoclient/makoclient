@@ -4642,6 +4642,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "png",
+ "pollster",
  "reqwest",
  "rustc-hash 2.1.3",
  "serde",

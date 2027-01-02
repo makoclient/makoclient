@@ -6,14 +6,18 @@ use mako_physics::Aabb;
 use mako_world::inventory::{HOTBAR_SIZE, HOTBAR_START, MAIN_START};
 use mako_world::{
     Entities, Entity, EntityKind, FixedPos, Inventory, ItemStack, MetaValue, OBJECT_ITEM,
-    SLOT_HELD, Worn,
+    SLOT_HELD, World, Worn,
 };
 
+use super::ground::Ground;
 use super::persist::{finite_in_range, restored_stack, saved_stack};
 
 pub const PICKUP_DELAY: u32 = 10;
 pub const DEATH_PICKUP_DELAY: u32 = 40;
-const MAX_SAVED_DROPS: usize = 256;
+const MAX_SAVED_DROPS: usize = 4096;
+/// A player file over 128 MiB does not open. Beyond so many items the data of written books counts.
+const ALWAYS_SAVED_DROPS: usize = 256;
+const MAX_SAVED_TAGS: usize = 8 * 1024 * 1024;
 const MAX_MOTION: f64 = 3.9;
 const DESPAWN_TICKS: u32 = 6000;
 const FIRST_ID: i32 = 0x4000_0000;
@@ -32,6 +36,7 @@ struct Dropped {
     age: u32,
     delay: u32,
     cell: Option<[i32; 3]>,
+    waits: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -131,23 +136,32 @@ impl DropField {
                 age: 0,
                 delay,
                 cell: None,
+                waits: false,
             },
         );
         true
     }
 
-    pub fn saved(&self, entities: &Entities, near: [f64; 3]) -> Vec<SavedDrop> {
+    /// `flight_of` says where an item is now and how it moves.
+    pub fn saved(
+        &self,
+        entities: &Entities,
+        near: [f64; 3],
+        flight_of: impl Fn(i32) -> Option<([f64; 3], [f64; 3])>,
+    ) -> Vec<SavedDrop> {
         let mut found: Vec<_> = self
             .by_id
             .iter()
             .filter_map(|(id, item)| {
-                let entity = entities.get(*id)?;
-                let (x, y, z) = entity.pos.to_blocks();
-                let distance =
-                    (x - near[0]).powi(2) + (y - near[1]).powi(2) + (z - near[2]).powi(2);
+                let (position, motion) = flight_of(*id).or_else(|| {
+                    let motion = entities.get(*id)?.velocity;
+                    let motion = motion.map(|v| f64::from(v) / VELOCITY_SCALE);
+                    Some((entity_position(entities, *id)?, motion))
+                })?;
+                let distance = (0..3).map(|i| (position[i] - near[i]).powi(2)).sum::<f64>();
                 let drop = SavedDrop {
-                    position: [x, y, z],
-                    motion: entity.velocity.map(|v| f64::from(v) / VELOCITY_SCALE),
+                    position,
+                    motion,
                     age: i64::from(item.age),
                     delay: i64::from(item.delay),
                     stack: saved_stack(&item.stack),
@@ -156,10 +170,17 @@ impl DropField {
             })
             .collect();
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut tags = 0;
         found
             .into_iter()
             .take(MAX_SAVED_DROPS)
             .map(|(_, _, drop)| drop)
+            .enumerate()
+            .take_while(|(index, drop)| {
+                tags += drop.stack.tag.as_ref().map_or(0, String::len);
+                *index < ALWAYS_SAVED_DROPS || tags <= MAX_SAVED_TAGS
+            })
+            .map(|(_, drop)| drop)
             .collect()
     }
 
@@ -186,6 +207,19 @@ impl DropField {
         }
     }
 
+    /// Decides which items wait in the next tick.
+    pub fn settle(
+        &mut self,
+        world: &World,
+        ground: &Ground,
+        place_of: impl Fn(i32) -> Option<[f64; 3]>,
+    ) {
+        for (id, item) in &mut self.by_id {
+            let at = place_of(*id).or_else(|| entity_position(&world.entities, *id));
+            item.waits = at.is_some_and(|at| !ground.ticks(world, at));
+        }
+    }
+
     pub fn tick(
         &mut self,
         entities: &mut Entities,
@@ -198,6 +232,9 @@ impl DropField {
         let mut gone = Vec::new();
         let mut flights = Vec::new();
         for (id, item) in &mut self.by_id {
+            if item.waits {
+                continue;
+            }
             item.age += 1;
             item.delay = item.delay.saturating_sub(1);
             if item.age >= DESPAWN_TICKS {
@@ -257,7 +294,8 @@ impl DropField {
     }
 
     fn merge(&mut self, entities: &mut Entities, position_of: &impl Fn(i32) -> Option<[f64; 3]>) {
-        let mut ids: Vec<i32> = self.by_id.keys().copied().collect();
+        let moving = self.by_id.iter().filter(|(_, item)| !item.waits);
+        let mut ids: Vec<i32> = moving.map(|(id, _)| *id).collect();
         ids.sort_unstable();
         let places: HashMap<i32, [f64; 3]> = ids
             .iter()
@@ -472,7 +510,7 @@ mod tests {
         for _ in 0..30 {
             field.tick(&mut entities, &mut inventory, &far, |_| None);
         }
-        let saved = field.saved(&entities, [0.0, 70.0, 0.0]);
+        let saved = field.saved(&entities, [0.0, 70.0, 0.0], |_| None);
         assert_eq!(saved.len(), 2);
         assert_eq!(saved[0].stack.item, 276);
         let text = serde_json::to_string(&saved).expect("json");
@@ -482,7 +520,7 @@ mod tests {
         let mut fresh = Entities::default();
         again.restore(&mut fresh, &parsed);
         assert_eq!(fresh.len(), 2);
-        let back = again.saved(&fresh, [0.0, 70.0, 0.0]);
+        let back = again.saved(&fresh, [0.0, 70.0, 0.0], |_| None);
         assert_eq!(back, saved);
         assert_eq!(back[0].age, 30);
         assert_eq!(back[0].delay, 0);
@@ -593,5 +631,71 @@ mod tests {
         assert_eq!(flights.len(), 1);
         assert!(matches!(flights[0], Pickup::Item { count: 3, .. }));
         assert!(field.take_pickups().is_empty());
+    }
+
+    #[test]
+    fn a_save_holds_many_items_but_never_more_than_can_be_opened() {
+        let saved = |tag: usize| {
+            let mut field = DropField::default();
+            let mut entities = Entities::default();
+            for x in 0..MAX_SAVED_DROPS + 1 {
+                let mut book = stack(387, 1);
+                book.raw_tag = (tag > 0).then(|| vec![7; tag].into_boxed_slice());
+                let at = [x as f64, 70.0, 0.5];
+                assert!(field.spawn(&mut entities, book, at, [0.0; 3], 0));
+            }
+            field.saved(&entities, [0.0; 3], |_| None)
+        };
+        let plain = saved(0);
+        assert_eq!(plain.len(), MAX_SAVED_DROPS);
+        let mut entities = Entities::default();
+        DropField::default().restore(&mut entities, &plain);
+        assert_eq!(entities.len(), MAX_SAVED_DROPS);
+        for tag in [2_000, 32 * 1024] {
+            let books = saved(tag);
+            assert!((ALWAYS_SAVED_DROPS..MAX_SAVED_DROPS).contains(&books.len()));
+            assert!(serde_json::to_vec(&books).unwrap().len() < 14 * 1024 * 1024);
+        }
+    }
+
+    #[test]
+    fn a_stack_does_not_merge_with_one_that_waits_and_nothing_is_lost() {
+        let mut world = World::new();
+        for x in -1..=2 {
+            for z in -1..=1 {
+                world.insert_column(mako_world::ColumnPos { x, z }, mako_world::Column::empty());
+            }
+        }
+        let mut field = DropField::default();
+        let mut inventory = Inventory::default();
+        for (x, count) in [(15.8, 3), (16.2, 5)] {
+            let at = [x, 70.0, 8.5];
+            assert!(field.spawn(&mut world.entities, stack(4, count), at, [0.0; 3], 300));
+        }
+        let mut run = |world: &mut World, player: f64, ticks: u32| {
+            let ground = Ground::around([player, 8.5], 6);
+            for _ in 0..ticks {
+                field.settle(world, &ground, |_| None);
+                let far = near([player, 70.0, 8.5]);
+                field.tick(&mut world.entities, &mut inventory, &far, |_| None);
+            }
+            let mut left: Vec<_> = field
+                .by_id
+                .values()
+                .map(|item| (item.stack.count, item.age, item.delay))
+                .collect();
+            left.sort_unstable();
+            left
+        };
+        assert_eq!(
+            run(&mut world, -56.5, 100),
+            vec![(3, 100, 200), (5, 0, 300)]
+        );
+        assert_eq!(
+            run(&mut world, -500.0, 100),
+            vec![(3, 100, 200), (5, 0, 300)]
+        );
+        assert_eq!(run(&mut world, -40.5, 80), vec![(8, 80, 220)]);
+        assert_eq!(world.entities.len(), 1);
     }
 }

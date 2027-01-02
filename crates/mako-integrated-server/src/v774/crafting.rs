@@ -1,31 +1,35 @@
 //! The crafting menus of the integrated server: the 2x2 grid of the player
 //! menu (menu slots 0 to 4, kept in the player inventory) and the 3x3 grid of
 //! a crafting table. Both share one slot layout: slot 0 is the result, the
-//! grid follows, then the player's storage. Clicks are played out by the same
-//! `MenuCopy` the client predicts them with; taking the result is done here,
-//! since only the server knows what a craft leaves behind.
+//! grid follows, then the player's storage. The windows of the other work
+//! stations (`stations.rs`) lie on the same table, their result slot last.
+//! Clicks are played out by the same `MenuCopy` the client predicts them with;
+//! taking the result is done here, since only the server knows what a craft
+//! leaves behind.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
 use mako_protocol::v774::nbt::Nbt;
 use mako_protocol::v774::slot::{DataComponent, Slot};
 use mako_world_v774::inventory::{
-    CLICK_LEFT, CLICK_RIGHT, CRAFTING_TABLE_CRAFT_SLOTS, CRAFTING_TABLE_SLOTS, MENU_CRAFTING,
-    OpenContainer, PLAYER_MENU_SLOTS, same_kind, stack_limit,
+    CLICK_LEFT, CLICK_RIGHT, OpenContainer, PLAYER_MENU_SLOTS, same_kind, stack_limit,
 };
 use mako_world_v774::menu_click::{MODE_SWAP, MODE_THROW, OFFHAND_BUTTON};
-use mako_world_v774::{InventoryState, ItemRegistry};
+use mako_world_v774::{InventoryState, ItemRegistry, MenuKind};
 
 use mako_protocol::v774::recipe_book::RecipeDisplay;
 
 use super::chests::BlockKey;
+use super::items::Rng;
 use super::maps::MapStore;
 use super::recipes::{GridFill, RecipeBook};
+use super::session::ServerConfig;
+use super::stations::{Bench, Station, Taken};
 
 pub const MODE_PICKUP: i32 = 0;
 pub const MODE_QUICK_MOVE: i32 = 1;
 
-pub const RESULT: usize = 0;
+const RESULT: usize = 0;
 const PLAYER_GRID_WIDTH: usize = 2;
 const TABLE_GRID_WIDTH: usize = 3;
 const PLAYER_STORAGE_START: usize = 9;
@@ -38,7 +42,21 @@ struct Table {
     at: BlockKey,
     id: i32,
     state_id: i32,
-    slots: Vec<Slot>,
+    bench: Bench,
+    /// `None` for the crafting table.
+    station: Option<Box<dyn Station>>,
+}
+
+impl Table {
+    fn kind(&self) -> MenuKind {
+        let station = self.station.as_ref();
+        station.map_or(MenuKind::Crafting, |station| station.kind())
+    }
+
+    fn result(&self) -> Option<usize> {
+        let station = self.station.as_ref();
+        station.map_or(Some(RESULT), |station| station.result())
+    }
 }
 
 /// What a recipe book click did: the menu slots that changed, and the recipe
@@ -48,7 +66,7 @@ pub struct PlaceOutcome {
     pub ghost: Option<RecipeDisplay>,
 }
 
-/// The open crafting menu, the player's own or a crafting table.
+/// The open menu of work: the player's own, a crafting table or another station.
 #[derive(Debug, Default)]
 pub struct Crafting {
     maps: Arc<Mutex<MapStore>>,
@@ -60,15 +78,18 @@ pub struct Crafting {
     awarded: Vec<usize>,
     /// What was thrown on the ground since the last `take_thrown`: results and what found no room.
     thrown: Vec<Slot>,
+    /// What the last `take_result` at a station caused.
+    taken: Taken,
 }
 
 struct Menu<'a> {
     inventory: &'a mut InventoryState,
-    table: Option<&'a mut Vec<Slot>>,
+    table: Option<&'a mut Table>,
     awarded: &'a mut Vec<usize>,
     maps: &'a Mutex<MapStore>,
     made_maps: &'a mut Vec<i32>,
     thrown: &'a mut Vec<Slot>,
+    taken: &'a mut Taken,
 }
 
 fn note(changes: &mut Vec<usize>, slot: usize) {
@@ -87,11 +108,28 @@ impl Menu<'_> {
     }
 
     fn storage_start(&self) -> usize {
-        if self.table.is_some() {
-            CRAFTING_TABLE_CRAFT_SLOTS
+        let table = self.table.as_ref();
+        table.map_or(PLAYER_STORAGE_START, |table| table.bench.slots.len())
+    }
+
+    fn result(&self) -> Option<usize> {
+        let table = self.table.as_ref();
+        table.map_or(Some(RESULT), |table| table.result())
+    }
+
+    fn at_station(&self) -> bool {
+        let table = self.table.as_ref();
+        table.is_some_and(|table| table.station.is_some())
+    }
+
+    /// The slots that are given back when the menu closes.
+    fn inputs(&self) -> impl Iterator<Item = usize> + use<> {
+        let (own, result) = if self.table.is_some() {
+            (0..self.storage_start(), self.result())
         } else {
-            PLAYER_STORAGE_START
-        }
+            (self.grid(), None)
+        };
+        own.filter(move |&slot| Some(slot) != result)
     }
 
     fn grid(&self) -> std::ops::Range<usize> {
@@ -108,16 +146,19 @@ impl Menu<'_> {
 
     fn get(&self, slot: usize) -> &Slot {
         match &self.table {
-            Some(table) if slot < CRAFTING_TABLE_CRAFT_SLOTS => &table[slot],
-            Some(_) => &self.inventory.player_slots[slot - 1],
+            Some(table) if slot < table.bench.slots.len() => &table.bench.slots[slot],
+            Some(table) => {
+                &self.inventory.player_slots[slot - table.bench.slots.len() + PLAYER_STORAGE_START]
+            }
             None => &self.inventory.player_slots[slot],
         }
     }
 
     fn get_mut(&mut self, slot: usize) -> &mut Slot {
+        let start = self.storage_start();
         match &mut self.table {
-            Some(table) if slot < CRAFTING_TABLE_CRAFT_SLOTS => &mut table[slot],
-            Some(_) => &mut self.inventory.player_slots[slot - 1],
+            Some(table) if slot < start => &mut table.bench.slots[slot],
+            Some(_) => &mut self.inventory.player_slots[slot - start + PLAYER_STORAGE_START],
             None => &mut self.inventory.player_slots[slot],
         }
     }
@@ -310,55 +351,122 @@ impl Menu<'_> {
             })
     }
 
-    fn click_result(&mut self, recipes: &RecipeBook, items: &ItemRegistry) -> Vec<usize> {
+    /// Has the station take one result and work out the next.
+    fn take_at_station(
+        &mut self,
+        mut result: Slot,
+        config: &ServerConfig,
+        rng: &mut Rng,
+        changes: &mut Vec<usize>,
+    ) -> Slot {
+        let Some(Table {
+            bench,
+            station: Some(station),
+            ..
+        }) = self.table.as_deref_mut()
+        else {
+            return result;
+        };
+        let before = bench.slots.clone();
+        station.take(bench, config, &mut result, rng, self.taken);
+        self.awarded.extend(self.taken.recipe.take());
+        // The client has emptied the slot.
+        changes.extend(station.result().filter(|slot| !changes.contains(slot)));
+        self.follow(&before, config, changes);
+        result
+    }
+
+    /// Lets the station work out its result after its slots were `before`.
+    fn follow(&mut self, before: &[Slot], config: &ServerConfig, changes: &mut Vec<usize>) {
+        if let Some(Table {
+            bench,
+            station: Some(station),
+            ..
+        }) = self.table.as_deref_mut()
+        {
+            station.follow(bench, config, before);
+            let slots = before.iter().zip(&bench.slots).enumerate();
+            for (slot, _) in slots.filter(|(_, (before, now))| before != now) {
+                note(changes, slot);
+            }
+        }
+    }
+
+    /// Takes one result out of the menu for the player, who has room for it. At a crafting table
+    /// [`Self::crafted`] has to follow once the result has its place.
+    fn take_one(
+        &mut self,
+        result: Slot,
+        config: &ServerConfig,
+        rng: &mut Rng,
+        changes: &mut Vec<usize>,
+    ) -> Slot {
+        if self.at_station() {
+            self.take_at_station(result, config, rng, changes)
+        } else {
+            self.taken(result)
+        }
+    }
+
+    fn click_result(&mut self, result: usize, config: &ServerConfig, rng: &mut Rng) -> Vec<usize> {
         let mut changes = Vec::new();
-        let result = self.get(RESULT).clone();
+        let result = self.get(result).clone();
         if result.is_empty() {
             return changes;
         }
         let cursor = &self.inventory.cursor;
         if cursor.is_empty() {
-            self.inventory.cursor = self.taken(result);
+            self.inventory.cursor = self.take_one(result, config, rng, &mut changes);
         } else if same_kind(cursor, &result)
-            && cursor.count + result.count <= stack_limit(items, &result)
+            && cursor.count + result.count <= stack_limit(&config.items, &result)
         {
             self.inventory.cursor.count += result.count;
+            if self.at_station() {
+                self.take_at_station(result, config, rng, &mut changes);
+            }
         } else {
             return changes;
         }
-        self.crafted(recipes, items, &mut changes);
+        self.crafted(config, &mut changes);
         changes
     }
 
     /// The result was taken: the recipe counts, the grid gives up its items and shows the next one.
-    fn crafted(&mut self, recipes: &RecipeBook, items: &ItemRegistry, changes: &mut Vec<usize>) {
+    fn crafted(&mut self, config: &ServerConfig, changes: &mut Vec<usize>) {
+        if self.at_station() {
+            return;
+        }
         note(changes, RESULT);
-        self.note_crafted(recipes);
-        self.consume_grid(recipes, items, changes);
-        self.refresh_result(recipes, changes);
+        self.note_crafted(&config.recipes);
+        self.consume_grid(&config.recipes, &config.items, changes);
+        self.refresh_result(&config.recipes, changes);
     }
 
-    fn shift_result(&mut self, recipes: &RecipeBook, items: &ItemRegistry) -> Vec<usize> {
+    /// Whether any of `stack` finds a place in the slots of `order`.
+    fn has_room(&self, order: &[usize], stack: &Slot, items: &ItemRegistry) -> bool {
+        let max = stack_limit(items, stack);
+        // A new map takes a slot of its own: without one there is no craft and no id.
+        let alone = zooms(stack);
+        order.iter().any(|&slot| {
+            let held = self.get(slot);
+            held.is_empty() || !alone && same_kind(held, stack) && held.count < max
+        })
+    }
+
+    fn shift_result(&mut self, result: usize, config: &ServerConfig, rng: &mut Rng) -> Vec<usize> {
         let mut changes = Vec::new();
         let order: Vec<usize> = self.main_slots().chain(self.hotbar_slots()).rev().collect();
         loop {
-            let preview = self.get(RESULT).clone();
-            if preview.is_empty() {
+            let preview = self.get(result).clone();
+            if preview.is_empty() || !self.has_room(&order, &preview, &config.items) {
                 break;
             }
-            // A new map takes a slot of its own: without one there is no craft and no id.
-            if zooms(&preview) && order.iter().all(|&slot| !self.get(slot).is_empty()) {
-                break;
-            }
-            let result = self.taken(preview);
+            let taken = self.take_one(preview, config, rng, &mut changes);
             // A craft counts when any of it fits; what does not fit is thrown
             // (real server, oracle scenario c06_shift_max_limited: two of the last four sticks).
-            let left = self.insert(&order, result.clone(), items, &mut changes);
-            if left.count == result.count {
-                break;
-            }
+            let left = self.insert(&order, taken, &config.items, &mut changes);
             self.throw(left);
-            self.crafted(recipes, items, &mut changes);
+            self.crafted(config, &mut changes);
         }
         changes
     }
@@ -366,9 +474,10 @@ impl Menu<'_> {
     /// A number key or the off hand key puts one craft into its slot if that is free.
     fn swap_result(
         &mut self,
+        result: usize,
         button: i8,
-        recipes: &RecipeBook,
-        items: &ItemRegistry,
+        config: &ServerConfig,
+        rng: &mut Rng,
     ) -> Vec<usize> {
         let mut changes = Vec::new();
         let target = match button {
@@ -376,36 +485,37 @@ impl Menu<'_> {
             OFFHAND_BUTTON => self.hotbar_slots().end,
             _ => return changes,
         };
-        let result = self.get(RESULT).clone();
+        let result = self.get(result).clone();
         if result.is_empty() || !self.get(target).is_empty() {
             return changes;
         }
-        *self.get_mut(target) = self.taken(result);
-        // The table's window does not show the off hand.
-        if target < CRAFTING_TABLE_SLOTS {
+        *self.get_mut(target) = self.take_one(result, config, rng, &mut changes);
+        // Only the player's own window shows the off hand.
+        if self.table.is_none() || target < self.hotbar_slots().end {
             note(&mut changes, target);
         }
-        self.crafted(recipes, items, &mut changes);
+        self.crafted(config, &mut changes);
         changes
     }
 
     /// The drop key throws one craft on the ground, with Control all there are.
     fn throw_result(
         &mut self,
+        result: usize,
         all: bool,
-        recipes: &RecipeBook,
-        items: &ItemRegistry,
+        config: &ServerConfig,
+        rng: &mut Rng,
     ) -> Vec<usize> {
         let mut changes = Vec::new();
         if !self.inventory.cursor.is_empty() {
             return changes;
         }
-        let first = self.get(RESULT).item_id;
-        while !self.get(RESULT).is_empty() && self.get(RESULT).item_id == first {
-            let result = self.get(RESULT).clone();
-            let result = self.taken(result);
-            self.thrown.push(result);
-            self.crafted(recipes, items, &mut changes);
+        let first = self.get(result).item_id;
+        while !self.get(result).is_empty() && self.get(result).item_id == first {
+            let one = self.get(result).clone();
+            let one = self.take_one(one, config, rng, &mut changes);
+            self.thrown.push(one);
+            self.crafted(config, &mut changes);
             if !all {
                 break;
             }
@@ -416,17 +526,14 @@ impl Menu<'_> {
     /// Hands the cursor stack and then the grid back to the inventory
     /// (`1.21.11-own-windows/10_table_cake_keys`) and returns what did not fit.
     fn give_back(&mut self, items: &ItemRegistry) -> Vec<Slot> {
-        let order = self.inventory_order();
-        let mut ignored = Vec::new();
         let mut stacks = vec![std::mem::take(&mut self.inventory.cursor)];
-        stacks.extend(self.grid().map(|slot| self.get(slot).clone()));
-        for slot in self.grid().chain([RESULT]) {
+        stacks.extend(self.inputs().map(|slot| self.get(slot).clone()));
+        for slot in self.inputs().chain(self.result()) {
             *self.get_mut(slot) = Slot::empty();
         }
         stacks
             .into_iter()
-            .filter(|stack| !stack.is_empty())
-            .map(|stack| self.insert(&order, stack, items, &mut ignored))
+            .map(|stack| self.inventory.insert_stack(stack, items).1)
             .filter(|rest| !rest.is_empty())
             .collect()
     }
@@ -577,11 +684,12 @@ impl Crafting {
     fn menu<'a>(&'a mut self, inventory: &'a mut InventoryState) -> Menu<'a> {
         Menu {
             inventory,
-            table: self.table.as_mut().map(|table| &mut table.slots),
+            table: self.table.as_mut(),
             awarded: &mut self.awarded,
             maps: &self.maps,
             made_maps: &mut self.made_maps,
             thrown: &mut self.thrown,
+            taken: &mut self.taken,
         }
     }
 
@@ -604,6 +712,10 @@ impl Crafting {
 
     pub fn take_thrown(&mut self) -> Vec<Slot> {
         std::mem::take(&mut self.thrown)
+    }
+
+    pub(super) fn take_taken(&mut self) -> Taken {
+        std::mem::take(&mut self.taken)
     }
 
     /// The container id clients use: 0 for the player menu.
@@ -632,8 +744,11 @@ impl Crafting {
 
     pub fn slot(&self, inventory: &InventoryState, slot: usize) -> Slot {
         match &self.table {
-            Some(table) if slot < CRAFTING_TABLE_CRAFT_SLOTS => table.slots[slot].clone(),
-            Some(_) => inventory.player_slots[slot - 1].clone(),
+            Some(table) if slot < table.bench.slots.len() => table.bench.slots[slot].clone(),
+            Some(table) => {
+                let slot = slot - table.bench.slots.len() + PLAYER_STORAGE_START;
+                inventory.player_slots[slot].clone()
+            }
             None => inventory.player_slots[slot].clone(),
         }
     }
@@ -642,6 +757,7 @@ impl Crafting {
     pub fn contents(&self, inventory: &InventoryState) -> Vec<Slot> {
         match &self.table {
             Some(table) => table
+                .bench
                 .slots
                 .iter()
                 .chain(&inventory.player_slots[PLAYER_STORAGE_START..PLAYER_MENU_SLOTS - 1])
@@ -651,20 +767,70 @@ impl Crafting {
         }
     }
 
+    /// How many slots the open menu shows.
+    pub fn slot_count(&self) -> usize {
+        let table = self.table.as_ref();
+        table.map_or(PLAYER_MENU_SLOTS, |table| {
+            table.bench.slots.len() + STORAGE_SLOTS
+        })
+    }
+
+    /// The slot of the open menu that only gives.
+    pub fn result(&self) -> Option<usize> {
+        let table = self.table.as_ref();
+        table.map_or(Some(RESULT), Table::result)
+    }
+
+    /// The numbers of the open window (Container Set Data) by index.
+    pub fn numbers(&self) -> &[i16] {
+        let table = self.table.as_ref();
+        table.map_or(&[], |table| &table.bench.numbers)
+    }
+
     /// The block of the open table.
     pub fn table(&self) -> Option<BlockKey> {
         self.table.as_ref().map(|table| table.at)
     }
 
-    pub fn open_table(&mut self, at: BlockKey) -> i32 {
+    /// The number of a new window. Chests count with it too.
+    pub fn next_id(&mut self) -> i32 {
         self.last_id = self.last_id % MAX_CONTAINER_ID + 1;
-        self.table = Some(Table {
-            at,
-            id: self.last_id,
-            state_id: 0,
-            slots: vec![Slot::empty(); CRAFTING_TABLE_CRAFT_SLOTS],
-        });
         self.last_id
+    }
+
+    /// Opens the window of a station, or of a crafting table without one.
+    pub(super) fn open_table(&mut self, at: BlockKey, station: Option<Box<dyn Station>>) -> i32 {
+        let id = self.next_id();
+        let mut table = Table {
+            at,
+            id,
+            state_id: 1,
+            bench: Bench {
+                slots: Box::default(),
+                numbers: station.as_ref().map_or(&[][..], |s| s.numbers()).into(),
+            },
+            station,
+        };
+        table.bench.slots = vec![Slot::empty(); table.kind().container_slots()].into();
+        self.table = Some(table);
+        id
+    }
+
+    /// A button of the open window. Returns the menu slots that changed.
+    pub(super) fn press(&mut self, config: &ServerConfig, button: i32) -> Vec<usize> {
+        let Some(Table {
+            bench,
+            station: Some(station),
+            ..
+        }) = &mut self.table
+        else {
+            return Vec::new();
+        };
+        let before = bench.slots.clone();
+        station.button(bench, config, button);
+        (0..before.len())
+            .filter(|&slot| before[slot] != bench.slots[slot])
+            .collect()
     }
 
     /// Takes the result as the click asks for and returns the menu slots that changed. Only the
@@ -672,17 +838,20 @@ impl Crafting {
     pub fn take_result(
         &mut self,
         inventory: &mut InventoryState,
-        recipes: &RecipeBook,
-        items: &ItemRegistry,
+        config: &ServerConfig,
+        rng: &mut Rng,
         button: i8,
         mode: i32,
     ) -> Vec<usize> {
         let mut menu = self.menu(inventory);
+        let Some(result) = menu.result() else {
+            return Vec::new();
+        };
         match (mode, button) {
-            (MODE_PICKUP, CLICK_LEFT | CLICK_RIGHT) => menu.click_result(recipes, items),
-            (MODE_QUICK_MOVE, CLICK_LEFT | CLICK_RIGHT) => menu.shift_result(recipes, items),
-            (MODE_SWAP, _) => menu.swap_result(button, recipes, items),
-            (MODE_THROW, _) => menu.throw_result(button == 1, recipes, items),
+            (MODE_PICKUP, CLICK_LEFT | CLICK_RIGHT) => menu.click_result(result, config, rng),
+            (MODE_QUICK_MOVE, CLICK_LEFT | CLICK_RIGHT) => menu.shift_result(result, config, rng),
+            (MODE_SWAP, _) => menu.swap_result(result, button, config, rng),
+            (MODE_THROW, _) => menu.throw_result(result, button == 1, config, rng),
             _ => Vec::new(),
         }
     }
@@ -693,11 +862,11 @@ impl Crafting {
         if let Some(table) = &self.table {
             inventory.open_container = Some(OpenContainer {
                 id: table.id,
-                kind: MENU_CRAFTING,
+                kind: table.kind().id(),
                 title: Nbt::String(String::new()),
                 state_id: table.state_id,
-                slots: table.slots.clone(),
-                properties: Default::default(),
+                slots: table.bench.slots.to_vec(),
+                properties: (0i16..).zip(table.bench.numbers.iter().copied()).collect(),
                 mount: None,
             });
         }
@@ -708,23 +877,28 @@ impl Crafting {
     pub fn settle(
         &mut self,
         inventory: &mut InventoryState,
-        recipes: &RecipeBook,
+        config: &ServerConfig,
         before: &[Slot],
     ) -> Vec<usize> {
         if let Some(table) = &mut self.table
             && let Some(open) = inventory.open_container.take()
         {
-            table
-                .slots
-                .clone_from_slice(&open.slots[..CRAFTING_TABLE_CRAFT_SLOTS]);
+            for (kept, slot) in table.bench.slots.iter_mut().zip(open.slots) {
+                *kept = slot;
+            }
         }
         let after = self.contents(inventory);
         let mut changes: Vec<usize> = (0..after.len())
             .filter(|&slot| before.get(slot) != after.get(slot))
             .collect();
         let mut menu = self.menu(inventory);
-        if changes.iter().any(|slot| menu.grid().contains(slot)) {
-            menu.refresh_result(recipes, &mut changes);
+        if menu.at_station() {
+            let own = &before[..menu.storage_start()];
+            if changes.iter().any(|&slot| slot < own.len()) {
+                menu.follow(own, config, &mut changes);
+            }
+        } else if changes.iter().any(|slot| menu.grid().contains(slot)) {
+            menu.refresh_result(&config.recipes, &mut changes);
         }
         changes
     }
@@ -741,7 +915,7 @@ impl Crafting {
     ) -> Option<PlaceOutcome> {
         let (placement, display) = recipes.placement(display_id)?;
         let mut menu = self.menu(inventory);
-        if !placement.fits(menu.grid_width()) {
+        if menu.at_station() || !placement.fits(menu.grid_width()) {
             return None;
         }
         let mut changes = Vec::new();
@@ -752,7 +926,7 @@ impl Crafting {
         })
     }
 
-    /// Closes the open menu: the grid and the cursor stack go back to the
+    /// Closes the open menu: the cursor stack and what was put in go back to the
     /// inventory. Returns the stacks that did not fit.
     pub fn close(&mut self, inventory: &mut InventoryState, items: &ItemRegistry) -> Vec<Slot> {
         let rest = self.menu(inventory).give_back(items);
@@ -788,10 +962,18 @@ mod tests {
     ];
 
     struct Fixture {
-        items: ItemRegistry,
-        recipes: RecipeBook,
+        config: ServerConfig,
+        rng: Rng,
         inventory: InventoryState,
         crafting: Crafting,
+    }
+
+    fn config(items: ItemRegistry, recipes: RecipeBook) -> ServerConfig {
+        ServerConfig {
+            items: Arc::new(items),
+            recipes: Arc::new(recipes),
+            ..Default::default()
+        }
     }
 
     impl Fixture {
@@ -800,17 +982,17 @@ mod tests {
             let files: Vec<Vec<u8>> = RECIPES.iter().map(|r| r.as_bytes().to_vec()).collect();
             let recipes = RecipeBook::load(&items, &files, &mut |_| None);
             let mut crafting = Crafting::default();
-            crafting.open_table((0, 0, 0));
+            crafting.open_table((0, 0, 0), None);
             Self {
-                items,
-                recipes,
+                config: config(items, recipes),
+                rng: Rng::new(1),
                 inventory: InventoryState::default(),
                 crafting,
             }
         }
 
         fn id(&self, name: &str) -> i32 {
-            i32::from(self.items.index(name).unwrap())
+            i32::from(self.config.items.index(name).unwrap())
         }
 
         fn stack(&self, name: &str, count: i32) -> Slot {
@@ -826,17 +1008,17 @@ mod tests {
                 return;
             };
             for (slot, stack) in cells {
-                table.slots[*slot] = stack.clone();
+                table.bench.slots[*slot] = stack.clone();
             }
             let mut menu = self.crafting.menu(&mut self.inventory);
-            menu.refresh_result(&self.recipes, &mut Vec::new());
+            menu.refresh_result(&self.config.recipes, &mut Vec::new());
         }
 
         fn take_result(&mut self, button: i8, mode: i32) -> Vec<usize> {
             self.crafting.take_result(
                 &mut self.inventory,
-                &self.recipes,
-                &self.items,
+                &self.config,
+                &mut self.rng,
                 button,
                 mode,
             )
@@ -881,10 +1063,10 @@ mod tests {
         let files = vec![br#"{"type":"minecraft:crafting_special_mapextending"}"#.to_vec()];
         let recipes = RecipeBook::load(&items, &files, &mut |_| None);
         let mut crafting = Crafting::default();
-        crafting.open_table((0, 0, 0));
+        crafting.open_table((0, 0, 0), None);
         let f = Fixture {
-            items,
-            recipes,
+            config: config(items, recipes),
+            rng: Rng::new(1),
             inventory: InventoryState::default(),
             crafting,
         };
@@ -1068,7 +1250,13 @@ mod tests {
 
     fn fill(f: &mut Fixture, display_id: i32, make_all: bool) -> PlaceOutcome {
         f.crafting
-            .place_recipe(&mut f.inventory, &f.recipes, &f.items, display_id, make_all)
+            .place_recipe(
+                &mut f.inventory,
+                &f.config.recipes,
+                &f.config.items,
+                display_id,
+                make_all,
+            )
             .unwrap()
     }
 
@@ -1166,13 +1354,19 @@ mod tests {
         let mut inventory = InventoryState::default();
         assert!(
             player
-                .place_recipe(&mut inventory, &f.recipes, &f.items, 0, false)
+                .place_recipe(&mut inventory, &f.config.recipes, &f.config.items, 0, false)
                 .is_none(),
             "a three by three recipe needs a table"
         );
         assert!(
             player
-                .place_recipe(&mut inventory, &f.recipes, &f.items, 99, false)
+                .place_recipe(
+                    &mut inventory,
+                    &f.config.recipes,
+                    &f.config.items,
+                    99,
+                    false
+                )
                 .is_none(),
             "unknown recipe"
         );

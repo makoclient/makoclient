@@ -70,8 +70,9 @@ pub enum BlockKind {
     /// A snow layer with this many layers (1 to 8); it is `layers - 1` eighths tall.
     SnowLayer(u8),
     Stairs(StairShape),
-    /// A bed: nine pixels tall, and it bounces whoever lands on it.
-    Bed,
+    /// A bed: nine pixels tall, and it bounces whoever lands on it. Under the mattress it has
+    /// only its two legs, on the side this names.
+    Bed(HorizontalFacing),
     Passable,
 }
 
@@ -207,6 +208,50 @@ fn push_stair_boxes(shape: StairShape, bx: f64, by: f64, bz: f64, out: &mut Vec<
     }
 }
 
+/// The legs of a bed stand at its outer end: where the head points, and behind the foot.
+fn bed_legs(facing: Option<&str>, part: Option<&str>) -> HorizontalFacing {
+    let facing = facing
+        .and_then(HorizontalFacing::parse)
+        .unwrap_or(HorizontalFacing::North);
+    if part == Some("head") {
+        return facing;
+    }
+    match facing {
+        HorizontalFacing::North => HorizontalFacing::South,
+        HorizontalFacing::South => HorizontalFacing::North,
+        HorizontalFacing::East => HorizontalFacing::West,
+        HorizontalFacing::West => HorizontalFacing::East,
+    }
+}
+
+fn push_bed_boxes(legs: HorizontalFacing, bx: f64, by: f64, bz: f64, out: &mut Vec<Aabb>) {
+    out.push(Aabb::new(
+        bx,
+        by + BED_LEG,
+        bz,
+        bx + 1.0,
+        by + BED_HEIGHT,
+        bz + 1.0,
+    ));
+    let far = 1.0 - BED_LEG;
+    let corners = match legs {
+        HorizontalFacing::North => [(0.0, 0.0), (far, 0.0)],
+        HorizontalFacing::South => [(0.0, far), (far, far)],
+        HorizontalFacing::West => [(0.0, 0.0), (0.0, far)],
+        HorizontalFacing::East => [(far, 0.0), (far, far)],
+    };
+    for (x, z) in corners {
+        out.push(Aabb::new(
+            bx + x,
+            by,
+            bz + z,
+            bx + x + BED_LEG,
+            by + BED_LEG,
+            bz + z + BED_LEG,
+        ));
+    }
+}
+
 /// The water in a block: `amount` runs from 0 (none) to 8 (a source or falling water); flowing
 /// water of block state `level` 1 to 7 holds `8 - level`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -287,6 +332,7 @@ impl BlockKind {
 }
 
 const BED_HEIGHT: f64 = 9.0 / 16.0;
+const BED_LEG: f64 = 3.0 / 16.0;
 
 impl BlockPhysics {
     pub const AIR: Self = Self {
@@ -565,7 +611,7 @@ fn solid_physics<'a>(
             ..BlockPhysics::AIR
         },
         _ if short.ends_with("_bed") => BlockPhysics {
-            kind: BlockKind::Bed,
+            kind: BlockKind::Bed(bed_legs(property("facing"), property("part"))),
             ..BlockPhysics::SOLID
         },
         _ if short.ends_with("_slab") => BlockPhysics {
@@ -852,7 +898,7 @@ pub fn push_block_boxes(physics: BlockPhysics, x: i32, y: i32, z: i32, out: &mut
             bz + 0.9375,
         )),
         BlockKind::SlabBottom => out.push(Aabb::new(bx, by, bz, bx + 1.0, by + 0.5, bz + 1.0)),
-        BlockKind::Bed => out.push(Aabb::new(bx, by, bz, bx + 1.0, by + BED_HEIGHT, bz + 1.0)),
+        BlockKind::Bed(legs) => push_bed_boxes(legs, bx, by, bz, out),
         BlockKind::SlabTop => out.push(Aabb::new(bx, by + 0.5, bz, bx + 1.0, by + 1.0, bz + 1.0)),
         BlockKind::Stairs(shape) => push_stair_boxes(shape, bx, by, bz, out),
         BlockKind::Tall(shape) => out.extend(
@@ -1687,7 +1733,8 @@ mod tests {
             BlockPhysics::SOLID,
             of(BlockKind::SlabBottom),
             of(BlockKind::SlabTop),
-            of(BlockKind::Bed),
+            of(BlockKind::Bed(HorizontalFacing::North)),
+            of(BlockKind::Bed(HorizontalFacing::East)),
             of(BlockKind::Honey),
             of(BlockKind::SoulSand),
             of(BlockKind::Farmland),
