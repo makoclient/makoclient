@@ -9838,26 +9838,37 @@ impl App {
             self.grabbed = grab;
             return;
         }
+        let (width, height) = gfx.renderer.size();
+        let center = winit::dpi::PhysicalPosition::new(f64::from(width / 2), f64::from(height / 2));
+        // Wayland moves the cursor only while it is locked, and some compositors only with the next frame.
+        let center_locked = || {
+            if display_server(&gfx.window) == "wayland"
+                && let Err(error) = gfx.window.set_cursor_position(center)
+            {
+                log::debug!("cannot move the cursor to the centre: {error}");
+            }
+        };
         if grab {
             match self.platform.grab(&gfx.window, true) {
                 Ok(()) => {
+                    center_locked();
                     gfx.window.set_cursor_visible(false);
                     self.grabbed = true;
                 }
                 Err(error) => log::warn!("cannot grab cursor: {error}"),
             }
         } else {
+            if self.grabbed && gfx.window.has_focus() {
+                center_locked();
+            }
             if let Err(error) = gfx.window.set_cursor_grab(CursorGrabMode::None) {
                 log::warn!("cannot release cursor: {error}");
             }
             gfx.window.set_cursor_visible(true);
-            if self.grabbed {
-                let (width, height) = gfx.renderer.size();
-                let center =
-                    winit::dpi::PhysicalPosition::new(f64::from(width / 2), f64::from(height / 2));
-                if let Err(error) = gfx.window.set_cursor_position(center) {
-                    log::debug!("cannot move the cursor to the centre: {error}");
-                }
+            if self.grabbed
+                && let Err(error) = gfx.window.set_cursor_position(center)
+            {
+                log::debug!("cannot move the cursor to the centre: {error}");
             }
             self.grabbed = false;
             self.mods.freelook.end();
