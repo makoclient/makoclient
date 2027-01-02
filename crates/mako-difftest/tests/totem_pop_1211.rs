@@ -67,9 +67,12 @@ fn the_item_flies_as_in_the_real_client() -> Result {
         for (index, save) in saves.iter().enumerate() {
             let next = saves.get(index + 1).map_or(i64::MAX, |next| next + 1);
             let first = save + 1;
+            // The server's word can come after the first frames of its tick: they still show the
+            // flight before, near the eye, and a new one starts far away.
+            let old = |frame: &&Frame| frame.tick == first && middle(frame.matrix).z > -5.0;
             let flight: Vec<_> = frames
                 .iter()
-                .filter(|frame| (first..next).contains(&frame.tick))
+                .filter(|frame| (first..next).contains(&frame.tick) && !old(frame))
                 .map(|frame| ((frame.tick - first) as f32 + frame.partial, frame.matrix))
                 .collect();
             assert!(flight.len() > 10, "{scene} {save}: {}", flight.len());
