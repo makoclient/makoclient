@@ -23,9 +23,9 @@ impl VersionJar {
         if layers.as_slice().is_empty() {
             return Some(first);
         }
-        let mut merged: Value = serde_json::from_slice(&first).ok()?;
+        let mut merged: Value = crate::loose_json::read(&first).ok()?;
         for layer in layers {
-            let Ok(Value::Object(mut layer)) = serde_json::from_slice(&layer) else {
+            let Ok(Value::Object(mut layer)) = crate::loose_json::read(&layer) else {
                 continue;
             };
             if let Some(Value::Object(over)) = layer.remove("variants")

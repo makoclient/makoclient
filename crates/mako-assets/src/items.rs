@@ -590,7 +590,7 @@ impl VersionJar {
         let (namespace, file) = split_id(path);
         let bytes = self.read(&format!("assets/{namespace}/models/{file}.json"))?;
         let parsed: Arc<Value> = Arc::new(
-            serde_json::from_slice(&bytes)
+            crate::loose_json::read(&bytes)
                 .map_err(|e| crate::Error::UnsupportedImage(format!("{path}: {e}")))?,
         );
         cache.insert(path.to_string(), Arc::clone(&parsed));
@@ -1376,7 +1376,7 @@ fn model_texture(
 /// Where the first frame lies that an animation shows: left, top, width and height. Frames lie in
 /// rows from the top left.
 fn first_frame(meta: &[u8], image: &Image) -> Option<[u32; 4]> {
-    let meta: Value = serde_json::from_slice(meta).ok()?;
+    let meta: Value = crate::loose_json::read(meta).ok()?;
     let animation = meta.get("animation")?;
     let number = |value: &Value| u32::try_from(value.as_u64()?).ok().filter(|n| *n > 0);
     let own = |key: &str| animation.get(key).and_then(number);
@@ -1626,7 +1626,7 @@ fn bake_held_v774(
     let dyed_wolf = item == "wolf_armor_dyed";
     let item = if dyed_wolf { "wolf_armor" } else { item };
     let definition: Value =
-        serde_json::from_slice(&read(&format!("{ITEM_DEFINITIONS}{item}.json"))?).ok()?;
+        crate::loose_json::read(&read(&format!("{ITEM_DEFINITIONS}{item}.json"))?).ok()?;
     let model = definition.get("model");
     let special = model.and_then(|model| own_special(model, item, 0));
     if let Some(sprite) = special.and_then(|node| bake_special_head(read, node)) {
@@ -1923,7 +1923,7 @@ fn bake_held_trident(
     read: &mut dyn FnMut(&str) -> Option<Vec<u8>>,
     model: &str,
 ) -> Option<HeldSprite> {
-    let model: Value = serde_json::from_slice(&read(&format!(
+    let model: Value = crate::loose_json::read(&read(&format!(
         "assets/minecraft/models/item/{model}.json"
     ))?)
     .ok()?;
@@ -2046,7 +2046,8 @@ fn bake_base_v774(read: &mut dyn FnMut(&str) -> Option<Vec<u8>>, base: &str) -> 
             break;
         }
         let model: Value =
-            serde_json::from_slice(&read(&format!("assets/minecraft/models/{path}.json"))?).ok()?;
+            crate::loose_json::read(&read(&format!("assets/minecraft/models/{path}.json"))?)
+                .ok()?;
         next = model
             .get("parent")
             .and_then(Value::as_str)
@@ -2111,7 +2112,7 @@ fn bake_model_with(
     let mut model_json = |model: &str| -> Option<Arc<Value>> {
         let (namespace, path) = model.split_once(':')?;
         let bytes = read(&format!("assets/{namespace}/models/{path}.json"))?;
-        serde_json::from_slice(&bytes).ok().map(Arc::new)
+        crate::loose_json::read(&bytes).ok().map(Arc::new)
     };
     let mut chain = vec![model_json(&model)?];
     while chain.len() < MAX_PARENTS {
@@ -2439,7 +2440,7 @@ fn bake_shield(
         let to = y * HELD_ATLAS as usize * 4;
         rgba[to..to + 64 * 4].copy_from_slice(&texture.rgba[from..from + 64 * 4]);
     }
-    let model: Value = serde_json::from_slice(&read(&format!(
+    let model: Value = crate::loose_json::read(&read(&format!(
         "{ITEM_MODELS}{}.json",
         if blocking {
             "shield_blocking"

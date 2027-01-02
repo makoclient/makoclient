@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use zip::ZipArchive;
 
+use crate::loose_json::{self, whole};
 use crate::{Error, Image, MAX_ENTRY_BYTES, MinecraftDir, Result, decode_png_limited};
 
 const MAX_PACKS: usize = 512;
@@ -75,8 +76,9 @@ struct Metadata {
 #[derive(Deserialize)]
 struct PackInfo {
     /// Packs for 1.21.8 and older. Newer packs name `min_format` (a number or `[major, minor]`).
+    /// The real 1.21.11 client lists a pack whatever stands here.
     #[serde(default)]
-    pack_format: Option<u32>,
+    pack_format: Option<Value>,
     #[serde(default)]
     min_format: Option<Value>,
     #[serde(default)]
@@ -88,11 +90,12 @@ struct PackInfo {
 
 impl PackInfo {
     fn format(&self) -> u32 {
-        let number = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
         self.pack_format
+            .as_ref()
+            .and_then(whole)
             .or_else(|| match self.min_format.as_ref()? {
-                Value::Array(parts) => number(parts.first()?),
-                other => number(other),
+                Value::Array(parts) => whole(parts.first()?),
+                other => whole(other),
             })
             .unwrap_or(0)
     }
@@ -102,13 +105,12 @@ impl PackInfo {
     /// `{min_inclusive, max_inclusive}`) and `pack_format`. Which wins when a pack has several
     /// is our choice, in that order.
     fn formats(&self) -> Option<((u32, u32), (u32, u32))> {
-        let number = |value: &Value| value.as_u64().and_then(|n| u32::try_from(n).ok());
         let version = |value: &Value, minor: u32| match value {
             Value::Array(parts) => Some((
-                number(parts.first()?)?,
-                parts.get(1).and_then(number).unwrap_or(minor),
+                whole(parts.first()?)?,
+                parts.get(1).and_then(whole).unwrap_or(minor),
             )),
-            other => Some((number(other)?, minor)),
+            other => Some((whole(other)?, minor)),
         };
         let range = |low: &Value, high: &Value| Some((version(low, 0)?, version(high, u32::MAX)?));
         if let Some(low) = &self.min_format {
@@ -121,7 +123,7 @@ impl PackInfo {
             }
             Some(one) => range(one, one),
             None => {
-                let format = self.pack_format?;
+                let format = self.pack_format.as_ref().and_then(whole)?;
                 Some(((format, 0), (format, u32::MAX)))
             }
         }
@@ -273,7 +275,7 @@ impl ResourcePack {
 
     fn from_files(name: String, files: PackFiles) -> Result<Self> {
         let bytes = files.read(META, MAX_METADATA_BYTES)?;
-        let metadata: Metadata = serde_json::from_slice(&bytes)?;
+        let metadata: Metadata = loose_json::read(&bytes)?;
         let description = description(&metadata.pack.description);
         let icon = files
             .read(ICON, MAX_ICON_BYTES)
@@ -441,7 +443,9 @@ fn description(value: &Value) -> String {
                     append(extra, out);
                 }
             }
-            _ => {}
+            Value::Number(number) => out.push_str(&number.to_string()),
+            Value::Bool(value) => out.push_str(&value.to_string()),
+            Value::Null => {}
         }
     }
     let mut out = String::new();

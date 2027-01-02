@@ -3,6 +3,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use serde_json::Value;
 
+use crate::loose_json::{self, switch, whole};
 use crate::{BlockAtlas, Image, MipRule, finish_texture};
 
 const MAX_SEQUENCE: usize = 4096;
@@ -33,30 +34,32 @@ struct Meta {
 }
 
 fn meta(json: &[u8]) -> Option<Meta> {
-    let value: Value = serde_json::from_slice(json).ok()?;
+    let value: Value = loose_json::read(json).ok()?;
     let animation = value.get("animation")?;
     let frame_time = animation
         .get("frametime")
-        .and_then(Value::as_u64)
-        .map_or(1, |t| t.clamp(1, u64::from(MAX_FRAME_TIME)) as u32);
+        .and_then(whole)
+        .map_or(1, |t| t.clamp(1, MAX_FRAME_TIME));
     let interpolate = animation
         .get("interpolate")
-        .and_then(Value::as_bool)
+        .and_then(switch)
         .unwrap_or(false);
     let frames = animation
         .get("frames")
         .and_then(Value::as_array)
+        // An empty list counts as none.
+        .filter(|list| !list.is_empty())
         .map(|list| {
             list.iter()
                 .take(MAX_SEQUENCE)
                 .filter_map(|entry| match entry {
-                    Value::Number(n) => Some((u32::try_from(n.as_u64()?).ok()?, None)),
+                    Value::Number(_) => Some((whole(entry)?, None)),
                     Value::Object(o) => {
-                        let index = u32::try_from(o.get("index")?.as_u64()?).ok()?;
+                        let index = whole(o.get("index")?)?;
                         let time = o
                             .get("time")
-                            .and_then(Value::as_u64)
-                            .map(|t| t.clamp(1, u64::from(MAX_FRAME_TIME)) as u32);
+                            .and_then(whole)
+                            .map(|t| t.clamp(1, MAX_FRAME_TIME));
                         Some((index, time))
                     }
                     _ => None,
@@ -512,6 +515,35 @@ mod tests {
         for name in ["portal", "sea_lantern", "prismarine_rough"] {
             assert_eq!(updates(name, false), 0, "{name}");
             assert_eq!(updates(name, true), 1, "{name}");
+        }
+    }
+
+    /// The time, the blending and the order of the frames, for every file that a real client reads.
+    #[test]
+    fn animations_are_read_like_in_the_real_clients() {
+        use crate::loose_json::recorded::{V189, V1211, cases};
+        for text in [V189, V1211] {
+            let mut compared = 0;
+            for case in cases(text, "animation") {
+                // The real client would look for a picture before the first one.
+                let Some(real) = case.read.filter(|_| case.name != "frames_negative") else {
+                    continue;
+                };
+                let ours = meta(&case.bytes).map(|meta| {
+                    let frames = meta.frames.unwrap_or_default();
+                    let time = |&(_, own): &(u32, Option<u32>)| own.unwrap_or(meta.frame_time);
+                    serde_json::json!({
+                        "time": meta.frame_time,
+                        "interpolate": meta.interpolate,
+                        "frames": frames.iter().map(|frame| frame.0).collect::<Vec<_>>(),
+                        "times": frames.iter().map(time).collect::<Vec<_>>(),
+                    })
+                });
+                let ours = ours.unwrap_or_else(|| "no section".into());
+                assert_eq!(ours, real, "{}", case.name);
+                compared += 1;
+            }
+            assert!(compared > 20, "{compared}");
         }
     }
 }

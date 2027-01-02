@@ -304,7 +304,7 @@ impl VersionJar {
             let Some(model) = self
                 .read(&format!("assets/minecraft/models/{path}.json"))
                 .ok()
-                .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                .and_then(|bytes| crate::loose_json::read::<Value>(&bytes).ok())
             else {
                 break;
             };
