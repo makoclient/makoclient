@@ -110,6 +110,17 @@ const fn key(label: &'static str, help: &'static str, default: KeyBind) -> Setti
     }
 }
 
+const fn auto_text_key(key: &'static str, label: &'static str) -> SettingDef {
+    SettingDef {
+        key,
+        label,
+        help: "Type a message or a /command and set the key that sends it. One press sends it once.",
+        kind: SettingKind::Key {
+            default: KeyBind::NONE,
+        },
+    }
+}
+
 const fn range(
     key: &'static str,
     label: &'static str,
@@ -780,6 +791,24 @@ pub const BUILTIN: &[ModInfo] = &[
             BORDER,
             BORDER_COLOR,
             MATCH_THEME,
+        ],
+    },
+    ModInfo {
+        id: crate::AUTO_TEXT,
+        name: "Auto text",
+        description: "Sends a chat message or a command you wrote when you press its key.",
+        category: Category::PvpHud,
+        new: true,
+        hud: None,
+        settings: &[
+            auto_text_key("key_1", "Text 1"),
+            auto_text_key("key_2", "Text 2"),
+            auto_text_key("key_3", "Text 3"),
+            auto_text_key("key_4", "Text 4"),
+            auto_text_key("key_5", "Text 5"),
+            auto_text_key("key_6", "Text 6"),
+            auto_text_key("key_7", "Text 7"),
+            auto_text_key("key_8", "Text 8"),
         ],
     },
     ModInfo {

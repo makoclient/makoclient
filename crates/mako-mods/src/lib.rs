@@ -1,4 +1,5 @@
 pub mod active_theme;
+mod auto_text;
 mod catalog;
 mod clicks;
 mod combo;
@@ -33,6 +34,7 @@ mod trade;
 mod waypoints;
 mod zoom;
 
+pub use auto_text::{AUTO_TEXT_KEYS, AUTO_TEXT_SLOTS, MAX_AUTO_TEXT_CHARS, auto_text_slot};
 pub use catalog::{
     BUILTIN, COUNTER_ITEMS, Category, FREELOOK_MODES, KILL_SOUND_NAMES, ModInfo, STYLE_KEYS,
     SettingDef, SettingKind, find,
@@ -112,6 +114,7 @@ pub const ITEM_COUNTER: &str = "item_counter";
 pub const PLAYTIME: &str = "playtime";
 pub const DAY_COUNTER: &str = "day_counter";
 pub const STOPWATCH: &str = "stopwatch";
+pub const AUTO_TEXT: &str = "auto_text";
 pub const RECONNECT: &str = "reconnect";
 pub const COMBO: &str = "combo_counter";
 pub const TRADE_INDICATOR: &str = "trade_indicator";

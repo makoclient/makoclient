@@ -6868,6 +6868,16 @@ impl App {
         }
     }
 
+    fn auto_text_for(&self, code: Option<i32>) -> Option<String> {
+        if !self.mods.active(mako_mods::AUTO_TEXT) {
+            return None;
+        }
+        self.mods
+            .config
+            .auto_text_for(code?, |held| self.held_codes.contains(&held))
+            .map(str::to_owned)
+    }
+
     fn sneak_flying(&self) -> bool {
         self.free_fly || self.sim.player.abilities.flying
     }
@@ -6963,6 +6973,14 @@ impl App {
             && self.mod_key(mako_mods::PACK_DISPLAY, code, pressed)
         {
             self.open_pack_organizer();
+            return true;
+        }
+        if !synthetic
+            && pressed
+            && !repeat
+            && let Some(text) = self.auto_text_for(code)
+        {
+            self.send_typed_chat(&text);
             return true;
         }
         let bind = match trigger {
@@ -14183,6 +14201,32 @@ mod tests {
         assert!(app.mods.stopwatch.is_running());
         assert!(app.playing_bind(mouse, true, false, false));
         assert!(!app.mods.stopwatch.is_running());
+    }
+
+    #[test]
+    fn an_auto_text_key_sends_once_per_press_and_only_when_enabled() {
+        let mut app = zoom_app();
+        let mouse = LookTrigger::Mouse(MouseButton::Back);
+        app.player_name = "Steve".into();
+        app.mods.config.set_auto_text(0, "hello there");
+        assert!(app.mods.config.set_value(
+            mako_mods::AUTO_TEXT,
+            "key_1",
+            SettingValue::Key(back_button())
+        ));
+        let lines = |app: &App| app.hud.chat_message_texts().len();
+        let before = lines(&app);
+        assert!(!app.playing_bind(mouse, true, false, false));
+        app.playing_bind(mouse, false, false, false);
+        assert_eq!(lines(&app), before);
+        app.mods.toggle(mako_mods::AUTO_TEXT);
+        assert!(app.playing_bind(mouse, true, false, false));
+        app.playing_bind(mouse, true, true, false);
+        app.playing_bind(mouse, true, false, true);
+        app.playing_bind(mouse, false, false, false);
+        assert_eq!(lines(&app), before + 1);
+        assert!(app.playing_bind(mouse, true, false, false));
+        assert_eq!(lines(&app), before + 2);
     }
 
     #[test]

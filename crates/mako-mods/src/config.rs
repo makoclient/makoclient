@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use rustc_hash::FxHashMap;
 use serde_json::{Map, Value};
 
+use crate::auto_text::{AUTO_TEXT_KEYS, AUTO_TEXT_SLOTS, clean_auto_text};
 use crate::catalog::{BUILTIN, ModInfo, SettingKind};
 use crate::nick::{DEFAULT_NICK, MAX_NICK_CHARS, ampersand_to_codes, clean_nick_text};
 use crate::{
@@ -141,6 +142,7 @@ pub struct ModConfig {
     states: Vec<State>,
     crosshair_pixels: Option<CrosshairPixels>,
     nick_text: String,
+    auto_texts: [String; AUTO_TEXT_SLOTS],
     pub hud_editor: HudEditorSettings,
     pub menu_theme: MenuTheme,
     pub button_style: ButtonStyle,
@@ -314,6 +316,7 @@ impl Default for ModConfig {
             states: BUILTIN.iter().map(State::new).collect(),
             crosshair_pixels: None,
             nick_text: DEFAULT_NICK.to_string(),
+            auto_texts: Default::default(),
             hud_editor: HudEditorSettings::default(),
             menu_theme: MenuTheme::default(),
             button_style: ButtonStyle::default(),
@@ -665,6 +668,13 @@ impl ModConfig {
             {
                 config.nick_text = clean_nick(text);
             }
+            if info.id == crate::AUTO_TEXT
+                && let Some(texts) = entry.get("texts").and_then(Value::as_array)
+            {
+                for (own, text) in config.auto_texts.iter_mut().zip(texts) {
+                    *own = clean_auto_text(text.as_str().unwrap_or_default());
+                }
+            }
             if info.id == CUSTOM_CROSSHAIR {
                 config.crosshair_pixels = entry
                     .get("pixels")
@@ -707,6 +717,9 @@ impl ModConfig {
             }
             if info.id == NICK_HIDER {
                 entry.insert("text".into(), Value::from(self.nick_text.as_str()));
+            }
+            if info.id == crate::AUTO_TEXT {
+                entry.insert("texts".into(), Value::from(self.auto_texts.as_slice()));
             }
             if let Some(p) = state.placement {
                 entry.insert("hud".into(), placement_to(p));
@@ -935,6 +948,9 @@ impl ModConfig {
         if id == NICK_HIDER {
             self.nick_text = DEFAULT_NICK.to_string();
         }
+        if id == crate::AUTO_TEXT {
+            self.auto_texts = Default::default();
+        }
         if id == crate::SHADERS {
             self.shader_pack = None;
         }
@@ -965,6 +981,38 @@ impl ModConfig {
 
     pub fn set_nick_text(&mut self, text: &str) {
         self.nick_text = clean_nick(&ampersand_to_codes(text));
+    }
+
+    pub fn auto_text(&self, slot: usize) -> &str {
+        self.auto_texts.get(slot).map_or("", String::as_str)
+    }
+
+    pub fn set_auto_text(&mut self, slot: usize, text: &str) {
+        if let Some(own) = self.auto_texts.get_mut(slot) {
+            *own = clean_auto_text(text);
+        }
+    }
+
+    /// The text of the first slot whose key was just pressed. Slots without a text leave their key alone.
+    pub fn auto_text_for(&self, code: i32, held: impl Fn(i32) -> bool) -> Option<&str> {
+        AUTO_TEXT_KEYS
+            .iter()
+            .zip(&self.auto_texts)
+            .find(|(key, text)| {
+                !text.is_empty() && self.key(crate::AUTO_TEXT, key).pressed(code, &held)
+            })
+            .map(|(_, text)| text.as_str())
+    }
+
+    pub fn copy_auto_text(&mut self, own: &Self) {
+        self.auto_texts.clone_from(&own.auto_texts);
+        for key in AUTO_TEXT_KEYS {
+            self.set_value(
+                crate::AUTO_TEXT,
+                key,
+                SettingValue::Key(own.key(crate::AUTO_TEXT, key)),
+            );
+        }
     }
 }
 
@@ -1178,6 +1226,35 @@ mod tests {
         let json = r#"{"mods":{"nick_hider":{"text":"§zA§cB§r"}}}"#;
         let config = ModConfig::from_json(json).unwrap();
         assert_eq!(config.nick_text(), "A§cB§r");
+    }
+
+    #[test]
+    fn auto_texts_round_trip_and_answer_only_their_key() {
+        let mut config = ModConfig::default();
+        config.set_auto_text(0, "/spawn");
+        config.set_auto_text(2, " gg ");
+        config.set_auto_text(AUTO_TEXT_SLOTS, "nowhere");
+        for (key, code) in [("key_1", 22), ("key_2", 23), ("key_3", 23)] {
+            let bind = SettingValue::Key(KeyBind::single(code));
+            assert!(config.set_value(crate::AUTO_TEXT, key, bind));
+        }
+        let loaded = ModConfig::from_json(&config.to_json()).unwrap();
+        assert_eq!(loaded, config);
+        assert_eq!(loaded.auto_text_for(22, |_| false), Some("/spawn"));
+        assert_eq!(loaded.auto_text_for(23, |_| false), Some("gg"));
+        assert_eq!(loaded.auto_text_for(24, |_| false), None);
+        config.reset(crate::AUTO_TEXT);
+        assert_eq!(config, ModConfig::default());
+    }
+
+    #[test]
+    fn broken_auto_texts_are_cleaned_or_dropped() {
+        let json = r#"{"mods":{"auto_text":{"texts":[5,"a\nb",null,"4","5","6","7","8","9"]}}}"#;
+        let config = ModConfig::from_json(json).unwrap();
+        assert_eq!(config.auto_text(0), "");
+        assert_eq!(config.auto_text(1), "ab");
+        assert_eq!(config.auto_text(7), "8");
+        assert_eq!(config.auto_text(8), "");
     }
 
     #[test]

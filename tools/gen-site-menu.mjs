@@ -105,6 +105,7 @@ function catalog() {
       if (name === "toggle") return [args[0], "t", args[1], args[3]];
       if (name === "color") return [args[0], "o", args[1], args[3].toString(16).padStart(8, "0"), args[4]];
       if (name === "key") return ["key", "k", args[0], args[2]];
+      if (name === "auto_text_key") return [args[0], "k", args[1], "None"];
       if (name === "range") return [args[0], "r", args[1], ...args[3], args[4]];
       if (name === "choice") return [args[0], "c", args[1], args[3]];
       if (name === "KeyBind::single") return args[0];

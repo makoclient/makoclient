@@ -1191,6 +1191,11 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
                 .iter()
                 .position(|info| info.id == mako_mods::ZOOM)?,
         )),
+        "mods-auto-text" => Some(ModPage::Mod(
+            mako_mods::BUILTIN
+                .iter()
+                .position(|info| info.id == mako_mods::AUTO_TEXT)?,
+        )),
         "mods-general" | "mods-general-sakura" | "themes-title" => Some(ModPage::Settings),
         "hud-editor"
         | "hud-editor-empty"
@@ -1288,6 +1293,18 @@ fn mods_scene(scene: &Scene) -> Option<(Mods, Option<ModMenu>)> {
         );
         config.set_value(fps, "border", mako_mods::SettingValue::Bool(true));
         config.set_value(fps, "match_theme", mako_mods::SettingValue::Bool(true));
+    }
+    if name == "mods-auto-text" {
+        let id = mako_mods::AUTO_TEXT;
+        config.set_enabled(id, true);
+        for (slot, (text, key)) in [("/spawn", 22), ("gg", 23)].into_iter().enumerate() {
+            config.set_auto_text(slot, text);
+            config.set_value(
+                id,
+                mako_mods::AUTO_TEXT_KEYS[slot],
+                mako_mods::SettingValue::Key(mako_mods::KeyBind::single(key)),
+            );
+        }
     }
     if matches!(name, "mods-mixed" | "mods-sakura") {
         config.set_favorite(mako_mods::KEYSTROKES, true);
