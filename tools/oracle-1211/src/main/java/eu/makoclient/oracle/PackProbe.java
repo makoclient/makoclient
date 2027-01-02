@@ -17,11 +17,15 @@ import java.util.TreeMap;
 import java.util.concurrent.Callable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.block.model.BlockModel;
+import net.minecraft.client.resources.language.ClientLanguage;
 import net.minecraft.client.resources.metadata.animation.AnimationFrame;
 import net.minecraft.client.resources.metadata.animation.AnimationMetadataSection;
 import net.minecraft.locale.Language;
+import net.minecraft.server.packs.PackResources;
+import net.minecraft.server.packs.PackType;
 import net.minecraft.server.packs.repository.Pack;
 import net.minecraft.server.packs.repository.PackRepository;
+import net.minecraft.server.packs.resources.MultiPackResourceManager;
 import net.minecraft.server.packs.resources.ResourceMetadata;
 
 /**
@@ -44,6 +48,7 @@ final class PackProbe {
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("version", "1.21.11");
 		out.put("packs", packs(mc));
+		out.put("words", words(mc));
 		out.put("files", List.of(
 				files(texts, "pack", bytes -> null),
 				files(texts, "animation", bytes -> {
@@ -110,6 +115,29 @@ final class PackProbe {
 				read.put("description", pack.getDescription().getString());
 				read.put("fits", pack.getCompatibility().name());
 				return read;
+			}));
+		}
+		return all;
+	}
+
+	/** The texts with one pack's language file over the game's own. */
+	private static Map<String, Object> words(Minecraft mc) {
+		PackRepository repository = mc.getResourcePackRepository();
+		Map<String, Object> all = new TreeMap<>();
+		for (String id : repository.getAvailableIds()) {
+			if (!id.startsWith("file/words_")) {
+				continue;
+			}
+			all.put(id.substring("file/".length()), result(() -> {
+				List<PackResources> packs = List.of(repository.getPack("vanilla").open(), repository.getPack(id).open());
+				try (MultiPackResourceManager manager = new MultiPackResourceManager(PackType.CLIENT_RESOURCES, packs)) {
+					ClientLanguage language = ClientLanguage.loadFrom(manager, List.of("en_us"), false);
+					Map<String, String> read = new TreeMap<>();
+					for (String key : List.of("gui.done", "gui.cancel", "gui.back", "probe.word")) {
+						read.put(key, language.getOrDefault(key, "(missing)"));
+					}
+					return read;
+				}
 			}));
 		}
 		return all;

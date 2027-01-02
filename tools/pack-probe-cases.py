@@ -226,6 +226,20 @@ ANIMATION = {
 
 PLAIN = BASE["pack"].encode()
 
+# A pack's assets/minecraft/lang/en_us.json, laid over the game's own.
+WORDS = {
+    "plain": '{"gui.done": "Ready", "probe.word": "hello"}',
+    "trailing_comma": '{"gui.done": "Ready", "probe.word": "hello",}',
+    "comment": '{"gui.done": "Ready", // a note\n"probe.word": "hello"}',
+    "no_json": "gui.done=Ready",
+    "empty": "",
+    "number": '{"gui.done": "Ready", "probe.word": 5, "gui.cancel": "Stop"}',
+    "true": '{"gui.done": "Ready", "probe.word": true, "gui.cancel": "Stop"}',
+    "null": '{"gui.done": "Ready", "probe.word": null, "gui.cancel": "Stop"}',
+    "object": '{"gui.done": "Ready", "probe.word": {"a": "b"}, "gui.cancel": "Stop"}',
+    "list": '{"gui.done": "Ready", "probe.word": ["a"], "gui.cancel": "Stop"}',
+}
+
 
 def archive(files):
     out = io.BytesIO()
@@ -282,6 +296,9 @@ def main():
             (folder / name).write_bytes(data)
             if kind == "pack":
                 (packs / f"{name}.zip").write_bytes(archive([("pack.mcmeta", data)]))
+    for name, text in WORDS.items():
+        words = ("assets/minecraft/lang/en_us.json", text.encode())
+        (packs / f"words_{name}.zip").write_bytes(archive([("pack.mcmeta", PLAIN), words]))
     for name, content in LAYOUT.items():
         if isinstance(content, bytes):
             (packs / name).write_bytes(content)
