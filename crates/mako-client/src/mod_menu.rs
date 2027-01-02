@@ -6216,11 +6216,17 @@ impl ModMenu {
     }
 
     /// A limited menu leaves out the settings of 1.8.9 only: 1.21.11 never moves the inventory
-    /// aside for potion effects.
+    /// aside for potion effects. 1.8.9 has no totems.
     fn mod_items(&self, info: &ModInfo) -> Vec<Item> {
         let style = |slot: &usize| STYLE_KEYS.contains(&info.settings[*slot].key);
-        let shown =
-            |slot: &usize| self.only.is_none() || info.settings[*slot].key != "center_inventory";
+        let shown = |slot: &usize| {
+            let missing = if self.only.is_some() {
+                "center_inventory"
+            } else {
+                "totem_size"
+            };
+            info.settings[*slot].key != missing
+        };
         let slots: Vec<usize> = (0..info.settings.len()).filter(shown).collect();
         let general: Vec<usize> = slots.iter().copied().filter(|s| !style(s)).collect();
         let styled: Vec<usize> = slots.iter().copied().filter(style).collect();
