@@ -91,6 +91,9 @@ Same skeleton as oracle-189, with modern block states:
   `hand` (per tick `hand`: both first-person hand heights and their previous
   values, the drawn items, the held items with a component fingerprint
   without durability, and the lagging view angles).
+- `record_hand` (with the hands, per tick `screen_items`: the items drawn in front of the eye that
+  belong to no entity, like the totem that saved the player: sprite, light, the part of the tick and
+  the matrix with the `fixed` display, in columns; `1.21.11-totem-pop`).
 - `attribute_values` (a list of attribute names): each tick the value the client itself works out for
   them, and the effects it has with their amplifiers (`1.21.11-attribute-values`).
 - `frame_times` (per tick `frame`, the number of the drawn frame it ran in, `millis` since the

@@ -100,6 +100,58 @@ pub fn hand_projection_fov(aspect: f32, fov_degrees: f32) -> Mat4 {
     )
 }
 
+/// How long the item that saved the player flies.
+pub const FLIGHT_TICKS: u32 = 40;
+/// How far the item is from the eye when it appears, and when it is nearest.
+const FLIGHT_FAR: f32 = 10.0;
+const FLIGHT_NEAR: f32 = 1.0;
+const FLIGHT_SCALE: f32 = 0.8;
+const FLIGHT_TURN_DEGREES: f32 = 900.0;
+const FLIGHT_TILT_DEGREES: f32 = 6.0;
+/// The path of the item over its flight, from 0 to 1, as the factors of f, f^2 and so on. Fitted to
+/// 1,258 frames of the real client, which it meets within 0.00002 (`1.21.11-totem-pop`, run
+/// 53224343353).
+const FLIGHT_PATH: [f32; 5] = [4.0, -13.8, 25.5, -24.95, 10.25];
+
+/// Where the item that saved the player is `age` ticks after that, in front of its own `fixed`
+/// display. It comes up to the eye and goes away again, next to a line through the middle by
+/// `drift` blocks at most. Neither walking nor looking around moves it.
+pub fn flying_item(age: f32, drift: [f32; 2]) -> Mat4 {
+    let f = age / FLIGHT_TICKS as f32;
+    let path = FLIGHT_PATH.iter().rev().fold(0.0, |sum, k| (sum + k) * f) * PI;
+    let near = path.sin();
+    let aside = (path * 2.0).sin().abs();
+    let tilt = FLIGHT_TILT_DEGREES * (f * 8.0).cos();
+    shift(
+        drift[0] * aside,
+        drift[1] * aside,
+        (FLIGHT_FAR - FLIGHT_NEAR) * near - FLIGHT_FAR,
+    ) * Mat4::from_scale(Vec3::splat(FLIGHT_SCALE))
+        * rot_y(FLIGHT_TURN_DEGREES * near.abs())
+        * rot_x(tilt)
+        * rot_z(tilt)
+}
+
+/// The two lamps on a block in a slot, with y up and z to the viewer. Measured on 154 faces of white
+/// cubes in 36 turns (`1.21.11-item-shade`, oracle run 52183692552).
+pub const SLOT_LAMPS: [[f32; 3]; 2] = [[-0.9331, 0.2597, -0.2487], [-0.1081, 0.9766, 0.1862]];
+/// The brightest white the real client shows in a slot: 252 of 255.
+pub const SLOT_WHITE: f32 = 252.0 / 255.0;
+
+/// Turns the sides of [`flying_item`] so that the lamps of the world light them as the real client
+/// does: with the lamps of a slot upside down, wherever the player looks. Those stand as far from
+/// each other as the lamps of the world.
+pub fn flight_light() -> Mat3 {
+    let frame = |[a, b]: [Vec3; 2]| {
+        let (between, across) = ((a + b).normalize(), (a - b).normalize());
+        Mat3::from_cols(between, across, between.cross(across))
+    };
+    let slot = SLOT_LAMPS.map(|lamp| Vec3::from(lamp).normalize());
+    frame(crate::player_model::entity_lamps())
+        * frame(slot).transpose()
+        * Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0))
+}
+
 fn rot_x(degrees: f32) -> Mat4 {
     Mat4::from_rotation_x(degrees.to_radians())
 }
@@ -532,6 +584,25 @@ mod tests {
     /// tick of use, then rose to 250 on the 9th, fell to 296 on the 11th and rose again to 262 on
     /// the 12th. With the use counter u and `remaining = 32 - u + 1` the bounce is flat up to
     /// u = 7, peaks at 9 and 13, is zero at 11 and 15, and halfway on the even ticks.
+    #[test]
+    fn the_flying_item_is_lit_as_in_the_real_client() {
+        // The age in pictures of the real client and how bright the front of the totem is there
+        // (`1.21.11-totem-pop/pop_first`, oracle run 53224343353).
+        for (age, real) in [
+            (4.86, 0.466),
+            (8.52, 0.623),
+            (13.86, 0.564),
+            (18.80, 0.551),
+            (28.78, 0.456),
+            (33.76, 0.776),
+        ] {
+            let front = flying_item(age, [0.0; 2]).transform_vector3(Vec3::Z);
+            let front = if front.z < 0.0 { -front } else { front };
+            let ours = SLOT_WHITE * crate::player_model::entity_shade(flight_light() * front);
+            assert!((ours - real).abs() < 0.015, "{age}: {ours} {real}");
+        }
+    }
+
     #[test]
     fn eat_bounce_follows_the_real_frames_tick_for_tick() {
         let at = |u: u32| eat_bounce(32.0 - u as f32 + 1.0, 32.0);

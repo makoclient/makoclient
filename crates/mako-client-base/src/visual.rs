@@ -32,10 +32,49 @@ pub struct Visual {
     pub menu_blur: Option<MenuBlur>,
     pub fire_drop: f32,
     pub fire_alpha: f32,
-    pub hand_offset: Mat4,
+    pub hand: HandShift,
     pub low_health: Option<LowHealth>,
     pub swap: Option<crate::hand::SwapStyle>,
     pub custom_sky: Option<CustomSkyLook>,
+}
+
+/// What the View model mod does to the hands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HandShift {
+    pub shift: Vec3,
+    pub size: f32,
+    /// On top of `size`, for a totem of undying.
+    pub totem_size: f32,
+}
+
+impl Default for HandShift {
+    fn default() -> Self {
+        Self {
+            shift: Vec3::ZERO,
+            size: 1.0,
+            totem_size: 1.0,
+        }
+    }
+}
+
+impl HandShift {
+    /// The matrix in front of one hand's pose. Each side shrinks around its own place, and the
+    /// off hand moves the other way, so that both stay as far from the middle.
+    pub fn matrix(&self, left: bool, off_hand: bool, totem: bool) -> Mat4 {
+        let size = if totem {
+            self.size * self.totem_size
+        } else {
+            self.size
+        };
+        if self.shift == Vec3::ZERO && size == 1.0 {
+            return Mat4::IDENTITY;
+        }
+        let mirrored = |v: Vec3, mirror: bool| if mirror { v.with_x(-v.x) } else { v };
+        let pivot = mirrored(HAND_PIVOT, left);
+        Mat4::from_translation(pivot + mirrored(self.shift, off_hand))
+            * Mat4::from_scale(Vec3::splat(size))
+            * Mat4::from_translation(-pivot)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -79,7 +118,7 @@ impl Default for Visual {
             menu_blur: None,
             fire_drop: 0.0,
             fire_alpha: 1.0,
-            hand_offset: Mat4::IDENTITY,
+            hand: HandShift::default(),
             low_health: None,
             swap: None,
             custom_sky: None,
@@ -126,11 +165,11 @@ impl Visual {
         }
         if active(VIEW_MODEL) {
             let shift = |key| number(config, VIEW_MODEL, key, 0.0) / 100.0;
-            let size = number(config, VIEW_MODEL, "size", 100.0) / 100.0;
-            visual.hand_offset =
-                Mat4::from_translation(HAND_PIVOT + Vec3::new(shift("x"), shift("y"), shift("z")))
-                    * Mat4::from_scale(Vec3::splat(size))
-                    * Mat4::from_translation(-HAND_PIVOT);
+            visual.hand = HandShift {
+                shift: Vec3::new(shift("x"), shift("y"), shift("z")),
+                size: number(config, VIEW_MODEL, "size", 100.0) / 100.0,
+                totem_size: number(config, VIEW_MODEL, "totem_size", 100.0) / 100.0,
+            };
         }
         visual.low_health = active(LOW_HEALTH).then(|| LowHealth {
             below: number(config, LOW_HEALTH, "hearts", 4.0) * 2.0,
@@ -219,6 +258,40 @@ mod tests {
             assert!(config.set_value(id, key, *value), "{id} {key}");
         }
         config
+    }
+
+    #[test]
+    fn a_smaller_hand_keeps_its_side_and_the_off_hand_moves_the_other_way() {
+        let config = configured(
+            VIEW_MODEL,
+            &[
+                ("size", SettingValue::Number(50.0)),
+                ("totem_size", SettingValue::Number(50.0)),
+                ("x", SettingValue::Number(10.0)),
+            ],
+        );
+        let hand = Visual::from_config(&config, |_| true).hand;
+        let near = |a: Vec3, b: Vec3| assert!((a - b).length() < 1e-6, "{a} {b}");
+        let right = HAND_PIVOT;
+        let left = HAND_PIVOT.with_x(-HAND_PIVOT.x);
+        near(
+            hand.matrix(false, false, false).transform_point3(right),
+            right + Vec3::X * 0.1,
+        );
+        near(
+            hand.matrix(true, true, false).transform_point3(left),
+            left - Vec3::X * 0.1,
+        );
+        let wide = |totem| {
+            let matrix = hand.matrix(true, true, totem);
+            matrix.transform_vector3(Vec3::X).length()
+        };
+        assert!((wide(false) - 0.5).abs() < 1e-6);
+        assert!((wide(true) - 0.25).abs() < 1e-6);
+        assert_eq!(
+            HandShift::default().matrix(true, true, true),
+            Mat4::IDENTITY
+        );
     }
 
     #[test]

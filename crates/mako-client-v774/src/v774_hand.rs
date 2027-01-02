@@ -7,7 +7,10 @@ use std::collections::HashMap;
 use glam::{Mat3, Mat4};
 use mako_assets::{Displays, HELD_ATLAS, HeldSprite, ItemDisplay};
 use mako_protocol::v774::slot::{DataComponent, RegistryHolder, Slot};
-use mako_render::first_person::{BRUSH_STROKE_TICKS, Bobbing, HandPose, HandUse};
+use mako_render::first_person::{
+    BRUSH_STROKE_TICKS, Bobbing, FLIGHT_TICKS, HandPose, HandUse, SLOT_WHITE, flight_light,
+    flying_item,
+};
 use mako_render::player_model::{ArmPose, PartKind};
 use mako_render::v774::hand::{COLOURED_PART, arm_part_quads, display_matrix, held_quads};
 use mako_render::v774::held_trident_quads;
@@ -18,6 +21,7 @@ use crate::v774_game::entities::item_cells::Item;
 use crate::v774_game::entities::worn_head::{HeadKind, WornHeads};
 use crate::v774_game::sheet_pool::{SheetPool, Upload};
 use crate::v774_item_use::{loaded_crossbow_model, on_last_point};
+use crate::visual::HandShift;
 
 /// How long a blow takes, in ticks, unless the item says another time.
 pub const SWING_TICKS: i32 = 6;
@@ -91,6 +95,10 @@ const BOW: &str = "minecraft:bow";
 const TRIDENT: &str = "minecraft:trident";
 const SHIELD: &str = "minecraft:shield";
 const SHIELD_RAISED: &str = "minecraft:shield_blocking";
+/// How far the item that saved the player flies next to the middle, in blocks: up and down, and to
+/// the sides times the shape of the window. 308 flights in three windows stay within it, the widest
+/// one at 0.2995 (`1.21.11-totem-pop/pops_many`, run 53224869754).
+const DRIFT: f32 = 0.3;
 /// How many baked items the hands keep.
 const MAX_BAKED: usize = 128;
 /// The longest side a texture keeps in the first person; a finer one is drawn at a half, a third
@@ -317,6 +325,14 @@ pub fn stack_colour(
     })
 }
 
+/// Loads the model of an item for the first person.
+pub(crate) fn bake(jar: &mut mako_assets::VersionJar, name: &str) -> Option<HeldSprite> {
+    match crate::v774_dynamic_icons::frame_model(name) {
+        Some(model) => jar.held_model_v774(&model, HAND_FINEST),
+        None => crate::v774_special_items::held_item(jar, name, HAND_FINEST),
+    }
+}
+
 /// Whether [`coloured`] named a loaded crossbow.
 pub fn is_loaded(look: &str) -> bool {
     LOADED.contains(&look)
@@ -337,6 +353,8 @@ pub struct HandItem<'a> {
     pub glint: bool,
     /// The texture cell of a head and its size.
     pub skull: Option<(u16, [u32; 2])>,
+    /// A totem of undying, whatever it looks like: the View model mod has a size for it.
+    pub totem: bool,
 }
 
 /// Whether the own skin is not drawn: the Invisibility effect or spectator mode. Armour and held
@@ -394,6 +412,8 @@ pub struct HandScene<'a> {
     pub sway: [f32; 2],
     /// The hand an item is in use in (`true`: the off hand) and what the use looks like.
     pub using: Option<(bool, HandUse)>,
+    /// What the View model mod does to the hands.
+    pub shift: HandShift,
 }
 
 /// Where the textures of the item in one hand are pinned on the sheet.
@@ -436,13 +456,15 @@ fn baked_once<'a>(
     baked.get_mut(name)?.as_mut()
 }
 
-/// Gives back the places of one hand's textures, unless the other hand shows the same item.
-fn unpin(placed: &mut [Option<Placed>; 2], hand: usize, pool: &mut SheetPool) {
+/// The place of the item that flies up, after those of the main and the off hand.
+const FLYING: usize = 2;
+
+/// Gives back the places of one item's textures, unless another place shows the same item.
+fn unpin(placed: &mut [Option<Placed>; 3], hand: usize, pool: &mut SheetPool) {
     let Some(old) = placed[hand].take() else {
         return;
     };
-    let other = placed[1 - hand].as_ref();
-    if other.is_none_or(|other| other.name != old.name) {
+    if placed.iter().flatten().all(|other| other.name != old.name) {
         old.keys.iter().for_each(|key| pool.remove(key));
     }
 }
@@ -450,7 +472,7 @@ fn unpin(placed: &mut [Option<Placed>; 2], hand: usize, pool: &mut SheetPool) {
 /// Puts the textures of `name` on the sheet, as fine as there is room for, and points its
 /// model at them. False when there is no room at all.
 fn place(
-    placed_hands: &mut [Option<Placed>; 2],
+    placed_hands: &mut [Option<Placed>; 3],
     baked: &mut HashMap<String, Option<Item>>,
     hand: usize,
     name: &str,
@@ -506,6 +528,7 @@ fn place(
 
 fn bare_arm(
     pose: &HandPose,
+    shift: Mat4,
     model: SkinModel,
     sleeves: [bool; 2],
     light: Mat3,
@@ -517,7 +540,23 @@ fn bare_arm(
     } else {
         PartKind::RightArm
     };
-    arm_part_quads(pose.arm(), model, part, ArmPose::Empty, sleeve, light, out);
+    arm_part_quads(
+        shift * pose.arm(),
+        model,
+        part,
+        ArmPose::Empty,
+        sleeve,
+        light,
+        out,
+    );
+}
+
+/// The item that saved the player. It flies up to the eye and away.
+struct Flying {
+    look: String,
+    glint: bool,
+    drift: [f32; 2],
+    age: u32,
 }
 
 #[derive(Default)]
@@ -526,7 +565,8 @@ pub struct Hand {
     /// How far into its tick this frame is.
     partial: f32,
     baked: HashMap<String, Option<Item>>,
-    placed: [Option<Placed>; 2],
+    placed: [Option<Placed>; 3],
+    flying: Option<Flying>,
     /// The name of a raised shield with patterns.
     raised: String,
     heads: WornHeads,
@@ -542,6 +582,21 @@ impl Hand {
     /// Ends a game tick, see [`Swing::tick`].
     pub fn tick(&mut self, held: impl FnOnce(bool) -> Blow) {
         self.swing.tick(held);
+        if let Some(flying) = &mut self.flying {
+            flying.age += 1;
+        }
+        self.flying.take_if(|flying| flying.age >= FLIGHT_TICKS);
+    }
+
+    /// The item with this look saved the player. `drift` is how far it flies next to the middle,
+    /// -1 to 1 to the right and up. It takes the place of one that still flies.
+    pub fn fly(&mut self, look: String, glint: bool, drift: [f32; 2]) {
+        self.flying = Some(Flying {
+            look,
+            glint,
+            drift,
+            age: 0,
+        });
     }
 
     pub fn set_partial(&mut self, partial: f32) {
@@ -556,8 +611,9 @@ impl Hand {
     /// Forgets the baked held items, so a resource reload bakes them again.
     pub(crate) fn forget_items(&mut self, pool: &mut SheetPool) {
         self.baked.clear();
-        unpin(&mut self.placed, 0, pool);
-        unpin(&mut self.placed, 1, pool);
+        for place in 0..self.placed.len() {
+            unpin(&mut self.placed, place, pool);
+        }
     }
 
     /// The head that an item in a hand is drawn as. Its look says so and not its name: a stick can
@@ -597,16 +653,17 @@ impl Hand {
             ..HandPose::default()
         };
         let light = pose.light(scene.yaw);
+        let shift = scene.shift.matrix(scene.left_handed, false, false);
         let (slot, model) = scene.skin;
         if !two_handed {
             let mut uploads = Vec::new();
             self.fill_side(scene, true, pool, &mut uploads, &mut bake, mesh);
             self.quads.clear();
             if !scene.invisible {
-                bare_arm(&pose, model, scene.sleeves, light, &mut self.quads);
+                bare_arm(&pose, shift, model, scene.sleeves, light, &mut self.quads);
                 mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
             }
-            return (pose.map_one_handed(), uploads);
+            return (shift * pose.map_one_handed(), uploads);
         }
         let arms = pose.map_arms();
         for ((matrix, part), sleeve) in [
@@ -618,7 +675,7 @@ impl Hand {
         .filter(|_| !scene.invisible)
         {
             arm_part_quads(
-                matrix,
+                shift * matrix,
                 model,
                 part,
                 ArmPose::Holding,
@@ -628,7 +685,7 @@ impl Hand {
             );
         }
         mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
-        (pose.map(), Vec::new())
+        (shift * pose.map(), Vec::new())
     }
 
     /// Fills `mesh` with both hands and returns the item textures that have to be written to
@@ -651,6 +708,57 @@ impl Hand {
                 continue;
             }
             self.fill_side(scene, hand == 1, pool, &mut uploads, &mut bake, mesh);
+        }
+        uploads
+    }
+
+    /// Adds the item that flies up to what [`Self::fill`] left in `mesh`.
+    pub(crate) fn fill_flying(
+        &mut self,
+        aspect: f32,
+        pool: &mut SheetPool,
+        mut bake: impl FnMut(&str) -> Option<HeldSprite>,
+        mesh: &mut EntityMeshV774,
+    ) -> Vec<Upload> {
+        let mut uploads = Vec::new();
+        let Some(flying) = &self.flying else {
+            unpin(&mut self.placed, FLYING, pool);
+            return uploads;
+        };
+        let (name, colour) = split_colour(&flying.look);
+        if baked_once(&mut self.baked, name, &mut bake).is_none()
+            || !place(
+                &mut self.placed,
+                &mut self.baked,
+                FLYING,
+                name,
+                pool,
+                &mut uploads,
+            )
+        {
+            return uploads;
+        }
+        let Some(item) = self.baked.get(name).and_then(Option::as_ref) else {
+            return uploads;
+        };
+        let sprite = &item.sprite;
+        let [right, up] = flying.drift;
+        let age = flying.age as f32 + self.partial;
+        let at = flying_item(age, [right * DRIFT * aspect, up * DRIFT]);
+        let light = flight_light();
+        self.quads.clear();
+        for (displays, quads) in sprite.parts() {
+            let matrix = at * display_matrix(&displays.fixed);
+            held_quads(matrix, quads, HELD_ATLAS as f32, light, &mut self.quads);
+        }
+        mesh.set_light_tint(None);
+        push_item(&self.quads, sprite, colour, pool.first(), SLOT_WHITE, mesh);
+        if flying.glint {
+            mesh.push_item_glint(
+                &self.quads,
+                &sprite.textures,
+                crate::v774_game::entities::glint_slot(),
+            );
         }
         uploads
     }
@@ -680,6 +788,7 @@ impl Hand {
             ..HandPose::default()
         };
         let light = pose.light(scene.yaw);
+        let shift = scene.shift.matrix(left, off_hand, side.totem);
         self.quads.clear();
         // A shield with patterns is the raised one with the same patterns.
         let state = item.and_then(|name| name.strip_prefix(SHIELD));
@@ -706,13 +815,13 @@ impl Hand {
             // A bare main hand shows the arm; a bare off hand shows nothing.
             if !off_hand && !scene.invisible {
                 let (slot, model) = scene.skin;
-                bare_arm(&pose, model, scene.sleeves, light, &mut self.quads);
+                bare_arm(&pose, shift, model, scene.sleeves, light, &mut self.quads);
                 mesh.push(&self.quads, false, slot, [64, 64], scene.brightness, false);
             }
             return;
         };
         let sprite = &held_item.sprite;
-        let held = pose.item_modern();
+        let held = shift * pose.item_modern();
         let placed = |displays: &Displays| -> Mat4 {
             let display = if left {
                 left_display(displays)
@@ -851,6 +960,7 @@ mod tests {
                 lowered: 0.0,
                 glint: false,
                 skull: None,
+                totem: false,
             },
             off: HandItem::default(),
             left_handed: false,
@@ -864,6 +974,7 @@ mod tests {
             bobbing: Bobbing::default(),
             sway: [0.0; 2],
             using: None,
+            shift: HandShift::default(),
         }
     }
 
@@ -1141,6 +1252,7 @@ mod tests {
             skull: None,
             name: Some("minecraft:crossbow_arrow"),
             lowered: 0.0,
+            totem: false,
         };
         scene.using = Some((
             true,
@@ -1258,6 +1370,7 @@ mod tests {
             lowered: 0.0,
             glint: false,
             skull: None,
+            totem: false,
         };
         let mut pool = pool();
         let uploads = hand.fill(&scene, &mut pool, |_| Some(sprite()), &mut mesh);
@@ -1267,6 +1380,80 @@ mod tests {
         scene.off = HandItem::default();
         hand.fill(&scene, &mut pool, |_| Some(sprite()), &mut mesh);
         assert_eq!(mesh.quad_count(), 1);
+    }
+
+    #[test]
+    fn the_item_that_saved_the_player_flies_for_forty_ticks() {
+        let mut hand = Hand::default();
+        let mut pool = pool();
+        let mut drawn = |hand: &mut Hand| {
+            let mut mesh = EntityMeshV774::default();
+            let uploads = hand.fill_flying(1.0, &mut pool, |_| Some(sprite()), &mut mesh);
+            (mesh.quad_count(), uploads.len())
+        };
+        let blow = Blow {
+            ticks: 6,
+            stabs: false,
+        };
+        let tick = |hand: &mut Hand| hand.tick(|_| blow);
+        assert_eq!(drawn(&mut hand), (0, 0));
+        hand.fly("minecraft:totem_of_undying".into(), false, [0.5, -0.5]);
+        assert_eq!(drawn(&mut hand), (1, 1));
+        for _ in 1..FLIGHT_TICKS {
+            tick(&mut hand);
+            assert_eq!(drawn(&mut hand), (1, 0));
+        }
+        // A second one starts from the beginning.
+        hand.fly("minecraft:stick".into(), false, [0.0; 2]);
+        assert_eq!(drawn(&mut hand), (1, 1));
+        for _ in 0..FLIGHT_TICKS {
+            tick(&mut hand);
+        }
+        assert_eq!(drawn(&mut hand), (0, 0));
+        assert!(hand.placed[FLYING].is_none());
+    }
+
+    #[test]
+    fn a_small_totem_stays_at_its_side_and_other_items_keep_their_size() {
+        // The middle and the width of the item in the off hand.
+        let drawn = |totem, shift| {
+            let mut hand = Hand::default();
+            let mut scene = scene(None);
+            scene.shift = shift;
+            scene.off = HandItem {
+                name: Some("minecraft:totem_of_undying"),
+                totem,
+                ..HandItem::default()
+            };
+            let mut mesh = EntityMeshV774::default();
+            // Only the off hand: the main hand clears its quads.
+            hand.fill_side(
+                &scene,
+                true,
+                &mut pool(),
+                &mut Vec::new(),
+                &mut |_| Some(sprite()),
+                &mut mesh,
+            );
+            let x: Vec<f32> = hand
+                .quads
+                .iter()
+                .flat_map(|quad| quad.corners.map(|corner| corner.x))
+                .collect();
+            let low = x.iter().copied().fold(f32::MAX, f32::min);
+            let high = x.iter().copied().fold(f32::MIN, f32::max);
+            ((low + high) / 2.0, high - low)
+        };
+        let small = HandShift {
+            totem_size: 0.5,
+            ..HandShift::default()
+        };
+        let (at, wide) = drawn(true, HandShift::default());
+        assert!(at < -0.2 && wide > 0.0, "{at} {wide}");
+        assert_eq!(drawn(false, small), (at, wide));
+        let (small_at, small_wide) = drawn(true, small);
+        assert!((small_wide - wide / 2.0).abs() < 1e-5);
+        assert!(small_at < -0.2, "{small_at}");
     }
 
     #[test]

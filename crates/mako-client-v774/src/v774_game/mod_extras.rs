@@ -96,7 +96,6 @@ impl ModExtras {
         playing: bool,
         dt: f32,
     ) {
-        renderer.set_hand_offset(visual.hand_offset);
         renderer.set_outline_style(visual.outline);
         renderer.set_hit_colour(visual.hit_colour, visual.hit_strength);
         renderer.set_fullbright(visual.fullbright);

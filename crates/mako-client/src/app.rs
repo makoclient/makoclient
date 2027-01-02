@@ -10796,7 +10796,8 @@ impl App {
             .set_player(&self.player_name, player_look.skin, player_look.model);
         let Some(gfx) = &mut self.gfx else { return };
         gfx.renderer.set_outline(outline);
-        gfx.renderer.set_hand_offset(self.mods.visual.hand_offset);
+        gfx.renderer
+            .set_hand_offset(self.mods.visual.hand.matrix(false, false, false));
         gfx.renderer.set_outline_style(self.mods.visual.outline);
         gfx.renderer
             .set_hit_colour(self.mods.visual.hit_colour, self.mods.visual.hit_strength);
