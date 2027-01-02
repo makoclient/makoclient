@@ -30,7 +30,7 @@ use crate::save::GameMode;
 pub(super) const OWNER: u64 = 1;
 const GUEST: u64 = 2;
 
-const BLOCKS: &[u8] = br#"{
+pub(super) const BLOCKS: &[u8] = br#"{
     "minecraft:air": {"states": [{"id": 0, "default": true}]},
     "minecraft:stone": {"states": [{"id": 1, "default": true}]},
     "minecraft:grass_block": {"states": [{"id": 9, "default": true}]},
@@ -689,7 +689,7 @@ fn stones(server: &Server, id: u64) -> i32 {
 /// What a guest leaves in the world is its own, however others call themselves.
 #[test]
 fn nobody_gets_the_items_of_another_guest() {
-    use super::super::save::SavesV774;
+    use super::super::save::{SavesV774, WorldTypeV774};
     let temp = tempfile::tempdir().unwrap();
     let saves = SavesV774::new(Some(temp.path().join("saves")));
     let (folder, _) = saves
@@ -752,7 +752,7 @@ fn nobody_gets_the_items_of_another_guest() {
 /// Whoever played on with nothing would have nothing in the file at the next save.
 #[test]
 fn a_guest_whose_file_cannot_be_read_does_not_play() {
-    use super::super::save::SavesV774;
+    use super::super::save::{SavesV774, WorldTypeV774};
     let temp = tempfile::tempdir().unwrap();
     let saves = SavesV774::new(Some(temp.path().join("saves")));
     let (folder, _) = saves
@@ -1352,7 +1352,7 @@ fn a_hostile_guest_does_not_stop_the_server() {
 /// What hostile guests leave behind is written and read again.
 #[test]
 fn a_world_with_hostile_guests_is_saved_and_opens_again() {
-    use super::super::save::SavesV774;
+    use super::super::save::{SavesV774, WorldTypeV774};
     let temp = tempfile::tempdir().unwrap();
     let saves = SavesV774::new(Some(temp.path().join("saves")));
     let (folder, _) = saves

@@ -5,8 +5,11 @@
 //! the disc. Seat, speed and the order of the packets are from `1.21.11-mob-gear-2` (Oracle run
 //! 52342336122), the fall and the reach from `1.21.11-mob-gear-3` (52352841633).
 
+use std::collections::VecDeque;
+
 use mako_protocol::Packet;
 use mako_protocol::v774::entities::clientbound::SetPassengers;
+use rustc_hash::FxHashMap;
 
 use super::{Husbandry, Intent, Mob, MobKind, MobOutput, Mobs};
 
@@ -148,24 +151,55 @@ impl Mobs {
 
     /// Saved riders find their chickens again.
     pub(super) fn remount(&mut self) {
-        let riders: Vec<(i32, [f64; 3])> = self
-            .list
-            .iter()
-            .filter(|mob| mob.jockey.steed == Some(0))
-            .map(|mob| (mob.id, mob.position))
+        const REACH: f64 = 0.2;
+        let cell = |at: [f64; 3]| at.map(|v| v.floor() as i32);
+        let riders: Vec<usize> = (0..self.list.len())
+            .filter(|&at| self.list[at].jockey.steed == Some(0))
             .collect();
-        for (rider, at) in riders {
-            let steed = self.list.iter().find(|mob| {
-                let under = (0..3).all(|i| (mob.seat()[i] - at[i]).abs() < 0.2);
-                mob.kind == MobKind::Chicken && mob.jockey.rider.is_none() && under
-            });
-            match steed.map(|mob| mob.id) {
-                Some(steed) => self.mount(rider, steed, &mut MobOutput::default()),
-                None => {
-                    if let Some(mob) = self.list.iter_mut().find(|mob| mob.id == rider) {
-                        mob.jockey.steed = None;
+        if riders.is_empty() {
+            return;
+        }
+        // The seats on all chickens by block. Looking through the list for each rider takes minutes
+        // in a large world.
+        let mut seats: FxHashMap<[i32; 3], VecDeque<(usize, [f64; 3])>> = FxHashMap::default();
+        for (at, mob) in self.list.iter().enumerate() {
+            if mob.kind == MobKind::Chicken && mob.jockey.rider.is_none() {
+                let seat = mob.seat();
+                seats.entry(cell(seat)).or_default().push_back((at, seat));
+            }
+        }
+        for rider in riders {
+            let place = self.list[rider].position;
+            let [low, high] = [-REACH, REACH].map(|off| cell(place.map(|v| v + off)));
+            let mut nearest: Option<(usize, [i32; 3], usize)> = None;
+            for x in low[0]..=high[0] {
+                for y in low[1]..=high[1] {
+                    for z in low[2]..=high[2] {
+                        let Some(here) = seats.get(&[x, y, z]) else {
+                            continue;
+                        };
+                        let under = here.iter().position(|(_, seat)| {
+                            (0..3).all(|axis| (seat[axis] - place[axis]).abs() < REACH)
+                        });
+                        let found = under.map(|nth| (here[nth].0, [x, y, z], nth));
+                        nearest = nearest.into_iter().chain(found).min();
                     }
                 }
+            }
+            let Some((steed, block, nth)) = nearest else {
+                self.list[rider].jockey.steed = None;
+                continue;
+            };
+            if let Some(here) = seats.get_mut(&block) {
+                here.remove(nth);
+            }
+            let ids = [rider, steed].map(|at| self.list[at].id);
+            self.list[rider].jockey.steed = Some(ids[1]);
+            let chicken = &mut self.list[steed].jockey;
+            (chicken.rider, chicken.ridden) = (Some(ids[0]), true);
+            // As in `mount`. Neither is looked at again, so the other places stay right.
+            if rider < steed {
+                self.list.swap(rider, steed);
             }
         }
     }
@@ -330,6 +364,47 @@ mod tests {
         }
         let share = on_it as f64 / BABIES as f64;
         assert!((share - CHANCE).abs() < 0.006, "{share}");
+    }
+
+    /// 65,536 riders without a chicken took 159 s to put back when each looked through all mobs.
+    #[test]
+    fn many_saved_riders_find_their_chickens_at_once() {
+        let begun = std::time::Instant::now();
+        let mut mobs = quiet();
+        for n in 0..20_000 {
+            let at = [f64::from(n % 200) * 1.5, 64.0, f64::from(n / 200) * 1.5];
+            // Every second one has a chicken, and some of these come after it.
+            if n % 4 == 0 {
+                mobs.spawn(MobKind::Chicken, at, 0.0);
+            }
+            mobs.spawn(MobKind::Zombie, [at[0], at[1] + 0.35, at[2] - 0.1], 0.0);
+            if let Some(zombie) = mobs.list.last_mut() {
+                zombie.jockey.steed = Some(0);
+            }
+            if n % 4 == 2 {
+                mobs.spawn(MobKind::Chicken, at, 0.0);
+            }
+        }
+        mobs.remount();
+        assert!(begun.elapsed().as_secs() < 10, "{:?}", begun.elapsed());
+        let places: FxHashMap<i32, usize> = (0..)
+            .zip(&mobs.list)
+            .map(|(at, mob)| (mob.id, at))
+            .collect();
+        let mut riding = 0;
+        for (at, zombie) in mobs.list.iter().enumerate() {
+            let Some(steed) = zombie.jockey.steed else {
+                continue;
+            };
+            riding += 1;
+            let chicken = &mobs.list[places[&steed]];
+            assert_eq!(chicken.jockey.rider, Some(zombie.id));
+            assert!(places[&steed] < at, "the chicken steps first");
+            assert!((chicken.position[0] - zombie.position[0]).abs() < 1.0e-9);
+            assert!((chicken.position[2] - zombie.position[2]).abs() < 0.2);
+        }
+        assert_eq!(riding, 10_000);
+        assert!(mobs.list.iter().all(|mob| mob.jockey.steed != Some(0)));
     }
 
     #[test]

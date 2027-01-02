@@ -5,11 +5,12 @@
 //! is compared and a report is printed; without it the committed per-section hashes in
 //! `tests/golden/1.21.11/` are compared. `MAKO_WORLDGEN_BLEND=all` runs every blended-noise
 //! seeding hypothesis and reports each. The exact-chunk share may never drop below
-//! `tests/golden/1.21.11/ratchet.txt`.
+//! `tests/golden/1.21.11/ratchet.txt`. With `MAKO_WORLDGEN_SEEDS` and `MAKO_WORLDGEN_STAGES` (the
+//! oracle workflow sets both) a world that is missing from the folder is a failure too.
 
 #![allow(clippy::expect_used)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -289,16 +290,43 @@ fn pct(a: u64, b: u64) -> f64 {
     }
 }
 
+/// The lowest share allowed for a stage. The `P_` probes are parts of S0 and share its line.
 fn ratchet(stage: &str) -> f64 {
-    std::fs::read_to_string(golden_dir().join("ratchet.txt"))
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|l| {
+    let text = std::fs::read_to_string(golden_dir().join("ratchet.txt")).expect("ratchet.txt");
+    let line = |name: &str| -> Option<f64> {
+        text.lines().find_map(|l| {
             let mut it = l.split_whitespace();
-            (it.next()? == stage).then(|| it.next()?.parse().ok())?
+            (it.next()? == name).then(|| it.next()?.parse().ok())?
         })
-        .next()
-        .unwrap_or(0.0)
+    };
+    let probe = || stage.starts_with("P_").then(|| line("S0")).flatten();
+    line(stage)
+        .or_else(probe)
+        .unwrap_or_else(|| panic!("ratchet.txt has no line for stage {stage}"))
+}
+
+type Worlds = BTreeSet<(String, String)>;
+
+/// The worlds that `MAKO_WORLDGEN_SEEDS` and `MAKO_WORLDGEN_STAGES` ask for and `found` lacks.
+fn missing_worlds(found: &Worlds, biome_stage: bool) -> Vec<String> {
+    let seeds = std::env::var("MAKO_WORLDGEN_SEEDS").unwrap_or_default();
+    let stages = std::env::var("MAKO_WORLDGEN_STAGES").unwrap_or_default();
+    stages
+        .split_whitespace()
+        .filter(|stage| (*stage == "B0") == biome_stage)
+        .flat_map(|stage| seeds.split_whitespace().map(move |seed| (seed, stage)))
+        .filter(|(seed, stage)| !found.contains(&((*seed).to_owned(), (*stage).to_owned())))
+        .map(|(seed, stage)| {
+            format!("the real server's world is missing: seed {seed} stage {stage}")
+        })
+        .collect()
+}
+
+/// Rows for the workflow's job summary, next to the report.
+fn write_table(name: &str, rows: &str) {
+    if let Ok(path) = std::env::var("MAKO_WORLDGEN_REPORT") {
+        let _ = std::fs::write(Path::new(&path).with_file_name(name), rows);
+    }
 }
 
 #[test]
@@ -309,7 +337,8 @@ fn terrain_shape_matches_vanilla() {
     };
     let data = WorldgenData::from_jar(Path::new(&jar)).expect("worldgen data from the jar");
     let mut report = String::new();
-    let mut worst_exact = 100.0f64;
+    let mut summary = String::new();
+    let mut failures = Vec::new();
 
     if let Ok(dir) = std::env::var("MAKO_WORLDGEN_GOLDEN") {
         let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
@@ -319,13 +348,19 @@ fn terrain_shape_matches_vanilla() {
             .filter(|p| p.to_string_lossy().ends_with(".blocks.gz"))
             .collect();
         files.sort();
+        let mut found = Worlds::new();
         if files.is_empty() {
+            let missing = missing_worlds(&found, false);
+            assert!(missing.is_empty(), "{}", missing.join("\n"));
             // A biome-only run (stage B0); `biomes_match_vanilla` compares it.
             eprintln!("no .blocks.gz in {dir}; nothing to compare for the terrain shape");
             return;
         }
         for file in files {
             let golden = read_golden(&file);
+            assert!(!golden.chunks.is_empty(), "{} is empty", file.display());
+            found.insert((golden.seed_text.clone(), golden.stage.clone()));
+            let floor = ratchet(&golden.stage);
             let seed = seed_from_text(&golden.seed_text).unwrap_or(0);
             // The stage's own noise settings and density overrides, written by the oracle.
             let suffix = if golden.preset == "normal" {
@@ -355,7 +390,29 @@ fn terrain_shape_matches_vanilla() {
                 );
                 let st = compare(&shape, &golden, &mut report);
                 let exact = pct(st.exact_chunks, st.chunks);
-                worst_exact = worst_exact.min(exact);
+                if exact < floor {
+                    failures.push(format!(
+                        "seed {} stage {} preset {} blend {name}: exact chunks {exact:.2} % fell below the ratchet {floor:.2} %",
+                        golden.seed_text, golden.stage, golden.preset
+                    ));
+                }
+                let mut e = shape.new_eval();
+                let mut out = vec![0u8; shape.column_len()];
+                let timed = &golden.chunks[..golden.chunks.len().min(64)];
+                let start = std::time::Instant::now();
+                for &(cx, cz) in timed {
+                    shape.generate(cx, cz, &mut e, &mut out);
+                }
+                let ms = start.elapsed().as_secs_f64() * 1000.0 / timed.len() as f64;
+                let _ = writeln!(
+                    summary,
+                    "| {} | {} | blocks | {:.4} % | {} of {} | {exact:.2} % | {floor} % | {ms:.2} ms |",
+                    golden.seed_text,
+                    golden.stage,
+                    pct(st.blocks - st.wrong, st.blocks),
+                    st.wrong,
+                    st.blocks
+                );
                 let _ = writeln!(
                     report,
                     "  blocks {:.4} % ({} wrong of {}), sections {:.2} % exact, chunks {exact:.2} % exact",
@@ -400,6 +457,7 @@ fn terrain_shape_matches_vanilla() {
                 }
             }
         }
+        failures.extend(missing_worlds(&found, false));
     } else {
         // Committed hashes only.
         let mut found = false;
@@ -459,7 +517,12 @@ fn terrain_shape_matches_vanilla() {
             });
             let (ok, total, chunks_ok) = exact.into_inner().expect("exact");
             let exact_chunks = pct(chunks_ok, chunks.len() as u64);
-            worst_exact = worst_exact.min(exact_chunks);
+            let floor = ratchet(stage);
+            if exact_chunks < floor {
+                failures.push(format!(
+                    "seed {seed_text} stage {stage}: exact chunks {exact_chunks:.2} % fell below the ratchet {floor:.2} %"
+                ));
+            }
             let _ = writeln!(
                 report,
                 "seed {seed_text} stage {stage}: sections {:.2} % exact, chunks {exact_chunks:.2} % exact",
@@ -495,11 +558,8 @@ fn terrain_shape_matches_vanilla() {
     if let Ok(path) = std::env::var("MAKO_WORLDGEN_REPORT") {
         let _ = std::fs::write(path, &report);
     }
-    let floor = ratchet("S0");
-    assert!(
-        worst_exact >= floor,
-        "exact chunks {worst_exact:.2} % fell below the ratchet {floor:.2} %"
-    );
+    write_table("blocks.md", &summary);
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
 /// Speed of the shape generator (prints only): one thread split into passes, then all cores.
@@ -686,17 +746,24 @@ fn biomes_match_vanilla() {
         })
         .collect();
     files.sort();
+    let mut found = Worlds::new();
     if files.is_empty() {
+        let missing = missing_worlds(&found, true);
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
         eprintln!("no B0 .biomes.gz in {dir}; skipping");
         return;
     }
     let table = biome_table().expect("MAKO_WORLDGEN_BIOME_PARAMS must be set for stage B0");
     let data = WorldgenData::from_jar(Path::new(&jar)).expect("worldgen data from the jar");
     let mut report = String::new();
+    let mut summary = String::new();
     let mut worst = 100.0f64;
+    let floor = ratchet("B0");
     for file in files {
         // Same layout as the block files: header line, then one byte per cell.
         let golden = read_golden(&file);
+        assert!(!golden.chunks.is_empty(), "{} is empty", file.display());
+        found.insert((golden.seed_text.clone(), golden.stage.clone()));
         let seed = seed_from_text(&golden.seed_text).unwrap_or(0);
         let settings = match golden.preset.as_str() {
             "normal" => "minecraft:overworld".to_owned(),
@@ -878,12 +945,16 @@ fn biomes_match_vanilla() {
         let cells = (golden.chunks.len() * per_chunk) as u64;
         let ok = pct(cells - wrong, cells);
         worst = worst.min(ok);
+        let ms = fill.as_secs_f64() * 1000.0 / golden.chunks.len() as f64;
+        let _ = writeln!(
+            summary,
+            "| {} | {} | biomes | {ok:.4} % | {wrong} of {cells} | | {floor} % | {ms:.2} ms |",
+            golden.seed_text, golden.stage
+        );
         let _ = writeln!(
             report,
-            "biomes seed {} ({seed}) preset {}: cells {ok:.4} % match ({wrong} wrong of {cells}, {wrong_ties} of them ties; {wrong_nocache} wrong without the previous result); {:.3} ms per chunk on one thread",
-            golden.seed_text,
-            golden.preset,
-            fill.as_secs_f64() * 1000.0 / golden.chunks.len().max(1) as f64
+            "biomes seed {} ({seed}) preset {}: cells {ok:.4} % match ({wrong} wrong of {cells}, {wrong_ties} of them ties; {wrong_nocache} wrong without the previous result); {ms:.3} ms per chunk on one thread",
+            golden.seed_text, golden.preset
         );
         for line in first {
             let _ = writeln!(report, "{line}");
@@ -894,7 +965,9 @@ fn biomes_match_vanilla() {
         let path = Path::new(&path).with_file_name("biome-report.txt");
         let _ = std::fs::write(path, &report);
     }
-    let floor = ratchet("B0");
+    write_table("biomes.md", &summary);
+    let missing = missing_worlds(&found, true);
+    assert!(missing.is_empty(), "{}", missing.join("\n"));
     assert!(
         worst >= floor,
         "biome cells {worst:.4} % fell below the ratchet {floor:.4} %"

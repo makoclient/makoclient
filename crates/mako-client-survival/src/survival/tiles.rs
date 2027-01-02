@@ -12,13 +12,12 @@ pub const CHEST_SLOTS: usize = 27;
 pub const COOK_TIME: i16 = 200;
 pub const FURNACE: u16 = 61;
 pub const LIT_FURNACE: u16 = 62;
-const MAX_STORED: usize = 50_000;
 const MAX_FUEL_TIME: i64 = 20_000;
 const SIGN_LINES: usize = 4;
 const MAX_SIGN_CHARS: usize = 384;
 const MAX_COMMAND_CHARS: usize = 32_767;
-/// A tile file above 16 MiB cannot be read again, and all chests would be lost with it. Commands
-/// beyond this are left out; quotes and backslashes take twice the room in the file.
+/// Commands beyond this are left out of the tile file; quotes and backslashes take twice the room
+/// there.
 const MAX_COMMAND_BYTES: usize = 4 * 1024 * 1024;
 
 pub fn fuel_time(stack: &ItemStack) -> i16 {
@@ -386,13 +385,13 @@ impl LocalTiles {
 
     pub fn restored(saved: &SavedTiles) -> Self {
         let mut tiles = Self::default();
-        for chest in saved.chests.iter().take(MAX_STORED) {
+        for chest in &saved.chests {
             let slots = restored_slots(&chest.slots, CHEST_SLOTS);
             if !all_empty(&slots) {
                 tiles.chests.insert(chest.position, slots);
             }
         }
-        for saved in saved.furnaces.iter().take(MAX_STORED) {
+        for saved in &saved.furnaces {
             let slots = restored_slots(&saved.slots, 3);
             let mut furnace = Furnace {
                 burn_left: saved.burn_left.clamp(0, MAX_FUEL_TIME) as i16,
@@ -411,7 +410,7 @@ impl LocalTiles {
             }
             tiles.furnaces.insert(saved.position, furnace);
         }
-        for sign in saved.signs.iter().take(MAX_STORED) {
+        for sign in &saved.signs {
             let mut lines: [String; SIGN_LINES] = Default::default();
             for (line, text) in lines.iter_mut().zip(&sign.lines) {
                 *line = text
@@ -424,7 +423,7 @@ impl LocalTiles {
                 tiles.signs.insert(sign.position, lines);
             }
         }
-        for saved in saved.commands.iter().take(MAX_STORED) {
+        for saved in &saved.commands {
             let cut = |text: &str| text.chars().take(MAX_COMMAND_CHARS).collect();
             let stored = StoredCommand {
                 command: cut(&saved.command),
@@ -761,5 +760,55 @@ mod tests {
             tiles.tick(&mut world, &mut dirty);
         }
         assert_eq!(world.block(1, 64, 1), BlockState::new(FURNACE, 3));
+    }
+
+    #[test]
+    fn a_world_keeps_every_chest_furnace_sign_and_command_it_saved() {
+        let at = |x: i32| [x, 64, 0];
+        let item = SavedSlot {
+            slot: 0,
+            stack: saved_stack(&ItemStack::new(264, 1, 0)),
+        };
+        let saved = SavedTiles {
+            chests: (0..50_001)
+                .map(|x| SavedContainer {
+                    position: at(x),
+                    slots: vec![item.clone()],
+                })
+                .collect(),
+            furnaces: (0..50_001)
+                .map(|x| SavedFurnace {
+                    position: at(x),
+                    slots: vec![item.clone()],
+                    ..SavedFurnace::default()
+                })
+                .collect(),
+            signs: (0..50_001)
+                .map(|x| SavedSign {
+                    position: at(x),
+                    lines: vec!["a".into(); SIGN_LINES],
+                })
+                .collect(),
+            commands: (0..50_001)
+                .map(|x| SavedCommand {
+                    position: at(x),
+                    command: "a".into(),
+                    output: String::new(),
+                    track_output: true,
+                })
+                .collect(),
+            ender: Vec::new(),
+        };
+        let again = LocalTiles::restored(&saved).saved();
+        let counts = |tiles: &SavedTiles| {
+            [
+                tiles.chests.len(),
+                tiles.furnaces.len(),
+                tiles.signs.len(),
+                tiles.commands.len(),
+            ]
+        };
+        assert_eq!(counts(&again), counts(&saved));
+        assert!(again == saved);
     }
 }

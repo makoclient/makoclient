@@ -1,0 +1,28 @@
+{
+ "name": "water_flat",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [-9, 3, 5], "to": [9, 3, 23], "state": "minecraft:stone"}
+ ],
+ "block_log": {
+  "box": [-9, 3, 5, 9, 5, 23],
+  "ticks": 260,
+  "at": [
+   {"tick": 5, "commands": ["setblock 0 4 14 minecraft:water"]},
+   {"tick": 80, "commands": ["setblock 0 4 14 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 265, "keys": ""}
+ ]
+}

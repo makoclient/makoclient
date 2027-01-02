@@ -134,3 +134,7 @@ world-border 45
 web-leave 45
 web-horse 40
 slime-strider 45
+bow-half-blocks 30
+bow-tap 30
+bow-turning 30
+half-block-zoo 30

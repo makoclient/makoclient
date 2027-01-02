@@ -1,0 +1,214 @@
+{
+ "name": "hand_light",
+ "start": {
+  "x": 8.5,
+  "y": 4.0,
+  "z": 8.5,
+  "yaw": 0.0,
+  "pitch": 45.0
+ },
+ "creative": true,
+ "wire": true,
+ "received_wire": true,
+ "blocks": [
+  {
+   "from": [
+    -8,
+    3,
+    -8
+   ],
+   "to": [
+    24,
+    3,
+    24
+   ],
+   "state": "minecraft:stone"
+  },
+  {
+   "from": [
+    12,
+    4,
+    8
+   ],
+   "to": [
+    12,
+    4,
+    8
+   ],
+   "state": "minecraft:torch"
+  },
+  {
+   "from": [
+    -3,
+    4,
+    8
+   ],
+   "to": [
+    -3,
+    4,
+    8
+   ],
+   "state": "minecraft:torch"
+  },
+  {
+   "from": [
+    12,
+    4,
+    12
+   ],
+   "to": [
+    12,
+    4,
+    12
+   ],
+   "state": "minecraft:furnace"
+  }
+ ],
+ "light_boxes": [
+  [
+   -4,
+   3,
+   -4,
+   20,
+   9,
+   20
+  ]
+ ],
+ "hotbar": [
+  {
+   "slot": 0,
+   "item": "minecraft:torch",
+   "count": 8
+  },
+  {
+   "slot": 1,
+   "item": "minecraft:stone",
+   "count": 8
+  }
+ ],
+ "events": [
+  {
+   "tick": 191,
+   "commands": [
+    "item replace block 12 4 12 container.0 with raw_iron",
+    "item replace block 12 4 12 container.1 with stick"
+   ]
+  }
+ ],
+ "probe": [
+  [
+   8,
+   4,
+   10
+  ],
+  [
+   6,
+   3,
+   8
+  ],
+  [
+   8,
+   4,
+   6
+  ],
+  [
+   12,
+   4,
+   12
+  ]
+ ],
+ "steps": [
+  {
+   "ticks": 40,
+   "keys": "",
+   "screenshot": "before"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "pitch": 45.0,
+   "yaw": 0.0,
+   "slot": 0
+  },
+  {
+   "ticks": 1,
+   "keys": "V"
+  },
+  {
+   "ticks": 24,
+   "keys": "",
+   "screenshot": "torch_by_hand"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "pitch": 45.0,
+   "yaw": 90.0
+  },
+  {
+   "ticks": 1,
+   "keys": "C"
+  },
+  {
+   "ticks": 24,
+   "keys": "",
+   "screenshot": "floor_dug"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "pitch": 45.0,
+   "yaw": 180.0,
+   "slot": 1
+  },
+  {
+   "ticks": 1,
+   "keys": "V"
+  },
+  {
+   "ticks": 24,
+   "keys": "",
+   "screenshot": "stone_by_hand"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "pitch": 40.0,
+   "yaw": 180.0
+  },
+  {
+   "ticks": 1,
+   "keys": "C"
+  },
+  {
+   "ticks": 24,
+   "keys": "",
+   "screenshot": "stone_dug"
+  },
+  {
+   "ticks": 5,
+   "keys": "",
+   "pitch": 33.0,
+   "yaw": 0.0
+  },
+  {
+   "ticks": 1,
+   "keys": "C"
+  },
+  {
+   "ticks": 24,
+   "keys": "",
+   "screenshot": "torch_dug"
+  },
+  {
+   "ticks": 30,
+   "keys": "",
+   "screenshot": "furnace_on"
+  },
+  {
+   "ticks": 160,
+   "keys": "",
+   "screenshot": "furnace_off"
+  }
+ ]
+}

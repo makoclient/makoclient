@@ -1,0 +1,45 @@
+{
+  "blocks": {
+    "-637 -60 500": "minecraft:air",
+    "-637 20 500": "minecraft:air",
+    "-637 21 500": "minecraft:diamond_ore",
+    "10 66 8": "minecraft:oak_log[axis=z]",
+    "6 64 8": "minecraft:air",
+    "6 65 8": "minecraft:air",
+    "8 300 8": "minecraft:stone",
+    "8 65 8": "minecraft:stone",
+    "8 66 8": "minecraft:air",
+    "8 67 8": "minecraft:air",
+    "9 66 8": "minecraft:chest[facing=west,type=single]",
+    "9 67 8": "minecraft:air"
+  },
+  "land": "a2eb7e6dd39f2504",
+  "player": {
+    "hardcore": false,
+    "inventory": [
+      "5 minecraft:iron_helmet 1",
+      "6 minecraft:iron_chestplate 1",
+      "7 minecraft:iron_leggings 1",
+      "8 minecraft:iron_boots 1",
+      "9 minecraft:oak_log 33",
+      "35 minecraft:iron_ingot 64",
+      "36 minecraft:bow 1",
+      "44 minecraft:bread 9",
+      "45 minecraft:shield 1"
+    ],
+    "mode": 1,
+    "position": [
+      8.5,
+      66.0,
+      8.5
+    ]
+  },
+  "raining": true,
+  "texts": {},
+  "time_of_day": 77000,
+  "windows": {
+    "9 66 8": [
+      "4 minecraft:apple 6"
+    ]
+  }
+}

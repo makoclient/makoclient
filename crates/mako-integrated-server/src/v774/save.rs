@@ -11,11 +11,14 @@ use serde::{Deserialize, Serialize};
 use mako_protocol::v774::chunk::SECTION_BLOCKS;
 use mako_world_v774::{BlockRegistry, BlockState, ItemRegistry, Section};
 
-use crate::overworld::GENERATOR_VERSION;
 pub use crate::save::SaveLock;
 use crate::save::write_atomic;
-use crate::save::{GameMode, PlayerState, SaveError, clean_name, folder_name, valid_folder};
+use crate::save::{
+    GameMode, PlayerState, SaveError, SavedRegion, clean_name, folder_name, valid_folder,
+};
 
+use super::advancements::{SavedAdvancements, read_saved};
+use super::mobs;
 use super::terrain_vanilla::VanillaFiles;
 use super::world::first_use_order;
 
@@ -24,7 +27,9 @@ pub const FORMAT_VERSION: u32 = 1;
 /// normal one and write it back without the mark; this makes it refuse.
 const HARDCORE_FORMAT: u32 = 2;
 const VANILLA_FORMAT: u32 = 3;
-pub(super) const VANILLA_GENERATOR: u32 = 3;
+/// What new worlds get. 1.8.9 counts its own generators (`overworld::GENERATOR_VERSION`).
+const NEW_GENERATOR: u32 = 2;
+const VANILLA_GENERATOR: u32 = 3;
 const VANILLA_SWITCH: &str = "MAKO_VANILLA_WORLDGEN";
 pub const PLAYER_FORMAT: u32 = 1;
 pub const ENTITY_FORMAT: u32 = 1;
@@ -36,8 +41,12 @@ const ENTITY_FILE: &str = "entities.json";
 const CONTAINER_FILE: &str = "containers.json";
 const MOB_FILE: &str = "mobs.json";
 pub const MOB_FORMAT: u32 = 1;
-pub(super) const MAX_SAVED_MOBS: usize = 16_384;
-const MAX_SAVED_POPULATED: usize = 262_144;
+/// More do not live in a world. Versions up to 0.2.1 put a file with more than 16,384 aside.
+pub(super) const MAX_SAVED_MOBS: usize = 65_536;
+/// More orbs neither lie in a world nor are saved.
+pub(super) const MAX_SAVED_ORBS: usize = 4096;
+/// Room for that many mobs and for more chunks than a player sees in weeks of flying.
+const MAX_MOB_BYTES: u64 = 64 * 1024 * 1024;
 pub const CONTAINER_FORMAT: u32 = 1;
 const MAX_SAVED_CONTAINERS: usize = 65_536;
 const MAX_ENTITY_BYTES: u64 = 8 * 1024 * 1024;
@@ -65,6 +74,15 @@ pub enum WorldTypeV774 {
     #[default]
     Flat,
     Generated,
+}
+
+/// What makes the land of a world.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Land {
+    Flat,
+    First,
+    Second,
+    Vanilla,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -132,9 +150,9 @@ impl WorldMetaV774 {
             last_played: now_ms,
             game_mode,
             world_type,
-            time_of_day: 6000,
+            time_of_day: 0,
             difficulty: normal_difficulty(),
-            generator: GENERATOR_VERSION,
+            generator: NEW_GENERATOR,
             weather: Default::default(),
             hardcore: false,
             commands: None,
@@ -154,7 +172,25 @@ impl WorldMetaV774 {
         if clean_name(&self.name).is_err() {
             return Err(SaveError::damaged("world file", "the name is not valid"));
         }
-        Ok(())
+        self.land().map(|_| ())
+    }
+
+    /// Only changed blocks are saved, so a world must never open with other land than its own:
+    /// a number that is not known here is an error.
+    pub(super) fn land(&self) -> Result<Land, SaveError> {
+        match (self.world_type, self.generator) {
+            (WorldTypeV774::Flat, 1 | 2) => Ok(Land::Flat),
+            (WorldTypeV774::Generated, 1) => Ok(Land::First),
+            (WorldTypeV774::Generated, 2) => Ok(Land::Second),
+            (WorldTypeV774::Generated, VANILLA_GENERATOR) => Ok(Land::Vanilla),
+            (_, found @ 0) | (WorldTypeV774::Flat, found @ VANILLA_GENERATOR) => {
+                Err(SaveError::Unknown {
+                    what: "terrain",
+                    found,
+                })
+            }
+            (_, found) => Err(SaveError::NewerTerrain { found }),
+        }
     }
 }
 
@@ -262,6 +298,9 @@ pub struct PlayerDataV774 {
     /// The unlocked recipes (`minecraft:stick`); `None` in worlds saved before unlocks.
     #[serde(default)]
     pub recipes: Option<Vec<String>>,
+    /// What the player has reached; `None` in worlds saved before advancements.
+    #[serde(default, deserialize_with = "read_saved")]
+    pub advancements: Option<SavedAdvancements>,
 }
 
 impl Default for PlayerDataV774 {
@@ -285,6 +324,7 @@ impl PlayerDataV774 {
             score: 0,
             bed: None,
             recipes: None,
+            advancements: None,
         }
     }
 
@@ -363,7 +403,7 @@ pub struct SavedMobV774 {
 }
 
 impl SavedMobV774 {
-    fn is_valid(&self) -> bool {
+    pub(super) fn is_valid(&self) -> bool {
         !self.kind.is_empty()
             && self.kind.len() <= 32
             && self
@@ -382,18 +422,49 @@ impl SavedMobV774 {
     }
 }
 
-/// The mobs of a world and the chunks that already got their animals.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct SavedMobsV774 {
-    pub mobs: Vec<SavedMobV774>,
-    pub populated: Vec<[i32; 2]>,
+/// Experience on the ground.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SavedOrbV774 {
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub value: i32,
+    pub age: u32,
 }
 
-#[derive(Serialize, Deserialize)]
-struct MobFileV774 {
-    format: u32,
-    #[serde(flatten)]
-    data: SavedMobsV774,
+impl SavedOrbV774 {
+    /// The real server saves the value as a short.
+    pub(super) fn is_valid(&self) -> bool {
+        let within = |list: &[f64; 3], most: f64| list.iter().all(|v| v.abs() < most);
+        within(&self.position, 3.0e7)
+            && within(&self.velocity, 100.0)
+            && (1..=i32::from(i16::MAX)).contains(&self.value)
+            && self.age < mobs::ORB_LIFETIME
+    }
+}
+
+/// The mobs of a world, its experience and the chunks that already got their animals.
+/// `mobs/file.rs` writes the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct SavedMobsV774 {
+    pub mobs: Vec<SavedMobV774>,
+    /// Mobs that this version cannot read, as they stand in the file.
+    #[serde(skip)]
+    pub others: mobs::OtherMobs,
+    /// Versions up to 0.2.1 do not know this field.
+    pub orbs: Vec<SavedOrbV774>,
+    pub populated: Vec<[i32; 2]>,
+    /// The chunks that do not fit in `populated`. Versions up to 0.2.1 do not know this field.
+    pub populated_far: Vec<SavedRegion>,
+}
+
+impl SavedMobsV774 {
+    fn is_empty(&self) -> bool {
+        self.mobs.is_empty()
+            && self.others.is_empty()
+            && self.orbs.is_empty()
+            && self.populated.is_empty()
+            && self.populated_far.is_empty()
+    }
 }
 
 /// The state of the fire and the work of a furnace.
@@ -1238,26 +1309,19 @@ pub fn read_mobs(dir: &Path) -> Result<SavedMobsV774, SaveError> {
         Err(error) => return Err(SaveError::io(WHAT)(error)),
     };
     let mut bytes = Vec::new();
-    file.take(MAX_ENTITY_BYTES + 1)
+    file.take(MAX_MOB_BYTES + 1)
         .read_to_end(&mut bytes)
         .map_err(SaveError::io(WHAT))?;
-    if bytes.len() as u64 > MAX_ENTITY_BYTES {
+    if bytes.len() as u64 > MAX_MOB_BYTES {
         return Err(SaveError::damaged(WHAT, "it is too large"));
     }
     check_format(&bytes, MOB_FORMAT, WHAT)?;
-    let file: MobFileV774 = serde_json::from_slice(&bytes)
-        .map_err(|_| SaveError::damaged(WHAT, "it cannot be read"))?;
-    let mut data = file.data;
-    if data.mobs.len() > MAX_SAVED_MOBS || data.populated.len() > MAX_SAVED_POPULATED {
-        return Err(SaveError::damaged(WHAT, "too many entries"));
-    }
-    data.mobs.retain(SavedMobV774::is_valid);
-    Ok(data)
+    mobs::parse_file(&bytes).ok_or(SaveError::damaged(WHAT, "it cannot be read"))
 }
 
 pub fn write_mobs(dir: &Path, mobs: &SavedMobsV774) -> Result<(), SaveError> {
     let path = dir.join(MOB_FILE);
-    if mobs.mobs.is_empty() && mobs.populated.is_empty() {
+    if mobs.is_empty() {
         return match fs::remove_file(&path) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 Err(SaveError::io("mob file")(error))
@@ -1265,12 +1329,13 @@ pub fn write_mobs(dir: &Path, mobs: &SavedMobsV774) -> Result<(), SaveError> {
             _ => Ok(()),
         };
     }
-    let bytes = serde_json::to_vec(&MobFileV774 {
-        format: MOB_FORMAT,
-        data: mobs.clone(),
-    })
-    .map_err(|_| SaveError::damaged("mob file", "it cannot be written"))?;
-    write_atomic(&path, &bytes, "mob file")
+    let text = mobs::file_text(MOB_FORMAT, mobs)
+        .map_err(|_| SaveError::damaged("mob file", "it cannot be written"))?;
+    // It would be taken for damaged at the next start, and all mobs would be gone.
+    if text.len() as u64 > MAX_MOB_BYTES {
+        return Err(SaveError::damaged("mob file", "it would be too large"));
+    }
+    write_atomic(&path, text.as_bytes(), "mob file")
 }
 
 pub fn read_containers(dir: &Path) -> Result<Vec<SavedContainerV774>, SaveError> {
@@ -1600,7 +1665,8 @@ mod tests {
         assert_eq!(folder, "My World");
         assert_eq!(meta.seed, 42);
         assert_eq!(meta.game_mode, GameMode::Survival);
-        assert_eq!(meta.time_of_day, 6000);
+        assert_eq!(meta.time_of_day, 0, "dawn, see `tests/v774_time.rs`");
+        assert_eq!(meta.generator, 2);
         let (second, _) = saves
             .create("My World", 1, GameMode::Creative, WorldTypeV774::Flat, 2000)
             .expect("second");
@@ -1624,7 +1690,7 @@ mod tests {
             |kind| WorldMetaV774::new("Vanilla", 7, GameMode::Survival, kind, 500).expect("meta");
         let mut flat = new(WorldTypeV774::Flat);
         flat.use_vanilla_generator();
-        assert_eq!(flat.generator, GENERATOR_VERSION);
+        assert_eq!(flat.generator, NEW_GENERATOR);
         assert_eq!(flat.format, FORMAT_VERSION);
         let (folder, _) = saves
             .create(
@@ -2001,7 +2067,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         assert_eq!(read_mobs(&dir).unwrap(), SavedMobsV774::default());
         let good = SavedMobV774 {
-            kind: "cow".into(),
+            kind: "minecraft:cow".into(),
             position: [1.0, 64.0, 2.0],
             yaw: 10.0,
             health: 7.5,
@@ -2018,6 +2084,7 @@ mod tests {
         let data = SavedMobsV774 {
             mobs: vec![good.clone()],
             populated: vec![[0, 0], [1, -1]],
+            ..SavedMobsV774::default()
         };
         write_mobs(&dir, &data).unwrap();
         assert_eq!(read_mobs(&dir).unwrap(), data);
@@ -2027,13 +2094,30 @@ mod tests {
             &dir,
             &SavedMobsV774 {
                 mobs: vec![bad, good.clone()],
-                populated: Vec::new(),
+                ..SavedMobsV774::default()
             },
         )
         .unwrap();
         assert_eq!(read_mobs(&dir).unwrap().mobs, vec![good]);
         write_mobs(&dir, &SavedMobsV774::default()).unwrap();
         assert!(!dir.join(MOB_FILE).exists());
+    }
+
+    #[test]
+    fn a_mob_file_that_could_not_be_read_again_is_not_written() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(MOB_FILE);
+        let with_name = |length: usize| {
+            let name = "x".repeat(length);
+            format!(r#"{{"format":1,"mobs":[{{"kind":"wolf","name":"{name}"}}],"populated":[]}}"#)
+        };
+        fs::write(&path, with_name(5)).unwrap();
+        let before = read_mobs(temp.path()).unwrap();
+        write_mobs(temp.path(), &before).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), with_name(5));
+        let large = mobs::parse_file(with_name(MAX_MOB_BYTES as usize).as_bytes()).unwrap();
+        write_mobs(temp.path(), &large).unwrap_err();
+        assert_eq!(read_mobs(temp.path()).unwrap(), before);
     }
 
     #[test]

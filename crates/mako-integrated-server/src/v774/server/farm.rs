@@ -7,7 +7,6 @@ use super::super::mobs::{ItemUse, MobOutput};
 use super::super::session::{Output, Phase};
 use super::State;
 
-const SHEARS_DURABILITY: i32 = 238;
 const USE_REACH: f64 = 6.0;
 
 /// Whether a player at `from` gets at a mob: the client reaches three blocks to its body, and it may
@@ -46,7 +45,7 @@ impl State {
         let spent = match used {
             ItemUse::Nothing => Ok(()),
             ItemUse::Eaten => peer.session.spend_held(hand, &mut reply),
-            ItemUse::Wore => peer.session.wear_held(hand, SHEARS_DURABILITY, &mut reply),
+            ItemUse::Wore => peer.session.wear_held_by(hand, 1, &mut reply),
             ItemUse::Milked => peer
                 .session
                 .fill_held(hand, "minecraft:milk_bucket", &mut reply)
@@ -62,9 +61,7 @@ impl State {
                 }),
         };
         if spent.is_ok() {
-            for payload in reply.own {
-                let _ = peer.tx.send(payload);
-            }
+            self.reply(id, reply);
         }
         self.apply_mob_output(out);
         true

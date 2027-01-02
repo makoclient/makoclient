@@ -1,0 +1,71 @@
+air
+stone
+granite
+diorite
+andesite
+deepslate
+dirt
+bedrock
+sand
+sandstone
+gravel
+clay
+mycelium
+ice
+coal_ore
+iron_ore
+gold_ore
+lapis_ore
+redstone_ore
+diamond_ore
+emerald_ore
+short_grass
+fern
+dead_bush
+dandelion
+poppy
+blue_orchid
+allium
+azure_bluet
+red_tulip
+orange_tulip
+white_tulip
+pink_tulip
+oxeye_daisy
+brown_mushroom
+red_mushroom
+cactus
+sugar_cane
+pumpkin
+lily_pad
+snow_block
+grass_block snowy=false|true
+water level=0|1|8
+lava level=0|1|8
+snow layers=1|2
+oak_log axis=y|x|z
+spruce_log axis=y|x|z
+birch_log axis=y|x|z
+jungle_log axis=y|x|z
+acacia_log axis=y|x|z
+dark_oak_log axis=y|x|z
+oak_leaves persistent=false|true
+spruce_leaves persistent=false|true
+birch_leaves persistent=false|true
+jungle_leaves persistent=false|true
+acacia_leaves persistent=false|true
+dark_oak_leaves persistent=false|true
+sunflower half=lower|upper
+lilac half=lower|upper
+tall_grass half=lower|upper
+large_fern half=lower|upper
+rose_bush half=lower|upper
+peony half=lower|upper
+vine east=false|true north=false|true south=false|true up=false|true west=false|true
+cocoa age=0|1|2 facing=north|south|west|east
+chest facing=north|south|west|east type=single|left|right
+barrel facing=north|up open=false|true
+furnace facing=north|south|west|east lit=false|true
+red_bed facing=north|south|west|east occupied=false|true part=foot|head
+oak_sign rotation=0|8 waterlogged=false|true
+command_block conditional=false|true facing=north|up

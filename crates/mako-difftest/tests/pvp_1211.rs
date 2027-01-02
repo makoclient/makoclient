@@ -3,6 +3,8 @@
 //! and every tick its packets, motion, pose, hands and attack charge must be the real ones.
 //! Recorded with `tools/oracle-1211` (`play_packets`, `remote_motion`).
 
+mod game_blocks;
+
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -135,7 +137,12 @@ const SETS: &[&str] = &[
     "1.21.11-flying-targets",
     "1.21.11-mixed-moves",
     "1.21.11-reach-limit",
+    SPRINT_WALL_SET,
 ];
+/// A sprint the server ends late, against a wall, with the sprint key held.
+const SPRINT_WALL_SET: &str = "1.21.11-sprint-wall";
+/// Sets whose scenes hold blocks that `block_list` does not know.
+const FULL_BLOCK_SETS: [&str; 1] = [SPRINT_WALL_SET];
 /// Pistons beside the player, with every block of the scene and every block under way.
 const PISTON_SETS: [&str; 4] = [
     "1.21.11-pistons",
@@ -588,7 +595,12 @@ fn cell(name: &str) -> Result<[i32; 3]> {
 
 impl Game {
     fn new(scenario: &Value, ticks: &[Value]) -> Result<Self> {
-        let blocks = block_list()?;
+        let full = FULL_BLOCK_SETS.iter().any(|set| scenario["set"] == *set);
+        let blocks = if full {
+            game_blocks::game()?.registry
+        } else {
+            block_list()?
+        };
         let wears = scenario["set"] == WEAR_SET;
         let every_item = if wears { item_list()? } else { Vec::new() };
         let mut listing = items();

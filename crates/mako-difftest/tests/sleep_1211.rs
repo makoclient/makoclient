@@ -9,6 +9,7 @@ use std::path::Path;
 
 use mako_physics_v774::{
     BlockKind, BlockPhysics, CollisionWorld, Input, MovePacket, Player, Pose, collision,
+    collision::HorizontalFacing,
 };
 use mako_protocol::Packet;
 use serde_json::Value;
@@ -21,7 +22,11 @@ impl CollisionWorld for Room {
         match (x, y, z) {
             (_, 3, _) => BlockPhysics::SOLID,
             (0, 4, 1 | 2) => BlockPhysics {
-                kind: BlockKind::Bed,
+                kind: BlockKind::Bed(if z == 2 {
+                    HorizontalFacing::South
+                } else {
+                    HorizontalFacing::North
+                }),
                 ..BlockPhysics::SOLID
             },
             _ => BlockPhysics::AIR,

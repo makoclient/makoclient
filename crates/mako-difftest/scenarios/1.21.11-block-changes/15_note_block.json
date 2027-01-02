@@ -1,0 +1,29 @@
+{
+ "name": "note_block",
+ "loose": true,
+ "start": {
+  "x": 0.5,
+  "y": 4.0,
+  "z": 0.5,
+  "yaw": 0.0,
+  "pitch": 0.0
+ },
+ "settle": 40,
+ "blocks": [
+  {"from": [-10, 3, -6], "to": [18, 9, 24], "state": "minecraft:air"},
+  {"from": [-6, 3, -6], "to": [6, 3, 12], "state": "minecraft:stone"},
+  {"from": [0, 4, 4], "to": [0, 4, 4], "state": "minecraft:note_block"}
+ ],
+ "block_log": {
+  "box": [-2, 3, 3, 2, 5, 6],
+  "ticks": 30,
+  "updates": true,
+  "at": [
+   {"tick": 5, "commands": ["setblock 1 4 4 minecraft:redstone_block"]},
+   {"tick": 15, "commands": ["setblock 1 4 4 minecraft:air"]}
+  ]
+ },
+ "steps": [
+  {"ticks": 35, "keys": ""}
+ ]
+}

@@ -965,7 +965,6 @@ impl Player {
             && input.has_forward_impulse()
             && !blocked
             && has_food
-            && !wall
             && !shallow
             // Nobody starts to sprint while gliding (`glide_sprint_key`), but for a dive
             // (`glide_into_water_sprint`).
@@ -1898,7 +1897,7 @@ impl Player {
         let [x, y, z] = footing::block_under(self.main_support, self.position, 0.2, world);
         let spring = match world.block_physics(x, y, z).kind {
             BlockKind::Slime => 1.0,
-            BlockKind::Bed => BED_BOUNCE,
+            BlockKind::Bed(_) => BED_BOUNCE,
             _ => return,
         };
         self.velocity[1] = if speed < 0.0 { -speed * spring } else { speed };
