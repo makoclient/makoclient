@@ -5,7 +5,6 @@ import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -61,13 +60,23 @@ final class PackProbe {
 					Language.loadFromJson(new ByteArrayInputStream(bytes), read::put);
 					return read;
 				})));
-		try (Writer writer = Files.newBufferedWriter(new File(outDir, "pack-probe.json").toPath(), StandardCharsets.UTF_8)) {
-			new GsonBuilder().disableHtmlEscaping().serializeNulls().create().toJson(out, writer);
+		try {
+			String json = new GsonBuilder().disableHtmlEscaping().serializeNulls().create().toJson(out);
+			Files.write(new File(outDir, "pack-probe.json").toPath(), ascii(json).getBytes(StandardCharsets.US_ASCII));
 		} catch (IOException e) {
 			throw new IllegalStateException(e);
 		}
 		System.out.println("[mako-oracle] pack probe written");
 		return true;
+	}
+
+	/** Half a surrogate pair has no bytes in UTF-8, so everything beyond ASCII is written as an escape. */
+	private static String ascii(String json) {
+		StringBuilder out = new StringBuilder();
+		for (char c : json.toCharArray()) {
+			out.append(c < 127 ? String.valueOf(c) : String.format("\\u%04x", (int) c));
+		}
+		return out.toString();
 	}
 
 	/** The list of the resource pack screen. */

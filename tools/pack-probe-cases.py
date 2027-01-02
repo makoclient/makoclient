@@ -18,6 +18,7 @@ BASE = {
     "animation": '{"animation": {"frametime": 3, "note": "hello there"}}',
     "model": '{"ambientocclusion": false, "note": "hello there", "textures": {"all": "block/stone"}}',
     "lang": '{"first": "hello there", "second": "x"}',
+    "blockstate": '{"variants": {"normal": {"model": "stone"}, "other": {"model": "hello there"}}}',
 }
 
 
