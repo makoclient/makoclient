@@ -2,6 +2,7 @@ package eu.makoclient.oracle.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import eu.makoclient.oracle.DrawRecorder;
+import eu.makoclient.oracle.HandRecorder;
 import eu.makoclient.oracle.ModelRecorder;
 import java.util.List;
 import net.minecraft.client.model.Model;
@@ -77,6 +78,10 @@ public abstract class SubmitNodeCollectionMixin {
 			int[] tints, List<BakedQuad> quads, RenderType type, ItemStackRenderState.FoilType foil,
 			CallbackInfo ci) {
 		if (!DrawRecorder.recording()) {
+			if (context == ItemDisplayContext.FIXED) {
+				HandRecorder.screen(quads.isEmpty() ? "" : String.valueOf(quads.get(0).sprite().contents().name()), pose,
+						light);
+			}
 			return;
 		}
 		String sprite = quads.isEmpty() ? "" : String.valueOf(quads.get(0).sprite().contents().name());

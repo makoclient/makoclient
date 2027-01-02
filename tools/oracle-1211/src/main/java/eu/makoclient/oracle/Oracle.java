@@ -668,6 +668,7 @@ public final class Oracle {
 				}
 				if (scenario.recordHand) {
 					state.put("hand", HandRecorder.take());
+					state.put("screen_items", HandRecorder.takeScreen());
 				}
 				if (scenario.hasUi()) {
 					state.put("ui", uiState(mc));
